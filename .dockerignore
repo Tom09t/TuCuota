@@ -1,0 +1,17 @@
+.git
+.github
+.agents
+.codex
+.codebase-memory
+.dotnet-home
+.idea
+.vscode
+sources
+SSDD - Etapa 2
+**/bin
+**/obj
+frontend/node_modules
+frontend/dist
+frontend/*.tsbuildinfo
+**/*.user
+**/*.suo

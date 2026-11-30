@@ -32,6 +32,15 @@ if (!string.IsNullOrWhiteSpace(connectionString))
 
 var app = builder.Build();
 
+if (builder.Environment.IsDevelopment()
+    && builder.Configuration.GetValue<bool>("TuCuota:ApplyDevelopmentMigrations")
+    && !string.IsNullOrWhiteSpace(connectionString))
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+    await db.Database.MigrateAsync();
+}
+
 app.UseMiddleware<CorrelationMiddleware>();
 app.MapOpenApi();
 app.MapHealthChecks("/health/live", new HealthCheckOptions

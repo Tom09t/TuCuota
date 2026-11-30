@@ -43,3 +43,12 @@ jobs:
       - run: npm run generate:client
       - run: git diff --exit-code -- src/api/generated.ts
       - run: npm run build
+
+  containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker compose config --quiet
+      - run: docker build --file containers/api.Dockerfile --tag tucuota-api:ci .
+      - run: docker build --file containers/worker.Dockerfile --tag tucuota-worker:ci .
+      - run: docker build --file containers/web.Dockerfile --tag tucuota-web:ci .
