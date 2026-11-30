@@ -1,38 +1,38 @@
 # Repository Guidelines
 
-## Project Structure & Module Organization
+## Estado y estructura
 
-This is a specification-first workspace for the Sistema Tu Cuota SaaS. It contains:
+Sistema Tu Cuota es un monolito modular .NET 10 con API, Worker, frontend React/TypeScript y PostgreSQL. R0 y R1 están cerrados; R2 avanza sólo mediante cortes explícitamente aprobados.
 
-- `docs/product/`: PRD and the pending MVP definition.
-- `docs/decisions/`: original decision evidence (`DEC-###`) and consolidation records.
-- `docs/requirements/`: normative rules (`RN-####`) and their CSV export.
-- `docs/traceability/`: DEC/RN and CON/RN mappings.
-- `docs/validation/`: unresolved reviews and import controls.
-- `docs/specifications/`, `docs/acceptance/`, `docs/architecture/adr/`, `docs/baselines/`, and `docs/roadmap/`: explicitly pending artifacts.
-- `sources/`: private source exports; ignored by Git and never published.
+- `src/Modules/`: módulos con propiedad exclusiva de datos.
+- `src/TuCuota.Api`, `src/TuCuota.Worker` y `src/TuCuota.BuildingBlocks`: hosts y componentes transversales.
+- `frontend/`: SPA Vite y cliente generado desde OpenAPI 3.1.
+- `tests/`: arquitectura e integración con PostgreSQL real.
+- `docs/`: DEC, RN, CON, SPEC, ACCEPTANCE, ADR, roadmap y evidencia de incrementos.
+- `sources/`: fuentes privadas ignoradas por Git.
 
-There is no application source or automated test tree yet. Do not add production code until the specification phase explicitly authorizes it.
+## Descubrimiento y precedencia
 
-## Build, Test, and Development Commands
+Preferir las herramientas del grafo de código para símbolos, llamadas y arquitectura. Usar `rg` para literales, configuración y documentos cuando el grafo sea insuficiente.
 
-No build system or package manager is configured. Current work is document validation. Useful checks from the repository root include:
+Leer primero `README.md`. Para cambios funcionales aplicar, en orden: `baseline-v1`; DEC/RN/CON con CON-011; SPEC y ACCEPTANCE; ADR; cierre arquitectónico; roadmap; evidencia del incremento; estas instrucciones.
+
+No resolver contradicciones materiales por presunción ni declarar completa una SPEC con evidencia parcial.
+
+## Comandos
 
 ```powershell
-rg "DEC-[0-9]{3}|RN-[0-9]{4}|CON-[0-9]{3}" docs
-rg "pendiente|revisión|contradic" docs
+dotnet build TuCuota.slnx --configuration Release
+dotnet test TuCuota.slnx --configuration Release --no-build --no-restore
+cd frontend
+npm run generate:client
+npm run build
 ```
 
-Open `README.md` first, then read the documents under `docs/product/`, `docs/decisions/`, `docs/requirements/`, and `docs/validation/` before proposing changes.
+Las pruebas de integración requieren Docker. Mantener sincronizados migraciones, OpenAPI, cliente generado, auditoría, pruebas y documentación.
 
-## Documentation Style & Naming
+## Estilo y seguridad
 
-Use UTF-8 Markdown, ATX headings, short paragraphs, and repository terminology in Spanish. Preserve identifier formats exactly: `DEC-170`, `RN-0001`, and `CON-011`. Cite relevant DEC/RN records in specifications, acceptance criteria, and future tests. Keep CSV headers and column order stable unless a coordinated migration is documented.
+Usar UTF-8, terminología normativa en español e identificadores exactos como DEC-170, RN-0001 y CON-011. Mantener autorización en backend, aislamiento EF/RLS, sesiones revocables, antiforgery, logs sin secretos y auditoría transaccional.
 
-## Validation Guidelines
-
-Review changes for internal consistency, traceability, and status precedence. `CONSOLIDATION.md` and approved replacement text in `RN.md` supersede historical wording; examples, rejected options, and `PRE-RN` entries are not requirements. Never resolve a material contradiction by assumption. Do not alter backup requirements from `DEC-167`, deploy, or process real money without satisfying `DEC-170`.
-
-## Commit & Pull Request Guidelines
-
-Git history is not available in this checkout, so no established commit pattern can be inferred. Use concise imperative subjects, for example `docs: clarify RN-0421 precedence`. Pull requests should summarize the change, list affected DEC/RN/CON IDs, explain traceability updates, identify unresolved conflicts, and include screenshots only when rendered-document layout changes.
+No habilitar Producción, infraestructura productiva, datos reales, secretos productivos ni dinero real. No relajar controles de seguridad, aislamiento, pruebas o licencias para hacer pasar CI. No fusionar un PR sin autorización explícita.

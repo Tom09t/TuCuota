@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using TuCuota.BuildingBlocks.Tenancy;
 using TuCuota.Modules.Access.Auditing;
+using TuCuota.Modules.Access.Clubs;
+using TuCuota.Modules.Access.Identity;
 using TuCuota.Modules.Access.Reliability;
 
 namespace TuCuota.Modules.Access.Persistence;
@@ -13,10 +15,44 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
     public DbSet<InboxMessage> InboxMessages => Set<InboxMessage>();
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
     public DbSet<FunctionalAuditEvent> FunctionalAuditEvents => Set<FunctionalAuditEvent>();
+    public DbSet<Club> Clubs => Set<Club>();
+    public DbSet<PlatformAdministrator> PlatformAdministrators => Set<PlatformAdministrator>();
+    public DbSet<AdministrativeSession> AdministrativeSessions => Set<AdministrativeSession>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("access");
+        modelBuilder.Entity<Club>(entity =>
+        {
+            entity.ToTable("clubs");
+            entity.HasKey(club => club.Id);
+            entity.Property(club => club.Id).ValueGeneratedNever();
+            entity.Property(club => club.Name).HasMaxLength(200);
+            entity.Property(club => club.Slug).HasMaxLength(100);
+            entity.HasIndex(club => club.Slug).IsUnique();
+        });
+        modelBuilder.Entity<PlatformAdministrator>(entity =>
+        {
+            entity.ToTable("platform_administrators");
+            entity.HasKey(user => user.Id);
+            entity.Property(user => user.Id).ValueGeneratedNever();
+            entity.Property(user => user.Email).HasMaxLength(320);
+            entity.Property(user => user.NormalizedEmail).HasMaxLength(320);
+            entity.Property(user => user.PasswordHash).HasMaxLength(1000);
+            entity.Property(user => user.SecurityStamp).HasMaxLength(64);
+            entity.HasIndex(user => user.NormalizedEmail).IsUnique();
+        });
+        modelBuilder.Entity<AdministrativeSession>(entity =>
+        {
+            entity.ToTable("administrative_sessions");
+            entity.HasKey(session => session.Id);
+            entity.Property(session => session.Id).ValueGeneratedNever();
+            entity.Property(session => session.SecurityStamp).HasMaxLength(64);
+            entity.HasIndex(session => new { session.AdministratorId, session.ExpiresAt });
+            entity.HasOne(session => session.Administrator)
+                .WithMany().HasForeignKey(session => session.AdministratorId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
         modelBuilder.Entity<TenantBoundaryProbe>(entity =>
         {
             entity.ToTable("tenant_boundary_probes", table => table.HasCheckConstraint(

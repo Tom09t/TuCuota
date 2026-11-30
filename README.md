@@ -1,25 +1,47 @@
-# TuCuota
+# Sistema Tu Cuota
 
-Repositorio documental del sistema SaaS multiclub de cuotas deportivas, con piloto inicial previsto para Obras Futsal.
+SaaS multiclub de cuotas deportivas, con piloto inicial previsto para Obras Futsal.
 
 ## Estado
 
-Este repositorio contiene una **baseline documental preliminar** importada desde el paquete `SSDD - Etapa 2`. La auditoría funcional fue cerrada el 2026-11-24, pero todavía no se creó ni aprobó `baseline-v1`.
+- `baseline-v1` aprobada.
+- R0 cerrado y H1 autorizado.
+- R1 cerrado oficialmente en `main` mediante el PR #12.
+- R2 en construcción por cortes verticales; el primer corte de alta y consulta de clubes está documentado en `docs/r2/R2_CLUB_BOOTSTRAP.md`.
+- Producción, infraestructura productiva, datos reales, credenciales financieras y dinero real permanecen prohibidos.
 
-No hay código productivo. El stack base y la pasarela seleccionada están registrados en `docs/architecture/adr/`; hosting, topología y validaciones financieras continúan pendientes.
+El repositorio contiene la solución .NET 10, API y Worker, módulos, frontend React/TypeScript, PostgreSQL, migraciones, pruebas y documentación normativa.
+
+## Verificación local
+
+```powershell
+dotnet build TuCuota.slnx --configuration Release
+dotnet test TuCuota.slnx --configuration Release --no-build --no-restore
+cd frontend
+npm run generate:client
+npm run build
+```
+
+Las pruebas de integración requieren Docker y utilizan PostgreSQL real mediante Testcontainers.
+
+## Desarrollo del primer corte R2
+
+El bootstrap de superadministración sólo se ejecuta en ambiente Development, con migraciones habilitadas y estas claves aportadas fuera del repositorio:
+
+- `TuCuota__DevelopmentAdministrator__Email`
+- `TuCuota__DevelopmentAdministrator__Password`
+
+No existen credenciales predeterminadas. No usar datos ni secretos reales.
 
 ## Navegación
 
-- `docs/product/`: PRD y definición pendiente del MVP.
-- `docs/decisions/`: 170 DEC originales y registro de consolidación CON.
-- `docs/requirements/`: 1.889 RN originales, cinco RN complementarias e historial.
-- `docs/traceability/`: relaciones DEC–RN y CON–RN.
-- `docs/validation/`: controles, límites y resultados de importación.
-- `docs/specifications/`, `docs/acceptance/`, `docs/architecture/adr/`, `docs/baselines/` y `docs/roadmap/`: documentos pendientes.
-
-Las fuentes privadas se mantienen localmente en `sources/` y están excluidas del control de versiones.
+- `docs/baselines/`: baseline aprobada.
+- `docs/specifications/` y `docs/acceptance/`: comportamiento normativo derivado.
+- `docs/architecture/`: ADR y cierre técnico.
+- `docs/roadmap/`: autorización H1 y orden de incrementos.
+- `docs/r0/`, `docs/r1/` y `docs/r2/`: decisiones y evidencia por incremento.
+- `src/`, `tests/` y `frontend/`: implementación y verificaciones.
 
 ## Precedencia
 
-Aplicar `CON-011`: CON aprobada, corrección explícita aprobada, excepción específica y regla original vigente. Las reglas compatibles se complementan. Ningún documento derivado puede inventar o cambiar requisitos.
-
+Aplicar CON-011: CON aprobada, corrección explícita aprobada, excepción específica y regla original vigente. Los documentos derivados no pueden inventar requisitos ni declarar completa una SPEC con evidencia parcial. DEC-170 continúa bloqueando dinero real.
