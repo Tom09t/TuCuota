@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TuCuota.BuildingBlocks.Tenancy;
+using TuCuota.Modules.Access.Auditing;
 using TuCuota.Modules.Access.Reliability;
 
 namespace TuCuota.Modules.Access.Persistence;
@@ -11,6 +12,7 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<InboxMessage> InboxMessages => Set<InboxMessage>();
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
+    public DbSet<FunctionalAuditEvent> FunctionalAuditEvents => Set<FunctionalAuditEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -83,6 +85,33 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
             entity.Property(record => record.CorrelationId).HasMaxLength(64);
             entity.HasIndex(record => new { record.ClubId, record.OperationScope, record.Key }).IsUnique();
             entity.HasQueryFilter("Tenant", record => record.ClubId == tenant.ClubId);
+        });
+
+        modelBuilder.Entity<FunctionalAuditEvent>(entity =>
+        {
+            entity.ToTable("functional_audit_events", table =>
+            {
+                table.HasCheckConstraint("ck_functional_audit_events_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                table.HasCheckConstraint("ck_functional_audit_events_schema_version", "\"SchemaVersion\" > 0");
+            });
+            entity.HasKey(audit => audit.AuditId);
+            entity.Property(audit => audit.AuditId).ValueGeneratedNever();
+            entity.Property(audit => audit.ActorId).HasMaxLength(200);
+            entity.Property(audit => audit.ActorType).HasMaxLength(100);
+            entity.Property(audit => audit.SessionId).HasMaxLength(200);
+            entity.Property(audit => audit.Module).HasMaxLength(100);
+            entity.Property(audit => audit.Action).HasMaxLength(200);
+            entity.Property(audit => audit.ResourceType).HasMaxLength(200);
+            entity.Property(audit => audit.ResourceId).HasMaxLength(200);
+            entity.Property(audit => audit.Result).HasMaxLength(100);
+            entity.Property(audit => audit.Reason).HasMaxLength(500);
+            entity.Property(audit => audit.PreviousValues).HasColumnType("jsonb");
+            entity.Property(audit => audit.NewValues).HasColumnType("jsonb");
+            entity.Property(audit => audit.CorrelationId).HasMaxLength(64);
+            entity.Property(audit => audit.Channel).HasMaxLength(100);
+            entity.HasIndex(audit => new { audit.ClubId, audit.OccurredAt });
+            entity.HasIndex(audit => audit.CorrelationId);
+            entity.HasQueryFilter("Tenant", audit => audit.ClubId == tenant.ClubId);
         });
     }
 

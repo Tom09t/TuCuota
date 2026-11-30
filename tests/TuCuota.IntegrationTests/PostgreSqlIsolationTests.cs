@@ -38,6 +38,7 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
             GRANT SELECT, INSERT, UPDATE, DELETE ON access.outbox_messages TO {{ApplicationRole}};
             GRANT SELECT, INSERT, UPDATE, DELETE ON access.inbox_messages TO {{ApplicationRole}};
             GRANT SELECT, INSERT, UPDATE, DELETE ON access.idempotency_records TO {{ApplicationRole}};
+            GRANT SELECT, INSERT ON access.functional_audit_events TO {{ApplicationRole}};
             """);
     }
 
@@ -155,6 +156,66 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
             () => second.SaveChangesAsync(cancellationToken));
     }
 
+    [Fact]
+    [Trait("ADR", "ADR-0013")]
+    public async Task FunctionalAuditIsTenantScopedAndAppendOnly()
+    {
+        var auditId = Guid.NewGuid();
+        await InsertAuditAsync(ClubA, ClubA, auditId);
+
+        Assert.Equal(1, await CountVisibleAuditsAsync(ClubA));
+        Assert.Equal(0, await CountVisibleAuditsAsync(ClubB));
+
+        var crossTenantInsert = await Assert.ThrowsAsync<PostgresException>(
+            () => InsertAuditAsync(ClubA, ClubB, Guid.NewGuid()));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, crossTenantInsert.SqlState);
+
+        var update = await Assert.ThrowsAsync<PostgresException>(() => ExecuteTenantCommandAsync(
+            "UPDATE access.functional_audit_events SET \"Result\" = 'changed' WHERE \"AuditId\" = $2",
+            auditId));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, update.SqlState);
+
+        var delete = await Assert.ThrowsAsync<PostgresException>(() => ExecuteTenantCommandAsync(
+            "DELETE FROM access.functional_audit_events WHERE \"AuditId\" = $2",
+            auditId));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, delete.SqlState);
+    }
+
+    [Fact]
+    [Trait("ADR", "ADR-0013")]
+    public async Task AuditFailureRollsBackTheAuditedChange()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var duplicateAuditId = Guid.NewGuid();
+        var probeId = Guid.NewGuid();
+        await InsertAuditAsync(ClubA, ClubA, duplicateAuditId);
+
+        await using var connection = new NpgsqlConnection(ApplicationConnectionString());
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await SetTenantAsync(connection, transaction, ClubA);
+
+        await using (var probe = new NpgsqlCommand(
+            "INSERT INTO access.tenant_boundary_probes (\"Id\", \"ClubId\", \"CreatedAt\") VALUES ($1, $2, CURRENT_TIMESTAMP)",
+            connection,
+            transaction))
+        {
+            probe.Parameters.AddWithValue(probeId);
+            probe.Parameters.AddWithValue(ClubA);
+            await probe.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var conflict = await Assert.ThrowsAsync<PostgresException>(
+            () => ExecuteAuditInsertAsync(connection, transaction, ClubA, duplicateAuditId));
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, conflict.SqlState);
+        await transaction.RollbackAsync(cancellationToken);
+
+        await using var verification = CreateDbContext(_postgres.GetConnectionString(), ClubA);
+        Assert.False(await verification.TenantBoundaryProbes.AnyAsync(
+            probe => probe.Id == probeId,
+            cancellationToken));
+    }
+
     private async Task InsertProbeAsync(Guid sessionClubId, Guid rowClubId)
     {
         await using var connection = new NpgsqlConnection(ApplicationConnectionString());
@@ -204,6 +265,34 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
             """, id, key);
     }
 
+    private async Task InsertAuditAsync(Guid sessionClubId, Guid rowClubId, Guid auditId)
+    {
+        await using var connection = new NpgsqlConnection(ApplicationConnectionString());
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await SetTenantAsync(connection, transaction, sessionClubId);
+        await ExecuteAuditInsertAsync(connection, transaction, rowClubId, auditId);
+        await transaction.CommitAsync();
+    }
+
+    private static async Task ExecuteAuditInsertAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        Guid clubId,
+        Guid auditId)
+    {
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO access.functional_audit_events
+                ("AuditId", "OccurredAt", "ClubId", "ActorId", "ActorType", "Module", "Action",
+                 "ResourceType", "ResourceId", "Result", "CorrelationId", "Channel", "SchemaVersion")
+            VALUES ($1, CURRENT_TIMESTAMP, $2, 'technical-actor', 'technical', 'Access', 'technical.probe',
+                    'TenantBoundaryProbe', 'technical-resource', 'succeeded', 'r1-audit-test', 'integration', 1)
+            """, connection, transaction);
+        command.Parameters.AddWithValue(auditId);
+        command.Parameters.AddWithValue(clubId);
+        await command.ExecuteNonQueryAsync();
+    }
+
     private async Task ExecuteTenantCommandAsync(string sql, params object[] values)
     {
         await using var connection = new NpgsqlConnection(ApplicationConnectionString());
@@ -229,6 +318,19 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
 
         await using var command = new NpgsqlCommand(
             "SELECT COUNT(*) FROM access.tenant_boundary_probes",
+            connection,
+            transaction);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<long> CountVisibleAuditsAsync(Guid sessionClubId)
+    {
+        await using var connection = new NpgsqlConnection(ApplicationConnectionString());
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await SetTenantAsync(connection, transaction, sessionClubId);
+        await using var command = new NpgsqlCommand(
+            "SELECT COUNT(*) FROM access.functional_audit_events",
             connection,
             transaction);
         return (long)(await command.ExecuteScalarAsync())!;
