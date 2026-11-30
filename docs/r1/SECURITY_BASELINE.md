@@ -13,7 +13,8 @@ Aplica estos controles:
 - Gitleaks revisa el historial Git completo y falla ante un secreto detectado; los valores encontrados se redactan del log.
 - Trivy revisa los lockfiles del repositorio y falla ante vulnerabilidades corregibles de severidad `HIGH` o `CRITICAL`.
 - Las imágenes de API, worker y web se construyen localmente dentro del runner y se escanean con el mismo umbral.
-- Cada imagen produce un SBOM CycloneDX JSON conservado como artefacto de CI durante 14 días.
+- El repositorio y cada imagen producen un SBOM CycloneDX JSON conservado como artefacto de CI durante 14 días.
+- El repositorio y las tres imágenes producen informes de licencia; una licencia clasificada como prohibida bloquea el pipeline.
 
 Las herramientas se ejecutan desde imágenes oficiales fijadas simultáneamente por versión y digest multi-arquitectura:
 
@@ -37,7 +38,7 @@ Las versiones y digests se revisan mediante un PR separado. La actualización de
 La evidencia mínima de este corte es:
 
 - resultado exitoso del job `security`;
-- tres SBOM CycloneDX descargables;
+- cuatro SBOM CycloneDX descargables y cuatro informes de licencia;
 - ausencia de secretos detectados en el historial alcanzable;
 - ausencia de vulnerabilidades corregibles `HIGH/CRITICAL` en dependencias e imágenes.
 
