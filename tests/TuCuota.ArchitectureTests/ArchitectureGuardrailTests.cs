@@ -196,12 +196,16 @@ public sealed partial class ArchitectureGuardrailTests
             .Descendants("ProjectReference")
             .Select(element => element.Attribute("Include")?.Value)
             .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => Path.GetFullPath(value!, projectDirectory))
+            .Select(value => NormalizeProjectReferencePath(value!))
+            .Select(value => Path.GetFullPath(value, projectDirectory))
             .Select(Path.GetFileNameWithoutExtension)
             .Where(name => name is not null)
             .Cast<string>()
             .ToArray();
     }
+
+    private static string NormalizeProjectReferencePath(string value) =>
+        value.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
 
     private static bool IsOwnedNamespace(string candidate, string owner) =>
         candidate.Equals(owner, StringComparison.Ordinal) || candidate.StartsWith($"{owner}.", StringComparison.Ordinal);
