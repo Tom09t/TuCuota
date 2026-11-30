@@ -1,6 +1,6 @@
 # R1 — Fundación ejecutable y controles transversales
 
-**Estado:** en construcción  
+**Estado:** cerrado
 **H1:** autorizado el 2026-11-26
 
 ## Primera entrega técnica
@@ -38,7 +38,7 @@ Vite `8.3.8` requiere `@vitejs/plugin-react` compatible con Vite 8. Se fijó `6.
 - TypeScript y build Vite: satisfactorios.
 - Validador documental de R0: satisfactorio.
 
-Estas verificaciones demuestran el scaffolding; no satisfacen por sí solas el gate de salida completo de R1.
+Estas verificaciones, junto con la matriz y evidencia de `R1_CLOSURE.md`, satisfacen el gate de salida de R1 sin adelantar ACCEPTANCE funcionales posteriores.
 
 ## Cortes posteriores
 
@@ -50,6 +50,9 @@ Estas verificaciones demuestran el scaffolding; no satisfacen por sí solas el g
 - `CONTAINER_FOUNDATION.md`: imágenes reproducibles y Compose exclusivo de Desarrollo.
 - `ARCHITECTURE_GUARDRAILS.md`: límites de módulos, referencias y namespaces verificados en CI.
 - `SECURITY_BASELINE.md`: escaneo bloqueante de secretos, dependencias e imágenes, con SBOM de cada imagen.
+- `VISUAL_FOUNDATION_DECISION.md`: decisión explícita de no incorporar una biblioteca visual externa durante R1.
+- `LICENSE_REVIEW.md`: revisión transitiva reproducible de licencias, imágenes, paquetes y Actions.
+- `R1_CLOSURE.md`: matriz de entregables y gates del candidato de cierre.
 
 ## Trazabilidad
 

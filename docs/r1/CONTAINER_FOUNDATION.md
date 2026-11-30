@@ -1,6 +1,6 @@
 # R1 — Fundación de contenedores reproducibles
 
-**Estado:** en construcción
+**Estado:** cerrado para R1
 **Alcance:** empaquetado y ejecución local controlada; sin publicación, cloud ni Producción
 
 ## Resultado del corte
@@ -31,7 +31,7 @@ El volumen `tucuota-development_postgres-development` contiene únicamente datos
 
 ## Límites
 
-Este corte no publica imágenes, crea registries, aprovisiona infraestructura, selecciona proveedor, configura TLS, secretos/KMS, backups, correo, storage ni observabilidad administrada. Tampoco genera todavía SBOM, firma, attestations o escaneo de imágenes; esos controles continúan pendientes en R1.
+Este corte no publica imágenes, crea registries, aprovisiona infraestructura, selecciona proveedor, configura TLS, secretos/KMS, backups, correo, storage ni observabilidad administrada. Los SBOM y escaneos se incorporaron mediante `SECURITY_BASELINE.md`; firma y attestations permanecen fuera de R1.
 
 La migración automática está prohibida fuera de `Development`. Producción mantiene migraciones separadas y controladas conforme ADR-0016.
 

@@ -1,6 +1,6 @@
 # R1 — Fundación de auditoría funcional
 
-**Estado:** en construcción
+**Estado:** cerrado para R1
 **Alcance:** evidencia funcional reutilizable; sin eventos de negocio, datos reales ni dinero real
 
 ## Resultado del corte

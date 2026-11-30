@@ -1,6 +1,6 @@
 # R1 — Recorrido OpenAPI API–PostgreSQL–frontend
 
-**Estado:** en construcción  
+**Estado:** cerrado para R1
 **Alcance:** corte técnico transversal; sin identidad funcional, datos reales ni operaciones financieras
 
 ## Resultado del corte

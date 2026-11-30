@@ -1,6 +1,6 @@
 # R1 — Guardrails de arquitectura
 
-**Estado:** en construcción
+**Estado:** cerrado para R1
 
 **Alcance:** validación automática de los límites internos del monolito modular; sin funcionalidad de negocio
 

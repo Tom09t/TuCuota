@@ -1,6 +1,6 @@
 # R1 — Fundación de observabilidad y correlación
 
-**Estado:** en construcción
+**Estado:** cerrado para R1
 **Alcance:** telemetría técnica portable; sin monitoreo productivo, auditoría funcional ni alertas
 
 ## Resultado del corte
