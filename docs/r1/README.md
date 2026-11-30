@@ -48,6 +48,7 @@ Estas verificaciones demuestran el scaffolding; no satisfacen por sí solas el g
 - `DURABLE_DELIVERY_FOUNDATION.md`: outbox/inbox, idempotencia y concurrencia optimista.
 - `AUDIT_FOUNDATION.md`: auditoría funcional persistente, transaccional, inmutable y aislada por tenant.
 - `CONTAINER_FOUNDATION.md`: imágenes reproducibles y Compose exclusivo de Desarrollo.
+- `ARCHITECTURE_GUARDRAILS.md`: límites de módulos, referencias y namespaces verificados en CI.
 
 ## Trazabilidad
 
