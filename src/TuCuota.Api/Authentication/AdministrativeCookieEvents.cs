@@ -3,10 +3,11 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
 using TuCuota.Modules.Access.Persistence;
+using TuCuota.BuildingBlocks.Tenancy;
 
 namespace TuCuota.Api.Authentication;
 
-public sealed class AdministrativeCookieEvents(AccessDbContext db) : CookieAuthenticationEvents
+public sealed class AdministrativeCookieEvents(AccessDbContext db, TenantContext tenant) : CookieAuthenticationEvents
 {
     public override Task RedirectToLogin(RedirectContext<CookieAuthenticationOptions> context)
     { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; }
@@ -24,6 +25,22 @@ public sealed class AdministrativeCookieEvents(AccessDbContext db) : CookieAuthe
         }
 
         var now = DateTimeOffset.UtcNow;
+        if (context.Principal?.FindFirstValue("identity_type") == "tenant")
+        {
+            if (!Guid.TryParse(context.Principal.FindFirstValue("club_id"), out var clubId))
+            {
+                await RejectAsync(context);
+                return;
+            }
+            await TenantDatabaseScope.BeginAsync(db, tenant, clubId, context.HttpContext.RequestAborted);
+            var tenantSession = await db.TenantAdministrativeSessions.Include(item => item.Account)
+                .SingleOrDefaultAsync(item => item.Id == sessionId, context.HttpContext.RequestAborted);
+            if (tenantSession is null || tenantSession.RevokedAt is not null || tenantSession.ExpiresAt <= now
+                || !tenantSession.Account.IsActive || tenantSession.Account.LockoutEnd > now
+                || tenantSession.SecurityStamp != tenantSession.Account.SecurityStamp)
+                await RejectAsync(context);
+            return;
+        }
         var session = await db.AdministrativeSessions
             .Include(item => item.Administrator)
             .SingleOrDefaultAsync(item => item.Id == sessionId, context.HttpContext.RequestAborted);

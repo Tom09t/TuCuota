@@ -1,0 +1,98 @@
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Testcontainers.PostgreSql;
+using TuCuota.Api.Contracts;
+using TuCuota.BuildingBlocks.Tenancy;
+using TuCuota.Modules.Access.Persistence;
+
+namespace TuCuota.IntegrationTests;
+
+public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
+{
+    private const string Password = "Integration-only-Delegate-42!";
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18.7-alpine")
+        .WithDatabase("tucuota_tenant_access").WithUsername("postgres").WithPassword("integration-admin-only").Build();
+
+    public async ValueTask InitializeAsync() { await _postgres.StartAsync(); await using var db = CreateDbContext(); await db.Database.MigrateAsync(); }
+    public async ValueTask DisposeAsync() => await _postgres.DisposeAsync();
+
+    [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-02")]
+    [Trait("AC", "AC-001-07")]
+    [Trait("AC", "AC-001-12")]
+    public async Task SameEmailCreatesIndependentAccountsAndEachSessionOnlyReadsItsClub()
+    {
+        await using var factory = CreateFactory();
+        using var super = CreateClient(factory);
+        await LoginAsync(super, "admin@example.test", "Integration-only-Password-42!", null);
+        var clubA = await CreateClubAsync(super, "Club A", "club-a");
+        var clubB = await CreateClubAsync(super, "Club B", "club-b");
+        await CreateDelegateAsync(super, clubA.Id, "delegate@example.test");
+        await CreateDelegateAsync(super, clubB.Id, "delegate@example.test");
+
+        using var clientA = CreateClient(factory);
+        using var clientB = CreateClient(factory);
+        await LoginAsync(clientA, "delegate@example.test", Password, "club-a");
+        await LoginAsync(clientB, "delegate@example.test", Password, "club-b");
+
+        var delegatesA = await clientA.GetFromJsonAsync<List<AdministrativeAccountResponse>>("/api/tenant/delegates", TestContext.Current.CancellationToken);
+        var delegatesB = await clientB.GetFromJsonAsync<List<AdministrativeAccountResponse>>("/api/tenant/delegates", TestContext.Current.CancellationToken);
+        Assert.Single(delegatesA!); Assert.Equal(clubA.Id, delegatesA![0].ClubId);
+        Assert.Single(delegatesB!); Assert.Equal(clubB.Id, delegatesB![0].ClubId);
+        Assert.NotEqual(delegatesA[0].Id, delegatesB[0].Id);
+        Assert.Equal(HttpStatusCode.Forbidden, (await clientA.GetAsync("/api/clubs", TestContext.Current.CancellationToken)).StatusCode);
+    }
+
+    [Fact]
+    [Trait("ADR", "ADR-0009")]
+    public async Task FiveFailedPasswordsTemporarilyLockTheTenantAccount()
+    {
+        await using var factory = CreateFactory(); using var super = CreateClient(factory);
+        await LoginAsync(super, "admin@example.test", "Integration-only-Password-42!", null);
+        var club = await CreateClubAsync(super, "Club Lock", "club-lock");
+        await CreateDelegateAsync(super, club.Id, "locked@example.test");
+        using var tenant = CreateClient(factory);
+        for (var attempt = 0; attempt < 5; attempt++)
+            Assert.Equal(HttpStatusCode.Unauthorized, await SendLoginAsync(tenant, "locked@example.test", "wrong-password", "club-lock"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendLoginAsync(tenant, "locked@example.test", Password, "club-lock"));
+    }
+
+    private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+    {
+        builder.UseSetting("ConnectionStrings:PostgreSql", _postgres.GetConnectionString());
+        builder.UseSetting("TuCuota:DevelopmentAdministrator:Email", "admin@example.test");
+        builder.UseSetting("TuCuota:DevelopmentAdministrator:Password", "Integration-only-Password-42!");
+        builder.UseSetting("TuCuota:ApplyDevelopmentMigrations", "true"); builder.UseEnvironment("Development");
+    });
+    private static HttpClient CreateClient(WebApplicationFactory<Program> factory) => factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+    private static async Task LoginAsync(HttpClient client, string email, string password, string? clubSlug) =>
+        Assert.Equal(HttpStatusCode.OK, await SendLoginAsync(client, email, password, clubSlug));
+    private static async Task<HttpStatusCode> SendLoginAsync(HttpClient client, string email, string password, string? clubSlug)
+    {
+        var token = await GetTokenAsync(client);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/session") { Content = JsonContent.Create(new LoginRequest(email, password, clubSlug)) };
+        request.Headers.Add(token.HeaderName, token.Token);
+        return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
+    }
+    private static async Task<ClubResponse> CreateClubAsync(HttpClient client, string name, string slug)
+    {
+        var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, "/api/clubs") { Content = JsonContent.Create(new CreateClubRequest(name, slug)) };
+        request.Headers.Add(token.HeaderName, token.Token); var response = await client.SendAsync(request, TestContext.Current.CancellationToken); response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<ClubResponse>(TestContext.Current.CancellationToken))!;
+    }
+    private static async Task CreateDelegateAsync(HttpClient client, Guid clubId, string email)
+    {
+        var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/clubs/{clubId}/delegates/first") { Content = JsonContent.Create(new CreateFirstDelegateRequest(email, Password)) };
+        request.Headers.Add(token.HeaderName, token.Token); Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode);
+    }
+    private static async Task<AntiforgeryTokenResponse> GetTokenAsync(HttpClient client) => (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery"))!;
+    private AccessDbContext CreateDbContext()
+    {
+        var options = new DbContextOptionsBuilder<AccessDbContext>().UseNpgsql(_postgres.GetConnectionString(), npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", "access")).Options;
+        return new AccessDbContext(options, TenantContext.ForClub(Guid.Parse("11111111-1111-1111-1111-111111111111")));
+    }
+}

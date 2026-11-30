@@ -1,6 +1,6 @@
 # R2 — Alta y consulta de clubes por superadministración
 
-**Estado:** implementado, pendiente de CI y aceptación del PR  
+**Estado:** implementado y fusionado mediante PR #13
 **Fecha:** 2026-11-30  
 **Incremento:** primer corte vertical de R2
 
