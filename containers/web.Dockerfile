@@ -5,7 +5,7 @@ RUN npm ci
 COPY frontend/ .
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.29.3-alpine@sha256:5aea7cc516b419e3526f47dd1531be31a56a046cfe44754d94f9383e13e2ee99
+FROM nginx/nginx-unprivileged:alpine3.24@sha256:2f67b750ab262c5821e067286dd0dc1adaee0ee8418fbe4956e751ac614b668a
 COPY containers/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build --chown=101:101 /src/dist /usr/share/nginx/html
 USER 101

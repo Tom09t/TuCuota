@@ -52,3 +52,53 @@ jobs:
       - run: docker build --file containers/api.Dockerfile --tag tucuota-api:ci .
       - run: docker build --file containers/worker.Dockerfile --tag tucuota-worker:ci .
       - run: docker build --file containers/web.Dockerfile --tag tucuota-web:ci .
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Scan Git history for secrets
+        run: >-
+          docker run --rm
+          --user "$(id -u):$(id -g)"
+          --volume "$PWD:/repo"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          detect --source=/repo --redact --no-banner --exit-code=1
+      - name: Scan locked dependencies
+        run: >-
+          docker run --rm
+          --volume "$PWD:/workspace"
+          --volume trivy-cache:/root/.cache/trivy
+          ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+          fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /workspace
+      - name: Build images for security validation
+        run: |
+          docker build --file containers/api.Dockerfile --tag tucuota-api:security .
+          docker build --file containers/worker.Dockerfile --tag tucuota-worker:security .
+          docker build --file containers/web.Dockerfile --tag tucuota-web:security .
+      - name: Scan images and generate SBOMs
+        run: |
+          mkdir --parents artifacts/security
+          for image in api worker web; do
+            docker run --rm \
+              --volume /var/run/docker.sock:/var/run/docker.sock \
+              --volume "$PWD:/workspace" \
+              --volume trivy-cache:/root/.cache/trivy \
+              ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+              image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "tucuota-$image:security"
+            docker run --rm \
+              --volume /var/run/docker.sock:/var/run/docker.sock \
+              --volume "$PWD:/workspace" \
+              --volume trivy-cache:/root/.cache/trivy \
+              ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+              image --format cyclonedx --output "/workspace/artifacts/security/tucuota-$image.cdx.json" "tucuota-$image:security"
+          done
+      - name: Upload security SBOMs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: r1-security-sboms
+          path: artifacts/security/*.cdx.json
+          if-no-files-found: error
+          retention-days: 14

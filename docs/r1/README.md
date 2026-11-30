@@ -49,6 +49,7 @@ Estas verificaciones demuestran el scaffolding; no satisfacen por sí solas el g
 - `AUDIT_FOUNDATION.md`: auditoría funcional persistente, transaccional, inmutable y aislada por tenant.
 - `CONTAINER_FOUNDATION.md`: imágenes reproducibles y Compose exclusivo de Desarrollo.
 - `ARCHITECTURE_GUARDRAILS.md`: límites de módulos, referencias y namespaces verificados en CI.
+- `SECURITY_BASELINE.md`: escaneo bloqueante de secretos, dependencias e imágenes, con SBOM de cada imagen.
 
 ## Trazabilidad
 
