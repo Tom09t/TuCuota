@@ -1,6 +1,15 @@
 // Generated from src/TuCuota.Api/openapi/TuCuota.Api.json.
 // Do not edit manually; run npm run generate:client.
 
+export interface AdministrativeAccountResponse {
+  id: string;
+  clubId: string;
+  email: string;
+  role: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
 export interface AntiforgeryTokenResponse {
   token: string;
   headerName: string;
@@ -20,9 +29,17 @@ export interface CreateClubRequest {
   slug: string;
 }
 
+export interface CreateFirstDelegateRequest {
+  email: string;
+  password: string;
+}
+
 export interface CurrentSessionResponse {
   authenticated: boolean;
   email: string | null;
+  role?: string | null;
+  clubId?: string | null;
+  clubSlug?: string | null;
 }
 
 export interface HttpValidationProblemDetails {
@@ -37,6 +54,7 @@ export interface HttpValidationProblemDetails {
 export interface LoginRequest {
   email: string;
   password: string;
+  clubSlug?: string | null;
 }
 
 export interface PersistenceStatusResponse {
@@ -98,5 +116,17 @@ export async function createClub(body: CreateClubRequest, baseUrl = '', init?: R
   const response = await fetch(`${baseUrl}/api/clubs`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`CreateClub failed with HTTP ${response.status}.`);
   return response.json() as Promise<ClubResponse>;
+}
+
+export async function createFirstDelegate(clubId: string, body: CreateFirstDelegateRequest, baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/delegates/first`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateFirstDelegate failed with HTTP ${response.status}.`);
+  return response.json() as Promise<AdministrativeAccountResponse>;
+}
+
+export async function listTenantDelegates(baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse[]> {
+  const response = await fetch(`${baseUrl}/api/tenant/delegates`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListTenantDelegates failed with HTTP ${response.status}.`);
+  return response.json() as Promise<AdministrativeAccountResponse[]>;
 }
 

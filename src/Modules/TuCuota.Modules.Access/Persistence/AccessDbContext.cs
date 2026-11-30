@@ -18,6 +18,8 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
     public DbSet<Club> Clubs => Set<Club>();
     public DbSet<PlatformAdministrator> PlatformAdministrators => Set<PlatformAdministrator>();
     public DbSet<AdministrativeSession> AdministrativeSessions => Set<AdministrativeSession>();
+    public DbSet<AdministrativeAccount> AdministrativeAccounts => Set<AdministrativeAccount>();
+    public DbSet<TenantAdministrativeSession> TenantAdministrativeSessions => Set<TenantAdministrativeSession>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -52,6 +54,35 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
             entity.HasOne(session => session.Administrator)
                 .WithMany().HasForeignKey(session => session.AdministratorId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<AdministrativeAccount>(entity =>
+        {
+            entity.ToTable("administrative_accounts", table => table.HasCheckConstraint(
+                "ck_administrative_accounts_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
+            entity.HasKey(account => account.Id);
+            entity.Property(account => account.Id).ValueGeneratedNever();
+            entity.Property(account => account.Email).HasMaxLength(320);
+            entity.Property(account => account.NormalizedEmail).HasMaxLength(320);
+            entity.Property(account => account.PasswordHash).HasMaxLength(1000);
+            entity.Property(account => account.SecurityStamp).HasMaxLength(64);
+            entity.Property(account => account.Role).HasMaxLength(64);
+            entity.HasAlternateKey(account => new { account.ClubId, account.Id });
+            entity.HasIndex(account => new { account.ClubId, account.NormalizedEmail }).IsUnique();
+            entity.HasQueryFilter("Tenant", account => account.ClubId == tenant.ClubId);
+        });
+        modelBuilder.Entity<TenantAdministrativeSession>(entity =>
+        {
+            entity.ToTable("tenant_administrative_sessions", table => table.HasCheckConstraint(
+                "ck_tenant_administrative_sessions_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
+            entity.HasKey(session => session.Id);
+            entity.Property(session => session.Id).ValueGeneratedNever();
+            entity.Property(session => session.SecurityStamp).HasMaxLength(64);
+            entity.HasIndex(session => new { session.ClubId, session.AccountId, session.ExpiresAt });
+            entity.HasOne(session => session.Account).WithMany()
+                .HasForeignKey(session => new { session.ClubId, session.AccountId })
+                .HasPrincipalKey(account => new { account.ClubId, account.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasQueryFilter("Tenant", session => session.ClubId == tenant.ClubId);
         });
         modelBuilder.Entity<TenantBoundaryProbe>(entity =>
         {

@@ -148,6 +148,62 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
                     b.ToTable("clubs", "access");
                 });
 
+            modelBuilder.Entity("TuCuota.Modules.Access.Identity.AdministrativeAccount", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.Property<int>("FailedLoginCount")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("LockoutEnd")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("NormalizedEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("SecurityStamp")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "NormalizedEmail")
+                        .IsUnique();
+
+                    b.ToTable("administrative_accounts", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_administrative_accounts_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
             modelBuilder.Entity("TuCuota.Modules.Access.Identity.AdministrativeSession", b =>
                 {
                     b.Property<Guid>("Id")
@@ -214,6 +270,41 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("platform_administrators", "access");
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Access.Identity.TenantAdministrativeSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SecurityStamp")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "AccountId", "ExpiresAt");
+
+                    b.ToTable("tenant_administrative_sessions", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_tenant_administrative_sessions_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
                 });
 
             modelBuilder.Entity("TuCuota.Modules.Access.Persistence.TenantBoundaryProbe", b =>
@@ -420,6 +511,18 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Administrator");
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Access.Identity.TenantAdministrativeSession", b =>
+                {
+                    b.HasOne("TuCuota.Modules.Access.Identity.AdministrativeAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("ClubId", "AccountId")
+                        .HasPrincipalKey("ClubId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Account");
                 });
 #pragma warning restore 612, 618
         }

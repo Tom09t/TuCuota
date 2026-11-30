@@ -1,9 +1,24 @@
 namespace TuCuota.BuildingBlocks.Tenancy;
 
-public sealed record TenantContext(Guid ClubId, Guid? DisciplineId)
+public sealed class TenantContext
 {
-    public static TenantContext ForClub(Guid clubId) =>
-        clubId == Guid.Empty
-            ? throw new ArgumentException("ClubId must not be empty.", nameof(clubId))
-            : new TenantContext(clubId, null);
+    public Guid ClubId { get; private set; }
+    public Guid? DisciplineId { get; private set; }
+    public bool HasTenant => ClubId != Guid.Empty;
+
+    public void SetClub(Guid clubId)
+    {
+        if (clubId == Guid.Empty) throw new ArgumentException("ClubId must not be empty.", nameof(clubId));
+        if (HasTenant && ClubId != clubId) throw new InvalidOperationException("The tenant cannot change during a unit of work.");
+        ClubId = clubId;
+        DisciplineId = null;
+    }
+
+    public static TenantContext Global() => new();
+    public static TenantContext ForClub(Guid clubId)
+    {
+        var context = new TenantContext();
+        context.SetClub(clubId);
+        return context;
+    }
 }

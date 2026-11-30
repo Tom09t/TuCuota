@@ -50,11 +50,17 @@ for (const [route, pathItem] of Object.entries(document.paths ?? {})) {
     const requestSchema = operation.requestBody?.content?.['application/json']?.schema;
     const requestType = requestSchema ? toTypeScriptType(requestSchema) : null;
     const functionName = `${operation.operationId[0].toLowerCase()}${operation.operationId.slice(1)}`;
-    const parameters = requestType ? `body: ${requestType}, baseUrl = '', init?: RequestInit` : `baseUrl = '', init?: RequestInit`;
+    const pathParameters = [...(pathItem.parameters ?? []), ...(operation.parameters ?? [])]
+      .filter((parameter) => parameter.in === 'path');
+    const argumentsList = pathParameters.map((parameter) => `${parameter.name}: ${toTypeScriptType(parameter.schema)}`);
+    if (requestType) argumentsList.push(`body: ${requestType}`);
+    argumentsList.push(`baseUrl = ''`, `init?: RequestInit`);
+    const parameters = argumentsList.join(', ');
+    const routeExpression = route.replace(/\{(\w+)\}/g, '${$1}');
     lines.push(`export async function ${functionName}(${parameters}): Promise<${returnType}> {`);
     const body = requestType ? `, body: JSON.stringify(body)` : '';
     const contentType = requestType ? `, 'Content-Type': 'application/json'` : '';
-    lines.push(`  const response = await fetch(\`${'${baseUrl}'}${route}\`, { ...init, method: '${method.toUpperCase()}'${body}, headers: { Accept: 'application/json'${contentType}, ...init?.headers } });`);
+    lines.push(`  const response = await fetch(\`${'${baseUrl}'}${routeExpression}\`, { ...init, method: '${method.toUpperCase()}'${body}, headers: { Accept: 'application/json'${contentType}, ...init?.headers } });`);
     lines.push(`  if (!response.ok) throw new Error(\`${operation.operationId} failed with HTTP ${'${response.status}'}.\`);`);
     lines.push(responseSchema ? `  return response.json() as Promise<${returnType}>;` : '  return;');
     lines.push('}', '');
