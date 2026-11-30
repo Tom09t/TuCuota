@@ -1,6 +1,6 @@
 # R1 — Fundación ejecutable y controles transversales
 
-**Estado:** en construcción  
+**Estado:** cerrado
 **H1:** autorizado el 2026-11-26
 
 ## Primera entrega técnica
@@ -38,7 +38,7 @@ Vite `8.3.8` requiere `@vitejs/plugin-react` compatible con Vite 8. Se fijó `6.
 - TypeScript y build Vite: satisfactorios.
 - Validador documental de R0: satisfactorio.
 
-Estas verificaciones demuestran el scaffolding; no satisfacen por sí solas el gate de salida completo de R1.
+Estas verificaciones, junto con la matriz y evidencia de `R1_CLOSURE.md`, satisfacen el gate de salida de R1 sin adelantar ACCEPTANCE funcionales posteriores.
 
 ## Cortes posteriores
 

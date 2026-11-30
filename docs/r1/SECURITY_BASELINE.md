@@ -1,6 +1,6 @@
 # R1 — Baseline de seguridad y cadena de suministro
 
-**Estado:** en construcción
+**Estado:** cerrado para R1
 
 **Alcance:** controles bloqueantes de CI sobre secretos, dependencias e imágenes; sin despliegue ni credenciales productivas
 

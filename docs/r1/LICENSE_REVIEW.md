@@ -1,6 +1,6 @@
 # R1 — Revisión transitiva de licencias y atribuciones
 
-**Estado:** candidato; pendiente de evidencia del PR de cierre  
+**Estado:** aprobada para R1
 **Fecha de corte:** 2026-11-30
 
 ## Alcance
@@ -35,9 +35,18 @@ Las licencias recíprocas, de aviso o desconocidas no se aprueban automáticamen
 
 Se conservan los avisos y textos de licencia suministrados por cada paquete e imagen. Las dependencias runtime directas usan MIT, Apache-2.0 o PostgreSQL según el inventario aprobado de R0. Los componentes GPL/LGPL que puedan existir como paquetes del sistema se distribuyen sin modificación bajo los avisos de sus imágenes base; su presencia debe seguir visible en el informe y no autoriza copiar código hacia componentes propietarios.
 
+## Evidencia efectiva
+
+- Commit evaluado: `92611e63f1929cb8ee457715604769a1cdd67b14`.
+- Run `R1 Foundation CI`: `46519335315`, satisfactorio.
+- Run `R0 Documentation CI`: `46519335565`, satisfactorio.
+- Artefacto: `15427600103`, `r1-security-sboms`, 91.843 bytes.
+- Digest del artefacto: `sha256:bca178e4c37dc7437c95adb8b291c3149266143e0157eb28613d69db4e7a4a0f`.
+- Vencimiento operativo del artefacto de CI: 2026-12-14; la configuración reproducible permanece versionada.
+
 ## Resultado sobre PAR-024
 
-PAR-024 permanece `En verificación` hasta que el PR de cierre produzca informes sin licencias bloqueantes y los artefactos esperados. Solo después de esa evidencia podrá actualizarse a `Aprobado` y cerrarse R1.
+PAR-024 queda `Aprobado para R1`: el pipeline no detectó licencias prohibidas y publicó los informes y SBOM requeridos. Debe revalidarse ante nuevas dependencias, nuevas imágenes o antes de distribuir un candidato productivo; la revisión jurídica posterior continúa siendo obligatoria cuando aplique.
 
 ## Trazabilidad
 

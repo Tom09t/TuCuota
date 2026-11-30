@@ -1,6 +1,6 @@
 # R1 — Fundación de persistencia multitenant
 
-**Estado:** en construcción  
+**Estado:** cerrado para R1
 **Alcance:** primer corte técnico de persistencia; sin funcionalidad financiera ni datos reales
 
 ## Resultado del corte

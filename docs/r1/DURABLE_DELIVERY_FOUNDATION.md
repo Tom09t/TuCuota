@@ -1,6 +1,6 @@
 # R1 — Fundación de entrega durable e idempotencia
 
-**Estado:** en construcción
+**Estado:** cerrado para R1
 **Alcance:** primitivas técnicas reutilizables; sin mensajes funcionales, proveedores externos ni dinero real
 
 ## Resultado del corte
