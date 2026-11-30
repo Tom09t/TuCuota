@@ -1,6 +1,44 @@
 // Generated from src/TuCuota.Api/openapi/TuCuota.Api.json.
 // Do not edit manually; run npm run generate:client.
 
+export interface AntiforgeryTokenResponse {
+  token: string;
+  headerName: string;
+}
+
+export interface ClubResponse {
+  id: string;
+  name: string;
+  slug: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateClubRequest {
+  name: string;
+  slug: string;
+}
+
+export interface CurrentSessionResponse {
+  authenticated: boolean;
+  email: string | null;
+}
+
+export interface HttpValidationProblemDetails {
+  type?: string | null;
+  title?: string | null;
+  status?: number | null;
+  detail?: string | null;
+  instance?: string | null;
+  errors?: string;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
 export interface PersistenceStatusResponse {
   provider: string;
   schema: string;
@@ -15,14 +53,50 @@ export interface SystemStatusResponse {
 }
 
 export async function getSystemStatus(baseUrl = '', init?: RequestInit): Promise<SystemStatusResponse> {
-  const response = await fetch(`${baseUrl}/api/system`, { ...init, headers: { Accept: 'application/json', ...init?.headers } });
+  const response = await fetch(`${baseUrl}/api/system`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetSystemStatus failed with HTTP ${response.status}.`);
   return response.json() as Promise<SystemStatusResponse>;
 }
 
 export async function getPersistenceStatus(baseUrl = '', init?: RequestInit): Promise<PersistenceStatusResponse> {
-  const response = await fetch(`${baseUrl}/api/system/persistence`, { ...init, headers: { Accept: 'application/json', ...init?.headers } });
+  const response = await fetch(`${baseUrl}/api/system/persistence`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetPersistenceStatus failed with HTTP ${response.status}.`);
   return response.json() as Promise<PersistenceStatusResponse>;
+}
+
+export async function getAntiforgeryToken(baseUrl = '', init?: RequestInit): Promise<AntiforgeryTokenResponse> {
+  const response = await fetch(`${baseUrl}/api/auth/antiforgery`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetAntiforgeryToken failed with HTTP ${response.status}.`);
+  return response.json() as Promise<AntiforgeryTokenResponse>;
+}
+
+export async function getAdministrativeSession(baseUrl = '', init?: RequestInit): Promise<CurrentSessionResponse> {
+  const response = await fetch(`${baseUrl}/api/auth/session`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetAdministrativeSession failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CurrentSessionResponse>;
+}
+
+export async function createAdministrativeSession(body: LoginRequest, baseUrl = '', init?: RequestInit): Promise<CurrentSessionResponse> {
+  const response = await fetch(`${baseUrl}/api/auth/session`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateAdministrativeSession failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CurrentSessionResponse>;
+}
+
+export async function deleteAdministrativeSession(baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/auth/session`, { ...init, method: 'DELETE', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`DeleteAdministrativeSession failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function listClubs(baseUrl = '', init?: RequestInit): Promise<ClubResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListClubs failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubResponse[]>;
+}
+
+export async function createClub(body: CreateClubRequest, baseUrl = '', init?: RequestInit): Promise<ClubResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateClub failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubResponse>;
 }
 
