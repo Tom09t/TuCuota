@@ -1,6 +1,6 @@
 # R2 — Endurecimiento de autorización y aislamiento
 
-**Estado:** implementado, pendiente de CI y aceptación del PR
+**Estado:** implementado y fusionado mediante PR #22
 **Fecha:** 2026-12-01
 **Incremento:** décimo corte vertical de R2
 

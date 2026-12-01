@@ -7,7 +7,8 @@ SaaS multiclub de cuotas deportivas, con piloto inicial previsto para Obras Futs
 - `baseline-v1` aprobada.
 - R0 cerrado y H1 autorizado.
 - R1 cerrado oficialmente en `main` mediante el PR #12.
-- R2 en construcción por cortes verticales; el primer corte de alta y consulta de clubes está documentado en `docs/r2/R2_CLUB_BOOTSTRAP.md`.
+- El alcance propio de R2 está verificado; su cierre y la descomposición de evidencia acumulativa se documentan en `docs/r2/R2_CLOSURE.md`.
+- R3 es el siguiente incremento habilitado. Debe iniciarse en una rama y un chat nuevos, partiendo de `main` después de fusionar la corrección del gate de R2.
 - Producción, infraestructura productiva, datos reales, credenciales financieras y dinero real permanecen prohibidos.
 
 El repositorio contiene la solución .NET 10, API y Worker, módulos, frontend React/TypeScript, PostgreSQL, migraciones, pruebas y documentación normativa.
@@ -24,7 +25,7 @@ npm run build
 
 Las pruebas de integración requieren Docker y utilizan PostgreSQL real mediante Testcontainers.
 
-## Desarrollo del primer corte R2
+## Desarrollo local de acceso administrativo
 
 El bootstrap de superadministración sólo se ejecuta en ambiente Development, con migraciones habilitadas y estas claves aportadas fuera del repositorio:
 
