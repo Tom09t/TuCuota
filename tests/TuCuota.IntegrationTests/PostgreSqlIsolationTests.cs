@@ -9,6 +9,7 @@ using TuCuota.BuildingBlocks.Tenancy;
 using TuCuota.Modules.Access.Persistence;
 using TuCuota.Modules.Access.Reliability;
 using TuCuota.Modules.Access.Identity;
+using TuCuota.Modules.Access.Clubs;
 
 namespace TuCuota.IntegrationTests;
 
@@ -41,6 +42,9 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
             GRANT SELECT, INSERT, UPDATE, DELETE ON access.idempotency_records TO {{ApplicationRole}};
             GRANT SELECT, INSERT ON access.functional_audit_events TO {{ApplicationRole}};
             GRANT SELECT, INSERT, UPDATE ON access.password_recovery_tokens TO {{ApplicationRole}};
+            GRANT SELECT, INSERT, UPDATE ON access.disciplines TO {{ApplicationRole}};
+            GRANT SELECT, INSERT, UPDATE ON access.administrative_accounts TO {{ApplicationRole}};
+            GRANT SELECT, INSERT, UPDATE ON access.tenant_administrative_sessions TO {{ApplicationRole}};
             """);
     }
 
@@ -79,6 +83,42 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
 
         Assert.Equal(1, await CountVisibleRecoveryTokensAsync(ClubA));
         Assert.Equal(1, await CountVisibleRecoveryTokensAsync(ClubB));
+    }
+
+    [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-02")]
+    [Trait("AC", "AC-001-12")]
+    public async Task R2DisciplineAccountAndSessionTablesAreIsolatedByPostgreSqlRls()
+    {
+        Guid accountAId;
+        Guid accountBId;
+        await using (var db = CreateDbContext(_postgres.GetConnectionString(), ClubA))
+        {
+            var now = DateTimeOffset.UtcNow;
+            var accountA = NewAccount(ClubA, "rls-a@example.test", now);
+            var accountB = NewAccount(ClubB, "rls-b@example.test", now);
+            accountAId = accountA.Id;
+            accountBId = accountB.Id;
+            db.Disciplines.AddRange(
+                NewDiscipline(ClubA, "Fútbol A", "futbol-a", now),
+                NewDiscipline(ClubB, "Fútbol B", "futbol-b", now));
+            db.AdministrativeAccounts.AddRange(accountA, accountB);
+            db.TenantAdministrativeSessions.AddRange(
+                NewTenantSession(ClubA, accountAId, accountA.SecurityStamp, now),
+                NewTenantSession(ClubB, accountBId, accountB.SecurityStamp, now));
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(1, await CountVisibleR2RowsAsync(ClubA, "disciplines"));
+        Assert.Equal(1, await CountVisibleR2RowsAsync(ClubB, "disciplines"));
+        Assert.Equal(1, await CountVisibleR2RowsAsync(ClubA, "accounts"));
+        Assert.Equal(1, await CountVisibleR2RowsAsync(ClubB, "accounts"));
+        Assert.Equal(1, await CountVisibleR2RowsAsync(ClubA, "sessions"));
+        Assert.Equal(1, await CountVisibleR2RowsAsync(ClubB, "sessions"));
+
+        var crossTenantInsert = await Assert.ThrowsAsync<PostgresException>(() => InsertDisciplineAsync(ClubA, ClubB));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, crossTenantInsert.SqlState);
     }
 
     [Fact]
@@ -369,6 +409,39 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
         return (long)(await command.ExecuteScalarAsync())!;
     }
 
+    private async Task<long> CountVisibleR2RowsAsync(Guid sessionClubId, string surface)
+    {
+        var sql = surface switch
+        {
+            "disciplines" => "SELECT COUNT(*) FROM access.disciplines",
+            "accounts" => "SELECT COUNT(*) FROM access.administrative_accounts",
+            "sessions" => "SELECT COUNT(*) FROM access.tenant_administrative_sessions",
+            _ => throw new ArgumentOutOfRangeException(nameof(surface)),
+        };
+        await using var connection = new NpgsqlConnection(ApplicationConnectionString());
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await SetTenantAsync(connection, transaction, sessionClubId);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task InsertDisciplineAsync(Guid sessionClubId, Guid rowClubId)
+    {
+        await using var connection = new NpgsqlConnection(ApplicationConnectionString());
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await SetTenantAsync(connection, transaction, sessionClubId);
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO access.disciplines
+                ("Id", "ClubId", "Name", "Slug", "IsActive", "CreatedAt", "UpdatedAt")
+            VALUES ($1, $2, 'Cross tenant', 'cross-tenant', TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            """, connection, transaction);
+        command.Parameters.AddWithValue(Guid.NewGuid());
+        command.Parameters.AddWithValue(rowClubId);
+        await command.ExecuteNonQueryAsync();
+    }
+
     private static AdministrativeAccount NewAccount(Guid clubId, string email, DateTimeOffset now) => new()
     {
         Id = Guid.NewGuid(), ClubId = clubId, Email = email, NormalizedEmail = email.ToUpperInvariant(),
@@ -380,6 +453,19 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
     {
         Id = Guid.NewGuid(), ClubId = clubId, AccountId = accountId, TokenHash = hash,
         CreatedAt = now, ExpiresAt = now.AddMinutes(30),
+    };
+
+    private static Discipline NewDiscipline(Guid clubId, string name, string slug, DateTimeOffset now) => new()
+    {
+        Id = Guid.NewGuid(), ClubId = clubId, Name = name, Slug = slug, IsActive = true,
+        CreatedAt = now, UpdatedAt = now,
+    };
+
+    private static TenantAdministrativeSession NewTenantSession(
+        Guid clubId, Guid accountId, string securityStamp, DateTimeOffset now) => new()
+    {
+        Id = Guid.NewGuid(), ClubId = clubId, AccountId = accountId, SecurityStamp = securityStamp,
+        CreatedAt = now, ExpiresAt = now.AddHours(8),
     };
 
     private static async Task SetTenantAsync(
