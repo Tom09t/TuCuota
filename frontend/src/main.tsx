@@ -1,7 +1,7 @@
 import { FormEvent, StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
-import { createAdministrativeSession, createClub, createFirstDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, listClubs, listTenantDelegates } from './api/generated';
+import { createAdministrativeSession, createClub, createFirstDelegate, createTenantDelegate, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, listClubs, listTenantDelegates } from './api/generated';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -12,6 +12,7 @@ function App() {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [clubSlug, setClubSlug] = useState('');
   const [name, setName] = useState(''); const [slug, setSlug] = useState('');
   const [delegateClub, setDelegateClub] = useState(''); const [delegateEmail, setDelegateEmail] = useState(''); const [delegatePassword, setDelegatePassword] = useState('');
+  const [newDelegateEmail, setNewDelegateEmail] = useState(''); const [newDelegatePassword, setNewDelegatePassword] = useState(''); const [deactivationReason, setDeactivationReason] = useState('');
   const session = useQuery({ queryKey: ['session'], queryFn: () => getAdministrativeSession('', credentials) });
   const isSuperadministrator = session.data?.role === 'Superadministrator';
   const clubs = useQuery({ queryKey: ['clubs'], queryFn: () => listClubs('', credentials), enabled: session.isSuccess && isSuperadministrator });
@@ -20,6 +21,8 @@ function App() {
   const logout = useMutation({ mutationFn: async () => deleteAdministrativeSession('', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { queryClient.clear(); location.reload(); } });
   const addClub = useMutation({ mutationFn: async () => createClub({ name, slug }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setName(''); setSlug(''); queryClient.invalidateQueries({ queryKey: ['clubs'] }); } });
   const addDelegate = useMutation({ mutationFn: async () => createFirstDelegate(delegateClub, { email: delegateEmail, password: delegatePassword }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setDelegateEmail(''); setDelegatePassword(''); } });
+  const addTenantDelegate = useMutation({ mutationFn: async () => createTenantDelegate({ email: newDelegateEmail, password: newDelegatePassword }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setNewDelegateEmail(''); setNewDelegatePassword(''); queryClient.invalidateQueries({ queryKey: ['delegates'] }); } });
+  const deactivateDelegate = useMutation({ mutationFn: async (accountId: string) => deactivateTenantDelegate(accountId, { reason: deactivationReason }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setDeactivationReason(''); queryClient.invalidateQueries({ queryKey: ['delegates'] }); } });
   const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
 
   return <main><header><p className="eyebrow">R2 · Acceso tenant-aware</p><h1>Sistema Tu Cuota</h1><p>Administración segura por club.</p></header>
@@ -36,7 +39,10 @@ function App() {
           <label>Club<select required value={delegateClub} onChange={event => setDelegateClub(event.target.value)}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label>
           <label>Correo<input type="email" required value={delegateEmail} onChange={event => setDelegateEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={delegatePassword} onChange={event => setDelegatePassword(event.target.value)} /></label><button disabled={addDelegate.isPending}>Crear primer delegado</button>
         </form>{addDelegate.isSuccess && <p role="status">Delegado creado.</p>}{addDelegate.isError && <p role="alert">No fue posible crear el delegado; el club puede ya tener uno.</p>}</section></>
-        : <section aria-labelledby="tenant-title"><h2 id="tenant-title">Delegados de {session.data.clubSlug}</h2><ul>{delegates.data?.map(delegate => <li key={delegate.id}><strong>{delegate.email}</strong><span>{delegate.isActive ? 'Activo' : 'Inactivo'}</span></li>)}</ul>{delegates.isError && <p role="alert">No fue posible consultar los delegados del club.</p>}</section>}
+        : <><section aria-labelledby="tenant-create-title"><h2 id="tenant-create-title">Agregar delegado</h2><form onSubmit={submit(() => addTenantDelegate.mutate())}>
+          <label>Correo<input type="email" required value={newDelegateEmail} onChange={event => setNewDelegateEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={newDelegatePassword} onChange={event => setNewDelegatePassword(event.target.value)} /></label><button disabled={addTenantDelegate.isPending}>Agregar delegado</button>
+        </form>{addTenantDelegate.isError && <p role="alert">No fue posible agregar el delegado.</p>}</section>
+        <section aria-labelledby="tenant-title"><h2 id="tenant-title">Delegados de {session.data.clubSlug}</h2><label>Motivo para la baja<input required minLength={3} maxLength={500} value={deactivationReason} onChange={event => setDeactivationReason(event.target.value)} /></label><ul>{delegates.data?.map(delegate => <li key={delegate.id}><div><strong>{delegate.email}</strong><span>{delegate.isActive ? 'Activo' : 'Inactivo'}</span></div>{delegate.isActive && <button className="danger" disabled={deactivateDelegate.isPending || deactivationReason.length < 3} onClick={() => deactivateDelegate.mutate(delegate.id)}>Desactivar</button>}</li>)}</ul>{deactivateDelegate.isError && <p role="alert">No se puede desactivar al último delegado activo.</p>}{delegates.isError && <p role="alert">No fue posible consultar los delegados del club.</p>}</section></>}
     </>}<p className="scope">Sin datos reales, Producción ni operaciones financieras.</p></main>;
 }
 createRoot(document.getElementById('root')!).render(<StrictMode><QueryClientProvider client={queryClient}><App /></QueryClientProvider></StrictMode>);
