@@ -1,7 +1,7 @@
 import { FormEvent, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
-import { createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getCurrentDiscipline, getTenantClubIdentity, listClubDisciplines, listClubs, listDisciplineAdministrators, listTenantDelegates, listTenantDisciplines, reactivateClub, updateTenantClubIdentity } from './api/generated';
+import { createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getCurrentDiscipline, getTenantClubIdentity, listClubDisciplines, listClubs, listDisciplineAdministrators, listTenantDelegates, listTenantDisciplines, reactivateClub, requestPasswordRecovery, resetPassword, updateTenantClubIdentity } from './api/generated';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -10,6 +10,8 @@ async function csrfHeaders() { const token = await getAntiforgeryToken('', crede
 
 function App() {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [clubSlug, setClubSlug] = useState('');
+  const [recoveryClub, setRecoveryClub] = useState(''); const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [recoveryToken, setRecoveryToken] = useState(''); const [newPassword, setNewPassword] = useState('');
   const [name, setName] = useState(''); const [slug, setSlug] = useState('');
   const [clubStatusReason, setClubStatusReason] = useState('');
   const [delegateClub, setDelegateClub] = useState(''); const [delegateEmail, setDelegateEmail] = useState(''); const [delegatePassword, setDelegatePassword] = useState('');
@@ -29,6 +31,8 @@ function App() {
   const currentDiscipline = useQuery({ queryKey: ['current-discipline'], queryFn: () => getCurrentDiscipline('', credentials), enabled: session.data?.role === 'DisciplineAdministrator' });
   const disciplineAdministrators = useQuery({ queryKey: ['discipline-administrators'], queryFn: () => listDisciplineAdministrators('', credentials), enabled: session.data?.role === 'DisciplineAdministrator' });
   const login = useMutation({ mutationFn: async () => createAdministrativeSession({ email, password, clubSlug: clubSlug || null }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['session'] }) });
+  const requestRecovery = useMutation({ mutationFn: async () => requestPasswordRecovery({ clubSlug: recoveryClub, email: recoveryEmail }, '', { ...credentials, headers: await csrfHeaders() }) });
+  const completeRecovery = useMutation({ mutationFn: async () => resetPassword({ clubSlug: recoveryClub, token: recoveryToken, newPassword }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setRecoveryToken(''); setNewPassword(''); } });
   const logout = useMutation({ mutationFn: async () => deleteAdministrativeSession('', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { queryClient.clear(); location.reload(); } });
   const addClub = useMutation({ mutationFn: async () => createClub({ name, slug }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setName(''); setSlug(''); queryClient.invalidateQueries({ queryKey: ['clubs'] }); } });
   const changeClubStatus = useMutation({ mutationFn: async ({ id, active }: { id: string; active: boolean }) => active ? deactivateClub(id, { reason: clubStatusReason }, '', { ...credentials, headers: await csrfHeaders() }) : reactivateClub(id, { reason: clubStatusReason }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setClubStatusReason(''); queryClient.invalidateQueries({ queryKey: ['clubs'] }); } });
@@ -44,11 +48,17 @@ function App() {
   const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
 
   return <main><header><p className="eyebrow">R2 · Acceso tenant-aware</p><h1>Sistema Tu Cuota</h1><p>Administración segura por club.</p></header>
-    {!session.isSuccess ? <section aria-labelledby="login-title"><h2 id="login-title">Iniciar sesión</h2><form onSubmit={submit(() => login.mutate())}>
+    {!session.isSuccess ? <><section aria-labelledby="login-title"><h2 id="login-title">Iniciar sesión</h2><form onSubmit={submit(() => login.mutate())}>
       <label>Club <span className="hint">Dejar vacío para superadministración</span><input autoComplete="organization" value={clubSlug} onChange={event => setClubSlug(event.target.value.toLowerCase())} placeholder="slug-del-club" /></label>
       <label>Correo<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} /></label>
       <label>Contraseña<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} /></label>
-      <button disabled={login.isPending}>Ingresar</button></form>{(login.isError || session.isError) && <p role="alert">No fue posible autenticar la cuenta.</p>}</section> : <>
+      <button disabled={login.isPending}>Ingresar</button></form>{(login.isError || session.isError) && <p role="alert">No fue posible autenticar la cuenta.</p>}</section>
+      <section aria-labelledby="recovery-title"><h2 id="recovery-title">Recuperar contraseña</h2>
+        <form onSubmit={submit(() => requestRecovery.mutate())}><label>Club<input required value={recoveryClub} onChange={event => setRecoveryClub(event.target.value.toLowerCase())} placeholder="slug-del-club" /></label><label>Correo<input type="email" required value={recoveryEmail} onChange={event => setRecoveryEmail(event.target.value)} /></label><button disabled={requestRecovery.isPending}>Solicitar enlace</button></form>
+        {requestRecovery.isSuccess && <p role="status">Si la cuenta existe, enviamos las instrucciones de recuperación.</p>}
+        <h3>Usar enlace de recuperación</h3><form onSubmit={submit(() => completeRecovery.mutate())}><label>Token<input required value={recoveryToken} onChange={event => setRecoveryToken(event.target.value)} /></label><label>Nueva contraseña<input type="password" required minLength={12} value={newPassword} onChange={event => setNewPassword(event.target.value)} /></label><button disabled={completeRecovery.isPending || recoveryClub.length < 2}>Cambiar contraseña</button></form>
+        {completeRecovery.isSuccess && <p role="status">Contraseña actualizada. Ya podés iniciar sesión.</p>}{completeRecovery.isError && <p role="alert">El enlace es inválido o venció.</p>}
+      </section></> : <>
       <div className="session"><span>{session.data.email} · {session.data.role}{session.data.clubSlug ? ` · /${session.data.clubSlug}` : ''}</span><button className="secondary" onClick={() => logout.mutate()}>Cerrar sesión</button></div>
       {isSuperadministrator ? <><section aria-labelledby="club-title"><h2 id="club-title">Clubes</h2><form onSubmit={submit(() => addClub.mutate())} className="club-form">
         <label>Nombre<input required minLength={2} maxLength={200} value={name} onChange={event => setName(event.target.value)} /></label><label>Slug<input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={slug} onChange={event => setSlug(event.target.value.toLowerCase())} /></label><button disabled={addClub.isPending}>Crear club</button></form>

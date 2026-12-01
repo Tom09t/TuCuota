@@ -8,6 +8,7 @@ using TuCuota.Api.Contracts;
 using TuCuota.BuildingBlocks.Tenancy;
 using TuCuota.Modules.Access.Persistence;
 using TuCuota.Modules.Access.Reliability;
+using TuCuota.Modules.Access.Identity;
 
 namespace TuCuota.IntegrationTests;
 
@@ -39,6 +40,7 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
             GRANT SELECT, INSERT, UPDATE, DELETE ON access.inbox_messages TO {{ApplicationRole}};
             GRANT SELECT, INSERT, UPDATE, DELETE ON access.idempotency_records TO {{ApplicationRole}};
             GRANT SELECT, INSERT ON access.functional_audit_events TO {{ApplicationRole}};
+            GRANT SELECT, INSERT, UPDATE ON access.password_recovery_tokens TO {{ApplicationRole}};
             """);
     }
 
@@ -56,6 +58,27 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
 
         var exception = await Assert.ThrowsAsync<PostgresException>(() => InsertProbeAsync(ClubB, ClubA));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, exception.SqlState);
+    }
+
+    [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-12")]
+    public async Task PasswordRecoveryTokensAreIsolatedByPostgreSqlRls()
+    {
+        await using (var db = CreateDbContext(_postgres.GetConnectionString(), ClubA))
+        {
+            var now = DateTimeOffset.UtcNow;
+            var accountA = NewAccount(ClubA, "a@example.test", now);
+            var accountB = NewAccount(ClubB, "b@example.test", now);
+            db.AdministrativeAccounts.AddRange(accountA, accountB);
+            db.PasswordRecoveryTokens.AddRange(
+                NewRecoveryToken(ClubA, accountA.Id, new string('A', 64), now),
+                NewRecoveryToken(ClubB, accountB.Id, new string('B', 64), now));
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(1, await CountVisibleRecoveryTokensAsync(ClubA));
+        Assert.Equal(1, await CountVisibleRecoveryTokensAsync(ClubB));
     }
 
     [Fact]
@@ -335,6 +358,29 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
             transaction);
         return (long)(await command.ExecuteScalarAsync())!;
     }
+
+    private async Task<long> CountVisibleRecoveryTokensAsync(Guid sessionClubId)
+    {
+        await using var connection = new NpgsqlConnection(ApplicationConnectionString());
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await SetTenantAsync(connection, transaction, sessionClubId);
+        await using var command = new NpgsqlCommand("SELECT COUNT(*) FROM access.password_recovery_tokens", connection, transaction);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private static AdministrativeAccount NewAccount(Guid clubId, string email, DateTimeOffset now) => new()
+    {
+        Id = Guid.NewGuid(), ClubId = clubId, Email = email, NormalizedEmail = email.ToUpperInvariant(),
+        PasswordHash = "integration-only", SecurityStamp = Guid.NewGuid().ToString("N"), Role = "Delegate",
+        IsActive = true, CreatedAt = now,
+    };
+
+    private static PasswordRecoveryToken NewRecoveryToken(Guid clubId, Guid accountId, string hash, DateTimeOffset now) => new()
+    {
+        Id = Guid.NewGuid(), ClubId = clubId, AccountId = accountId, TokenHash = hash,
+        CreatedAt = now, ExpiresAt = now.AddMinutes(30),
+    };
 
     private static async Task SetTenantAsync(
         NpgsqlConnection connection,

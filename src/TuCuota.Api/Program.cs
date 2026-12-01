@@ -11,6 +11,9 @@ using Microsoft.OpenApi;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.WebUtilities;
 using TuCuota.Api.Contracts;
 using TuCuota.Api.Health;
 using TuCuota.Api.Authentication;
@@ -21,6 +24,7 @@ using TuCuota.Modules.Access.Persistence;
 using TuCuota.Modules.Access.Auditing;
 using TuCuota.Modules.Access.Clubs;
 using TuCuota.Modules.Access.Identity;
+using TuCuota.Modules.Access.Reliability;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -40,7 +44,9 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     {
         options.Cookie.Name = "__Host-TuCuota.Admin";
         options.Cookie.HttpOnly = true;
-        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+            ? CookieSecurePolicy.SameAsRequest
+            : CookieSecurePolicy.Always;
         options.Cookie.SameSite = SameSiteMode.Lax;
         options.Cookie.Path = "/";
         options.ExpireTimeSpan = TimeSpan.FromHours(8);
@@ -136,6 +142,76 @@ app.MapGet("/api/auth/antiforgery", (HttpContext context, IAntiforgery antiforge
     var tokens = antiforgery.GetAndStoreTokens(context);
     return Results.Ok(new AntiforgeryTokenResponse(tokens.RequestToken!, tokens.HeaderName!));
 }).AllowAnonymous().WithName("GetAntiforgeryToken").Produces<AntiforgeryTokenResponse>();
+
+app.MapPost("/api/auth/password-recovery/request", async (RequestPasswordRecoveryRequest request, HttpContext context,
+    IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var slug = request.ClubSlug.Trim().ToLowerInvariant();
+    var normalizedEmail = request.Email.Trim().ToUpperInvariant();
+    if (slug.Length is < 2 or > 100 || normalizedEmail.Length is < 3 or > 320)
+        return Results.Accepted();
+    var club = await db.Clubs.AsNoTracking().SingleOrDefaultAsync(item => item.Slug == slug && item.IsActive, cancellationToken);
+    if (club is null) return Results.Accepted();
+    await TenantDatabaseScope.BeginAsync(db, tenant, club.Id, cancellationToken);
+    var account = await db.AdministrativeAccounts.SingleOrDefaultAsync(
+        item => item.NormalizedEmail == normalizedEmail && item.IsActive, cancellationToken);
+    if (account is not null)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var rawToken = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        db.PasswordRecoveryTokens.Add(new PasswordRecoveryToken
+        {
+            Id = Guid.NewGuid(), ClubId = club.Id, AccountId = account.Id, TokenHash = HashRecoveryToken(rawToken),
+            CreatedAt = now, ExpiresAt = now.AddMinutes(30),
+        });
+        db.OutboxMessages.Add(new OutboxMessage
+        {
+            MessageId = Guid.NewGuid(), ClubId = club.Id, MessageType = "access.password-recovery.requested",
+            Payload = JsonSerializer.Serialize(new { account.Email, ClubSlug = club.Slug, Token = rawToken }),
+            OccurredAt = now, AvailableAt = now, CorrelationId = context.TraceIdentifier,
+        });
+        db.FunctionalAuditEvents.Add(CreateAudit(context, club.Id, account.Id.ToString(), "password-recovery", null,
+            "administrative.password-recovery.requested", "AdministrativeAccount", account.Id.ToString(),
+            new { account.Email }));
+        await db.SaveChangesAsync(cancellationToken);
+    }
+    return Results.Accepted();
+}).AllowAnonymous().RequireRateLimiting("administrative-login").WithName("RequestPasswordRecovery")
+    .Produces(202).Produces(400).Produces(429);
+
+app.MapPost("/api/auth/password-recovery/reset", async (ResetPasswordRequest request, HttpContext context,
+    IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    if (request.NewPassword.Length is < 12 or > 200 || string.IsNullOrWhiteSpace(request.Token))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["password"] = ["Token o contraseña inválidos."] });
+    var slug = request.ClubSlug.Trim().ToLowerInvariant();
+    var club = await db.Clubs.AsNoTracking().SingleOrDefaultAsync(item => item.Slug == slug && item.IsActive, cancellationToken);
+    if (club is null) return Results.BadRequest(new { code = "invalid_or_expired_recovery_token" });
+    await TenantDatabaseScope.BeginAsync(db, tenant, club.Id, cancellationToken);
+    var now = DateTimeOffset.UtcNow;
+    var tokenHash = HashRecoveryToken(request.Token);
+    var recovery = await db.PasswordRecoveryTokens.Include(item => item.Account).SingleOrDefaultAsync(
+        item => item.TokenHash == tokenHash && item.UsedAt == null && item.ExpiresAt > now && item.Account.IsActive,
+        cancellationToken);
+    if (recovery is null) return Results.BadRequest(new { code = "invalid_or_expired_recovery_token" });
+    recovery.UsedAt = now;
+    recovery.Account.PasswordHash = new PasswordHasher<AdministrativeAccount>().HashPassword(recovery.Account, request.NewPassword);
+    recovery.Account.SecurityStamp = Guid.NewGuid().ToString("N");
+    recovery.Account.FailedLoginCount = 0;
+    recovery.Account.LockoutEnd = null;
+    await db.TenantAdministrativeSessions.Where(item => item.AccountId == recovery.AccountId && item.RevokedAt == null)
+        .ExecuteUpdateAsync(updates => updates.SetProperty(item => item.RevokedAt, now), cancellationToken);
+    db.FunctionalAuditEvents.Add(CreateAudit(context, club.Id, recovery.AccountId.ToString(), "password-recovery", null,
+        "administrative.password-recovery.completed", "AdministrativeAccount", recovery.AccountId.ToString(),
+        new { recovery.Account.Email }));
+    await db.SaveChangesAsync(cancellationToken);
+    return Results.NoContent();
+}).AllowAnonymous().RequireRateLimiting("administrative-login").WithName("ResetPassword")
+    .Produces(204).Produces(400).ProducesValidationProblem().Produces(429);
 
 app.MapPost("/api/auth/session", async (LoginRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
 {
@@ -867,6 +943,9 @@ static (string? Value, bool Invalid) NormalizeHttpsUrl(string? value)
         && uri.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(uri.UserInfo)
         ? (trimmed, false) : (null, true);
 }
+
+static string HashRecoveryToken(string token) =>
+    Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
 static bool IsHexColor(string value) => value.Length == 7 && value[0] == '#'
     && value[1..].All(character => char.IsAsciiHexDigit(character));

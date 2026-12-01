@@ -21,6 +21,7 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
     public DbSet<AdministrativeSession> AdministrativeSessions => Set<AdministrativeSession>();
     public DbSet<AdministrativeAccount> AdministrativeAccounts => Set<AdministrativeAccount>();
     public DbSet<TenantAdministrativeSession> TenantAdministrativeSessions => Set<TenantAdministrativeSession>();
+    public DbSet<PasswordRecoveryToken> PasswordRecoveryTokens => Set<PasswordRecoveryToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -107,6 +108,21 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
                 .HasPrincipalKey(account => new { account.ClubId, account.Id })
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasQueryFilter("Tenant", session => session.ClubId == tenant.ClubId);
+        });
+        modelBuilder.Entity<PasswordRecoveryToken>(entity =>
+        {
+            entity.ToTable("password_recovery_tokens", table => table.HasCheckConstraint(
+                "ck_password_recovery_tokens_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
+            entity.HasKey(token => token.Id);
+            entity.Property(token => token.Id).ValueGeneratedNever();
+            entity.Property(token => token.TokenHash).HasMaxLength(64);
+            entity.HasIndex(token => token.TokenHash).IsUnique();
+            entity.HasIndex(token => new { token.ClubId, token.AccountId, token.ExpiresAt });
+            entity.HasOne(token => token.Account).WithMany()
+                .HasForeignKey(token => new { token.ClubId, token.AccountId })
+                .HasPrincipalKey(account => new { account.ClubId, account.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasQueryFilter("Tenant", token => token.ClubId == tenant.ClubId);
         });
         modelBuilder.Entity<TenantBoundaryProbe>(entity =>
         {

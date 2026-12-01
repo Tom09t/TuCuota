@@ -313,6 +313,44 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
                     b.ToTable("administrative_sessions", "access");
                 });
 
+            modelBuilder.Entity("TuCuota.Modules.Access.Identity.PasswordRecoveryToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset?>("UsedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("ClubId", "AccountId", "ExpiresAt");
+
+                    b.ToTable("password_recovery_tokens", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_password_recovery_tokens_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
             modelBuilder.Entity("TuCuota.Modules.Access.Identity.PlatformAdministrator", b =>
                 {
                     b.Property<Guid>("Id")
@@ -600,6 +638,18 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Administrator");
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Access.Identity.PasswordRecoveryToken", b =>
+                {
+                    b.HasOne("TuCuota.Modules.Access.Identity.AdministrativeAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("ClubId", "AccountId")
+                        .HasPrincipalKey("ClubId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Account");
                 });
 
             modelBuilder.Entity("TuCuota.Modules.Access.Identity.TenantAdministrativeSession", b =>
