@@ -216,6 +216,18 @@ export async function createFirstDisciplineAdministrator(clubId: string, discipl
   return response.json() as Promise<AdministrativeAccountResponse>;
 }
 
+export async function exceptionallyDeactivateDisciplineAdministrator(clubId: string, disciplineId: string, accountId: string, body: DelegateStatusRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/administrators/${accountId}/deactivate-exception`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ExceptionallyDeactivateDisciplineAdministrator failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function restoreDisciplineAdministrator(clubId: string, disciplineId: string, accountId: string, body: DelegateStatusRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/administrators/${accountId}/restore`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RestoreDisciplineAdministrator failed with HTTP ${response.status}.`);
+  return;
+}
+
 export async function listTenantDelegates(baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse[]> {
   const response = await fetch(`${baseUrl}/api/tenant/delegates`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ListTenantDelegates failed with HTTP ${response.status}.`);
@@ -246,6 +258,24 @@ export async function createTenantDiscipline(body: CreateDisciplineRequest, base
   return response.json() as Promise<DisciplineResponse>;
 }
 
+export async function listDisciplineAdministratorsAsDelegate(disciplineId: string, baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse[]> {
+  const response = await fetch(`${baseUrl}/api/tenant/disciplines/${disciplineId}/administrators`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListDisciplineAdministratorsAsDelegate failed with HTTP ${response.status}.`);
+  return response.json() as Promise<AdministrativeAccountResponse[]>;
+}
+
+export async function createDisciplineAdministratorAsDelegate(disciplineId: string, body: CreateFirstDisciplineAdministratorRequest, baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse> {
+  const response = await fetch(`${baseUrl}/api/tenant/disciplines/${disciplineId}/administrators`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateDisciplineAdministratorAsDelegate failed with HTTP ${response.status}.`);
+  return response.json() as Promise<AdministrativeAccountResponse>;
+}
+
+export async function deactivateDisciplineAdministratorAsDelegate(disciplineId: string, accountId: string, body: DelegateStatusRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/tenant/disciplines/${disciplineId}/administrators/${accountId}/deactivate`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`DeactivateDisciplineAdministratorAsDelegate failed with HTTP ${response.status}.`);
+  return;
+}
+
 export async function getCurrentDiscipline(baseUrl = '', init?: RequestInit): Promise<DisciplineResponse> {
   const response = await fetch(`${baseUrl}/api/discipline/current`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetCurrentDiscipline failed with HTTP ${response.status}.`);
@@ -256,5 +286,17 @@ export async function listDisciplineAdministrators(baseUrl = '', init?: RequestI
   const response = await fetch(`${baseUrl}/api/discipline/administrators`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ListDisciplineAdministrators failed with HTTP ${response.status}.`);
   return response.json() as Promise<AdministrativeAccountResponse[]>;
+}
+
+export async function createDisciplineAdministratorAsAdministrator(body: CreateFirstDisciplineAdministratorRequest, baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse> {
+  const response = await fetch(`${baseUrl}/api/discipline/administrators`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateDisciplineAdministratorAsAdministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<AdministrativeAccountResponse>;
+}
+
+export async function deactivateDisciplineAdministratorAsAdministrator(accountId: string, body: DelegateStatusRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/discipline/administrators/${accountId}/deactivate`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`DeactivateDisciplineAdministratorAsAdministrator failed with HTTP ${response.status}.`);
+  return;
 }
 
