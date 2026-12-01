@@ -1,6 +1,6 @@
 # R2 — Primer administrador de disciplina
 
-**Estado:** implementado, pendiente de CI y aceptación del PR
+**Estado:** implementado y fusionado mediante PR #18
 **Fecha:** 2026-12-01
 **Incremento:** sexto corte vertical de R2
 

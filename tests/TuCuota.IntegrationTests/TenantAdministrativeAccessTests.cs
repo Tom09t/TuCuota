@@ -194,6 +194,47 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await hockeyClient.GetAsync("/api/discipline/current", TestContext.Current.CancellationToken)).StatusCode);
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-09")]
+    public async Task LastDisciplineAdministratorRequiresGlobalExceptionAndOnlySuperadministratorRestoresIt()
+    {
+        await using var factory = CreateFactory(); using var super = CreateClient(factory);
+        await LoginAsync(super, "admin@example.test", "Integration-only-Password-42!", null);
+        var club = await CreateClubAsync(super, "Admin Continuity", "admin-continuity");
+        await CreateDelegateAsync(super, club.Id, "continuity-delegate@example.test");
+        using var tenant = CreateClient(factory); await LoginAsync(tenant, "continuity-delegate@example.test", Password, "admin-continuity");
+        var discipline = await CreateTenantDisciplineAsync(tenant, "Basket", "basket");
+        await CreateFirstDisciplineAdministratorAsync(super, club.Id, discipline.Id, "first-basket@example.test");
+        using var firstClient = CreateClient(factory); await LoginAsync(firstClient, "first-basket@example.test", Password, "admin-continuity");
+
+        var createToken = await GetTokenAsync(firstClient);
+        using (var create = new HttpRequestMessage(HttpMethod.Post, "/api/discipline/administrators") { Content = JsonContent.Create(new CreateFirstDisciplineAdministratorRequest("second-basket@example.test", Password)) })
+        {
+            create.Headers.Add(createToken.HeaderName, createToken.Token);
+            Assert.Equal(HttpStatusCode.Created, (await firstClient.SendAsync(create, TestContext.Current.CancellationToken)).StatusCode);
+        }
+        var administrators = (await firstClient.GetFromJsonAsync<List<AdministrativeAccountResponse>>("/api/discipline/administrators", TestContext.Current.CancellationToken))!;
+        var first = administrators.Single(item => item.Email == "first-basket@example.test");
+        var second = administrators.Single(item => item.Email == "second-basket@example.test");
+        Assert.Equal(HttpStatusCode.NoContent, await ChangeLocalDisciplineAdministratorAsync(firstClient, second.Id, "Rotación del equipo"));
+        Assert.Equal(HttpStatusCode.Conflict, await ChangeLocalDisciplineAdministratorAsync(firstClient, first.Id, "No debe quedar vacío"));
+
+        Assert.Equal(HttpStatusCode.NoContent, await ChangeGlobalDisciplineAdministratorAsync(super, club.Id, discipline.Id,
+            first.Id, "deactivate-exception", "Excepción global autorizada para continuidad"));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await firstClient.GetAsync("/api/discipline/current", TestContext.Current.CancellationToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, await ChangeGlobalDisciplineAdministratorAsync(super, club.Id, discipline.Id,
+            first.Id, "restore", "Restaurar administración"));
+        using var restored = CreateClient(factory); await LoginAsync(restored, "first-basket@example.test", Password, "admin-continuity");
+
+        await using var db = CreateDbContext();
+        var actions = await db.FunctionalAuditEvents.IgnoreQueryFilters().Where(item => item.ClubId == club.Id)
+            .Select(item => item.Action).ToListAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("discipline-administrator.deactivated", actions);
+        Assert.Contains("discipline-administrator.deactivated.exception", actions);
+        Assert.Contains("discipline-administrator.restored", actions);
+    }
+
     private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
         builder.UseSetting("ConnectionStrings:PostgreSql", _postgres.GetConnectionString());
@@ -254,6 +295,19 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
     {
         var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/clubs/{clubId}/disciplines/{disciplineId}/administrators/first") { Content = JsonContent.Create(new CreateFirstDisciplineAdministratorRequest(email, Password)) };
         request.Headers.Add(token.HeaderName, token.Token); Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode);
+    }
+    private static async Task<HttpStatusCode> ChangeLocalDisciplineAdministratorAsync(HttpClient client, Guid accountId, string reason)
+    {
+        var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/discipline/administrators/{accountId}/deactivate") { Content = JsonContent.Create(new DelegateStatusRequest(reason)) };
+        request.Headers.Add(token.HeaderName, token.Token); return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
+    }
+    private static async Task<HttpStatusCode> ChangeGlobalDisciplineAdministratorAsync(HttpClient client, Guid clubId,
+        Guid disciplineId, Guid accountId, string action, string reason)
+    {
+        var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post,
+            $"/api/clubs/{clubId}/disciplines/{disciplineId}/administrators/{accountId}/{action}")
+            { Content = JsonContent.Create(new DelegateStatusRequest(reason)) };
+        request.Headers.Add(token.HeaderName, token.Token); return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
     }
     private static async Task<AntiforgeryTokenResponse> GetTokenAsync(HttpClient client) => (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery"))!;
     private AccessDbContext CreateDbContext()
