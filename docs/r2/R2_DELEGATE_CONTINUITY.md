@@ -1,6 +1,6 @@
 # R2 — Continuidad administrativa de delegados
 
-**Estado:** implementado, pendiente de CI y aceptación del PR
+**Estado:** implementado y fusionado mediante PR #15
 **Fecha:** 2026-11-30
 **Incremento:** tercer corte vertical de R2
 

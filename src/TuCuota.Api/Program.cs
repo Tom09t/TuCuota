@@ -239,7 +239,8 @@ app.MapGet("/api/auth/session", (ClaimsPrincipal user) => Results.Ok(
 var clubs = app.MapGroup("/api/clubs").RequireAuthorization("Superadministrator");
 clubs.MapGet("/", async (AccessDbContext db, CancellationToken cancellationToken) =>
     Results.Ok(await db.Clubs.AsNoTracking().OrderBy(club => club.Name)
-        .Select(club => new ClubResponse(club.Id, club.Name, club.Slug, club.IsActive, club.CreatedAt, club.UpdatedAt))
+        .Select(club => new ClubResponse(club.Id, club.Name, club.Slug, club.IsActive, club.CreatedAt, club.UpdatedAt,
+            club.InactivatedAt, club.ReactivatedAt))
         .ToListAsync(cancellationToken)))
     .WithName("ListClubs").Produces<List<ClubResponse>>();
 var createClub = clubs.MapPost("/", async (CreateClubRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db, CancellationToken cancellationToken) =>
@@ -267,9 +268,58 @@ var createClub = clubs.MapPost("/", async (CreateClubRequest request, HttpContex
         CorrelationId = context.TraceIdentifier, Channel = "administrative-api", SchemaVersion = 1,
     });
     await db.SaveChangesAsync(cancellationToken);
-    return Results.Created($"/api/clubs/{club.Id}", new ClubResponse(club.Id, club.Name, club.Slug, club.IsActive, club.CreatedAt, club.UpdatedAt));
+    return Results.Created($"/api/clubs/{club.Id}", new ClubResponse(club.Id, club.Name, club.Slug, club.IsActive,
+        club.CreatedAt, club.UpdatedAt, club.InactivatedAt, club.ReactivatedAt));
 });
 createClub.WithName("CreateClub").Produces<ClubResponse>(201).Produces(400).Produces(409).ProducesValidationProblem();
+
+var deactivateClub = clubs.MapPost("/{clubId:guid}/deactivate", async (Guid clubId, ClubStatusRequest request,
+    HttpContext context, IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var reason = request.Reason.Trim();
+    if (reason.Length is < 3 or > 500)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["El motivo es obligatorio."] });
+    var club = await db.Clubs.SingleOrDefaultAsync(item => item.Id == clubId, cancellationToken);
+    if (club is null) return Results.NotFound();
+    if (!club.IsActive) return Results.Conflict(new { code = "club_already_inactive" });
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    var now = DateTimeOffset.UtcNow;
+    club.IsActive = false; club.InactivatedAt = now; club.UpdatedAt = now;
+    await db.TenantAdministrativeSessions.Where(item => item.RevokedAt == null)
+        .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.RevokedAt, now), cancellationToken);
+    db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "superadministrator", context.User.FindFirstValue("session_id"), "club.deactivated", "Club", clubId.ToString(),
+        new { club.IsActive, club.InactivatedAt }, reason: reason));
+    await db.SaveChangesAsync(cancellationToken); await db.Database.CommitTransactionAsync(cancellationToken);
+    return Results.Ok(new ClubResponse(club.Id, club.Name, club.Slug, club.IsActive, club.CreatedAt, club.UpdatedAt,
+        club.InactivatedAt, club.ReactivatedAt));
+});
+deactivateClub.WithName("DeactivateClub").Produces<ClubResponse>().Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
+
+var reactivateClub = clubs.MapPost("/{clubId:guid}/reactivate", async (Guid clubId, ClubStatusRequest request,
+    HttpContext context, IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var reason = request.Reason.Trim();
+    if (reason.Length is < 3 or > 500)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["El motivo es obligatorio."] });
+    var club = await db.Clubs.SingleOrDefaultAsync(item => item.Id == clubId, cancellationToken);
+    if (club is null) return Results.NotFound();
+    if (club.IsActive) return Results.Conflict(new { code = "club_already_active" });
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    var now = DateTimeOffset.UtcNow;
+    club.IsActive = true; club.ReactivatedAt = now; club.UpdatedAt = now;
+    db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "superadministrator", context.User.FindFirstValue("session_id"), "club.reactivated", "Club", clubId.ToString(),
+        new { club.IsActive, club.ReactivatedAt }, reason: reason));
+    await db.SaveChangesAsync(cancellationToken); await db.Database.CommitTransactionAsync(cancellationToken);
+    return Results.Ok(new ClubResponse(club.Id, club.Name, club.Slug, club.IsActive, club.CreatedAt, club.UpdatedAt,
+        club.InactivatedAt, club.ReactivatedAt));
+});
+reactivateClub.WithName("ReactivateClub").Produces<ClubResponse>().Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
 
 var createFirstDelegate = clubs.MapPost("/{clubId:guid}/delegates/first", async (
     Guid clubId, CreateFirstDelegateRequest request, HttpContext context, IAntiforgery antiforgery,

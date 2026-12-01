@@ -22,6 +22,12 @@ export interface ClubResponse {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  inactivatedAt: string | null;
+  reactivatedAt: string | null;
+}
+
+export interface ClubStatusRequest {
+  reason: string;
 }
 
 export interface CreateClubRequest {
@@ -119,6 +125,18 @@ export async function listClubs(baseUrl = '', init?: RequestInit): Promise<ClubR
 export async function createClub(body: CreateClubRequest, baseUrl = '', init?: RequestInit): Promise<ClubResponse> {
   const response = await fetch(`${baseUrl}/api/clubs`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`CreateClub failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubResponse>;
+}
+
+export async function deactivateClub(clubId: string, body: ClubStatusRequest, baseUrl = '', init?: RequestInit): Promise<ClubResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/deactivate`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`DeactivateClub failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubResponse>;
+}
+
+export async function reactivateClub(clubId: string, body: ClubStatusRequest, baseUrl = '', init?: RequestInit): Promise<ClubResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/reactivate`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ReactivateClub failed with HTTP ${response.status}.`);
   return response.json() as Promise<ClubResponse>;
 }
 
