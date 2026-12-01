@@ -113,6 +113,17 @@ export interface PersistenceStatusResponse {
   canConnect: boolean | null;
 }
 
+export interface RequestPasswordRecoveryRequest {
+  clubSlug: string;
+  email: string;
+}
+
+export interface ResetPasswordRequest {
+  clubSlug: string;
+  token: string;
+  newPassword: string;
+}
+
 export interface SystemStatusResponse {
   service: string;
   status: string;
@@ -143,6 +154,18 @@ export async function getAntiforgeryToken(baseUrl = '', init?: RequestInit): Pro
   const response = await fetch(`${baseUrl}/api/auth/antiforgery`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetAntiforgeryToken failed with HTTP ${response.status}.`);
   return response.json() as Promise<AntiforgeryTokenResponse>;
+}
+
+export async function requestPasswordRecovery(body: RequestPasswordRecoveryRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/auth/password-recovery/request`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RequestPasswordRecovery failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function resetPassword(body: ResetPasswordRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/auth/password-recovery/reset`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ResetPassword failed with HTTP ${response.status}.`);
+  return;
 }
 
 export async function getAdministrativeSession(baseUrl = '', init?: RequestInit): Promise<CurrentSessionResponse> {

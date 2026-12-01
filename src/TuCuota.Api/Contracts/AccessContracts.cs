@@ -2,6 +2,8 @@ namespace TuCuota.Api.Contracts;
 
 public sealed record AntiforgeryTokenResponse(string Token, string HeaderName);
 public sealed record LoginRequest(string Email, string Password, string? ClubSlug = null);
+public sealed record RequestPasswordRecoveryRequest(string ClubSlug, string Email);
+public sealed record ResetPasswordRequest(string ClubSlug, string Token, string NewPassword);
 public sealed record CurrentSessionResponse(bool Authenticated, string? Email, string? Role = null, Guid? ClubId = null,
     string? ClubSlug = null, Guid? DisciplineId = null);
 public sealed record CreateClubRequest(string Name, string Slug);

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -270,6 +271,60 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         Assert.Equal(2, audit.Count); Assert.All(audit, item => Assert.NotNull(item.PreviousValues));
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-07")]
+    [Trait("AC", "AC-001-12")]
+    public async Task PasswordRecoveryIsSingleUseTenantScopedAndRevokesExistingSessions()
+    {
+        const string newPassword = "Recovered-only-Password-73!";
+        await using var factory = CreateFactory(); using var super = CreateClient(factory);
+        await LoginAsync(super, "admin@example.test", "Integration-only-Password-42!", null);
+        var club = await CreateClubAsync(super, "Recovery Club", "recovery-club");
+        await CreateDelegateAsync(super, club.Id, "recover@example.test");
+        using var activeSession = CreateClient(factory);
+        await LoginAsync(activeSession, "recover@example.test", Password, "recovery-club");
+
+        using var anonymous = CreateClient(factory);
+        var requestToken = await GetTokenAsync(anonymous);
+        using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/password-recovery/request")
+        { Content = JsonContent.Create(new RequestPasswordRecoveryRequest("recovery-club", "recover@example.test")) })
+        {
+            request.Headers.Add(requestToken.HeaderName, requestToken.Token);
+            Assert.Equal(HttpStatusCode.Accepted, (await anonymous.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode);
+        }
+
+        string rawToken;
+        await using (var db = CreateDbContext(club.Id))
+        {
+            var message = await db.OutboxMessages.SingleAsync(item => item.MessageType == "access.password-recovery.requested",
+                TestContext.Current.CancellationToken);
+            using var payload = JsonDocument.Parse(message.Payload);
+            rawToken = payload.RootElement.GetProperty("Token").GetString()!;
+            var stored = await db.PasswordRecoveryTokens.SingleAsync(TestContext.Current.CancellationToken);
+            Assert.NotEqual(rawToken, stored.TokenHash);
+        }
+
+        var resetToken = await GetTokenAsync(anonymous);
+        using (var reset = new HttpRequestMessage(HttpMethod.Post, "/api/auth/password-recovery/reset")
+        { Content = JsonContent.Create(new ResetPasswordRequest("recovery-club", rawToken, newPassword)) })
+        {
+            reset.Headers.Add(resetToken.HeaderName, resetToken.Token);
+            Assert.Equal(HttpStatusCode.NoContent, (await anonymous.SendAsync(reset, TestContext.Current.CancellationToken)).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await activeSession.GetAsync("/api/tenant/delegates", TestContext.Current.CancellationToken)).StatusCode);
+        using var oldPassword = CreateClient(factory); using var newPasswordClient = CreateClient(factory);
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendLoginAsync(oldPassword, "recover@example.test", Password, "recovery-club"));
+        await LoginAsync(newPasswordClient, "recover@example.test", newPassword, "recovery-club");
+
+        var replayToken = await GetTokenAsync(anonymous);
+        using var replay = new HttpRequestMessage(HttpMethod.Post, "/api/auth/password-recovery/reset")
+        { Content = JsonContent.Create(new ResetPasswordRequest("recovery-club", rawToken, newPassword)) };
+        replay.Headers.Add(replayToken.HeaderName, replayToken.Token);
+        Assert.Equal(HttpStatusCode.BadRequest, (await anonymous.SendAsync(replay, TestContext.Current.CancellationToken)).StatusCode);
+    }
+
     private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
         builder.UseSetting("ConnectionStrings:PostgreSql", _postgres.GetConnectionString());
@@ -356,9 +411,9 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         request.Headers.Add(token.HeaderName, token.Token); return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
     }
     private static async Task<AntiforgeryTokenResponse> GetTokenAsync(HttpClient client) => (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery"))!;
-    private AccessDbContext CreateDbContext()
+    private AccessDbContext CreateDbContext(Guid? clubId = null)
     {
         var options = new DbContextOptionsBuilder<AccessDbContext>().UseNpgsql(_postgres.GetConnectionString(), npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", "access")).Options;
-        return new AccessDbContext(options, TenantContext.ForClub(Guid.Parse("11111111-1111-1111-1111-111111111111")));
+        return new AccessDbContext(options, TenantContext.ForClub(clubId ?? Guid.Parse("11111111-1111-1111-1111-111111111111")));
     }
 }
