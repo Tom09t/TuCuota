@@ -101,7 +101,7 @@ Cada incremento atraviesa estos estados:
 
 **Trazabilidad:** SPEC-001 / ACCEPTANCE-001; CON-005–CON-008, CON-012 y CON-014; ADR-0007, ADR-0009, ADR-0013 y ADR-0017.
 
-**Gate de salida R2:** ACCEPTANCE-001 aprobada; ninguna ruta privada depende solo de ocultamiento de interfaz; pruebas demuestran denegación cruzada en API y PostgreSQL.
+**Gate de salida propio de R2:** los entregables de tenancy, identidad y autorización están verificados; ninguna ruta privada implementada depende solo de ocultamiento de interfaz; las pruebas demuestran denegación cruzada en API, EF y PostgreSQL. `ACCEPTANCE-001` conserva evaluación acumulativa: los subescenarios que requieren padrón, cuotas o pagos se completan en R3–R6 y no bloquean el inicio de R3, pero sí impiden declarar `ACCEPTANCE-001` totalmente aprobada antes de contar con esa evidencia.
 
 ### R3 — Padrón deportivo e importación estructural
 
@@ -241,7 +241,7 @@ Cada incremento atraviesa estos estados:
 | R0 | Arquitectura cerrada | — |
 | R1 | R0 | — |
 | R2 | R1 | preparación operativa de R7 |
-| R3 | R2 | observabilidad e infraestructura de R7 |
+| R3 | gate propio de R2 | observabilidad e infraestructura de R7 |
 | R4 | R2 y R3 | portal base de R5 |
 | R5 | R3 y R4 | validaciones comerciales/técnicas de R6 |
 | R6 | R2, R4 y contratos de R5 | infraestructura, backups y monitoreo de R7 |
@@ -250,13 +250,13 @@ Cada incremento atraviesa estos estados:
 | R9 | R8 aprobado | preparación no productiva de R10 |
 | R10 | controles financieros consolidados en R6–R9 | ampliaciones posteriores autorizadas |
 
-La paralelización no permite integrar una capacidad si su dependencia todavía no cumple el gate correspondiente.
+La paralelización no permite integrar una capacidad si su dependencia todavía no cumple el gate correspondiente. Para R3, la dependencia es el gate propio de R2 definido arriba, no la evidencia acumulativa de `ACCEPTANCE-001` que sólo puede producirse al construir R3–R6.
 
 ## Matriz de cobertura normativa
 
 | SPEC / ACCEPTANCE | Incremento primario | Evidencia de aceptación esperada |
 |---|---|---|
-| 001 | R2 | aislamiento, roles, sesiones y auditoría por ámbito |
+| 001 | R2, con evidencia acumulativa en R3–R6 | aislamiento, roles, sesiones y auditoría por ámbito en R2; efectos sobre padrón, cuotas y pagos en sus incrementos propietarios |
 | 002 | R3 | ciclo de jugador, inscripción y categoría |
 | 003 | R4 | cálculo, generación, beneficio y mora |
 | 004 | R5 | pago externo y aplicación a cuota |
