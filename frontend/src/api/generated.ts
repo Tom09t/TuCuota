@@ -62,6 +62,21 @@ export interface CreateFirstDisciplineAdministratorRequest {
   password: string;
 }
 
+export interface CreatePlayerEnrollmentRequest {
+  dni: string;
+  firstName: string;
+  lastName: string;
+  categoryId: string;
+  birthDate?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  guardianName?: string | null;
+}
+
+export interface CreateSportsCategoryRequest {
+  name: string;
+}
+
 export interface CurrentSessionResponse {
   authenticated: boolean;
   email: string | null;
@@ -113,6 +128,25 @@ export interface PersistenceStatusResponse {
   canConnect: boolean | null;
 }
 
+export interface PlayerEnrollmentResponse {
+  enrollmentId: string;
+  playerId: string;
+  profileId: string;
+  clubId: string;
+  disciplineId: string;
+  categoryId: string;
+  categoryName: string;
+  dni: string;
+  firstName: string;
+  lastName: string;
+  birthDate: string | null;
+  phone: string | null;
+  email: string | null;
+  guardianName: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+
 export interface RequestPasswordRecoveryRequest {
   clubSlug: string;
   email: string;
@@ -122,6 +156,16 @@ export interface ResetPasswordRequest {
   clubSlug: string;
   token: string;
   newPassword: string;
+}
+
+export interface SportsCategoryResponse {
+  id: string;
+  clubId: string;
+  disciplineId: string;
+  name: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SystemStatusResponse {
@@ -136,6 +180,54 @@ export interface UpdateClubIdentityRequest {
   primaryColor: string;
   secondaryColor: string;
   coverImageUrl: string | null;
+}
+
+export async function listSportsCategories(baseUrl = '', init?: RequestInit): Promise<SportsCategoryResponse[]> {
+  const response = await fetch(`${baseUrl}/api/sports/categories`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListSportsCategories failed with HTTP ${response.status}.`);
+  return response.json() as Promise<SportsCategoryResponse[]>;
+}
+
+export async function createSportsCategory(body: CreateSportsCategoryRequest, baseUrl = '', init?: RequestInit): Promise<SportsCategoryResponse> {
+  const response = await fetch(`${baseUrl}/api/sports/categories`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateSportsCategory failed with HTTP ${response.status}.`);
+  return response.json() as Promise<SportsCategoryResponse>;
+}
+
+export async function listPlayerEnrollments(baseUrl = '', init?: RequestInit): Promise<PlayerEnrollmentResponse[]> {
+  const response = await fetch(`${baseUrl}/api/sports/enrollments`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListPlayerEnrollments failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PlayerEnrollmentResponse[]>;
+}
+
+export async function createPlayerEnrollment(body: CreatePlayerEnrollmentRequest, baseUrl = '', init?: RequestInit): Promise<PlayerEnrollmentResponse> {
+  const response = await fetch(`${baseUrl}/api/sports/enrollments`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreatePlayerEnrollment failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PlayerEnrollmentResponse>;
+}
+
+export async function listSportsCategoriesAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<SportsCategoryResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/sports/categories`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListSportsCategoriesAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<SportsCategoryResponse[]>;
+}
+
+export async function createSportsCategoryAsSuperadministrator(clubId: string, disciplineId: string, body: CreateSportsCategoryRequest, baseUrl = '', init?: RequestInit): Promise<SportsCategoryResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/sports/categories`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateSportsCategoryAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<SportsCategoryResponse>;
+}
+
+export async function listPlayerEnrollmentsAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<PlayerEnrollmentResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/sports/enrollments`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListPlayerEnrollmentsAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PlayerEnrollmentResponse[]>;
+}
+
+export async function createPlayerEnrollmentAsSuperadministrator(clubId: string, disciplineId: string, body: CreatePlayerEnrollmentRequest, baseUrl = '', init?: RequestInit): Promise<PlayerEnrollmentResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/sports/enrollments`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreatePlayerEnrollmentAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PlayerEnrollmentResponse>;
 }
 
 export async function getSystemStatus(baseUrl = '', init?: RequestInit): Promise<SystemStatusResponse> {

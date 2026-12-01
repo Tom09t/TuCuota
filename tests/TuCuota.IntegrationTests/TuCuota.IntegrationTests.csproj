@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TuCuota.Api\TuCuota.Api.csproj" />
+    <ProjectReference Include="..\..\src\Modules\TuCuota.Modules.Sports\TuCuota.Modules.Sports.csproj" />
   </ItemGroup>
 
 </Project>

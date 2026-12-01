@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\TuCuota.BuildingBlocks\TuCuota.BuildingBlocks.csproj" />
     <ProjectReference Include="..\Modules\TuCuota.Modules.Access\TuCuota.Modules.Access.csproj" />
+    <ProjectReference Include="..\Modules\TuCuota.Modules.Sports\TuCuota.Modules.Sports.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
