@@ -99,6 +99,40 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         Assert.Contains("delegate.restored", actions);
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-03")]
+    [Trait("AC", "AC-001-04")]
+    public async Task ClubLifecycleRevokesTenantSessionsPreservesAccountsAndAllowsProspectiveAccessAfterReactivation()
+    {
+        await using var factory = CreateFactory(); using var super = CreateClient(factory);
+        await LoginAsync(super, "admin@example.test", "Integration-only-Password-42!", null);
+        var club = await CreateClubAsync(super, "Club Lifecycle", "club-lifecycle");
+        await CreateDelegateAsync(super, club.Id, "lifecycle@example.test");
+        using var tenant = CreateClient(factory);
+        await LoginAsync(tenant, "lifecycle@example.test", Password, "club-lifecycle");
+
+        var deactivated = await ChangeClubAsync(super, club.Id, "deactivate", "Pausa operativa aprobada");
+        Assert.False(deactivated.IsActive); Assert.NotNull(deactivated.InactivatedAt);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/tenant/delegates", TestContext.Current.CancellationToken)).StatusCode);
+        using var blockedLogin = CreateClient(factory);
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendLoginAsync(blockedLogin, "lifecycle@example.test", Password, "club-lifecycle"));
+
+        await using (var db = CreateDbContext())
+            Assert.True(await db.AdministrativeAccounts.IgnoreQueryFilters().AnyAsync(item => item.ClubId == club.Id && item.IsActive, TestContext.Current.CancellationToken));
+
+        var reactivated = await ChangeClubAsync(super, club.Id, "reactivate", "Reanudación aprobada");
+        Assert.True(reactivated.IsActive); Assert.NotNull(reactivated.ReactivatedAt);
+        Assert.True(reactivated.ReactivatedAt >= reactivated.InactivatedAt);
+        using var restoredLogin = CreateClient(factory);
+        await LoginAsync(restoredLogin, "lifecycle@example.test", Password, "club-lifecycle");
+
+        await using var auditDb = CreateDbContext();
+        var actions = await auditDb.FunctionalAuditEvents.IgnoreQueryFilters().Where(item => item.ClubId == club.Id)
+            .Select(item => item.Action).ToListAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("club.deactivated", actions); Assert.Contains("club.reactivated", actions);
+    }
+
     private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
         builder.UseSetting("ConnectionStrings:PostgreSql", _postgres.GetConnectionString());
@@ -136,6 +170,12 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
     {
         var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/clubs/{clubId}/delegates/{accountId}/{action}") { Content = JsonContent.Create(new DelegateStatusRequest(reason)) };
         request.Headers.Add(token.HeaderName, token.Token); return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
+    }
+    private static async Task<ClubResponse> ChangeClubAsync(HttpClient client, Guid clubId, string action, string reason)
+    {
+        var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/clubs/{clubId}/{action}") { Content = JsonContent.Create(new ClubStatusRequest(reason)) };
+        request.Headers.Add(token.HeaderName, token.Token); var response = await client.SendAsync(request, TestContext.Current.CancellationToken); response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<ClubResponse>(TestContext.Current.CancellationToken))!;
     }
     private static async Task<AntiforgeryTokenResponse> GetTokenAsync(HttpClient client) => (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery"))!;
     private AccessDbContext CreateDbContext()

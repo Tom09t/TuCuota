@@ -35,9 +35,11 @@ public sealed class AdministrativeCookieEvents(AccessDbContext db, TenantContext
             await TenantDatabaseScope.BeginAsync(db, tenant, clubId, context.HttpContext.RequestAborted);
             var tenantSession = await db.TenantAdministrativeSessions.Include(item => item.Account)
                 .SingleOrDefaultAsync(item => item.Id == sessionId, context.HttpContext.RequestAborted);
+            var clubIsActive = await db.Clubs.AsNoTracking().AnyAsync(item => item.Id == clubId && item.IsActive,
+                context.HttpContext.RequestAborted);
             if (tenantSession is null || tenantSession.RevokedAt is not null || tenantSession.ExpiresAt <= now
                 || !tenantSession.Account.IsActive || tenantSession.Account.LockoutEnd > now
-                || tenantSession.SecurityStamp != tenantSession.Account.SecurityStamp)
+                || tenantSession.SecurityStamp != tenantSession.Account.SecurityStamp || !clubIsActive)
                 await RejectAsync(context);
             return;
         }
