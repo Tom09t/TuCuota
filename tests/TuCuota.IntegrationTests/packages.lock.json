@@ -625,7 +625,8 @@
           "Microsoft.AspNetCore.OpenApi": "[10.0.15, )",
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.21.0, )",
           "TuCuota.BuildingBlocks": "[1.0.0, )",
-          "TuCuota.Modules.Access": "[1.0.0, )"
+          "TuCuota.Modules.Access": "[1.0.0, )",
+          "TuCuota.Modules.Sports": "[1.0.0, )"
         }
       },
       "tucuota.buildingblocks": {
@@ -642,6 +643,14 @@
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Npgsql": "[10.0.4, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "TuCuota.BuildingBlocks": "[1.0.0, )"
+        }
+      },
+      "tucuota.modules.sports": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "TuCuota.BuildingBlocks": "[1.0.0, )"
         }
