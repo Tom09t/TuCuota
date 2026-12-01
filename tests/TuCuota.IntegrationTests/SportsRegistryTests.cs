@@ -126,7 +126,7 @@ public sealed class SportsRegistryTests : IAsyncLifetime
 
     [Fact]
     [Trait("SPEC", "SPEC-002")]
-    [Trait("AC", "AC-002-05;AC-002-06;AC-002-09;AC-002-11;AC-002-12;AC-002-13")]
+    [Trait("AC", "AC-002-05;AC-002-06;AC-002-09;AC-002-10;AC-002-11;AC-002-12;AC-002-13")]
     public async Task DisciplineLifecyclePreservesIndependentEnrollmentAndCategoryHistory()
     {
         await using var factory = CreateFactory(); using var super = Client(factory); await LoginAsync(super, "admin@example.test", Password, null);
@@ -140,6 +140,21 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         var futsalEnrollment = await CreateEnrollmentAsync(futsalAdmin, new CreatePlayerEnrollmentRequest("33444555", "Lara", "Gómez", sub12.Id));
         var hockeyEnrollment = await CreateEnrollmentAsync(hockeyAdmin, new CreatePlayerEnrollmentRequest("33444555", "Lara", "Gómez", hockeyCategory.Id));
         Assert.Equal(futsalEnrollment.ProfileId, hockeyEnrollment.ProfileId);
+
+        var participationResponse = await PostAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/occasional-participations",
+            new CreateOccasionalParticipationRequest(sub14.Id, new DateOnly(2026, 12, 1)));
+        Assert.Equal(HttpStatusCode.Created, participationResponse.StatusCode);
+        var participations = await futsalAdmin.GetFromJsonAsync<List<OccasionalParticipationResponse>>(
+            $"/api/sports/occasional-participations?enrollmentId={futsalEnrollment.EnrollmentId}", TestContext.Current.CancellationToken);
+        Assert.Equal(sub14.Id, Assert.Single(participations!).CategoryId);
+        var enrollmentAfterParticipation = await futsalAdmin.GetFromJsonAsync<List<PlayerEnrollmentResponse>>("/api/sports/enrollments", TestContext.Current.CancellationToken);
+        Assert.Equal(sub12.Id, Assert.Single(enrollmentAfterParticipation!).CategoryId);
+        Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/occasional-participations",
+            new CreateOccasionalParticipationRequest(sub12.Id, new DateOnly(2026, 12, 2)))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/occasional-participations",
+            new CreateOccasionalParticipationRequest(hockeyCategory.Id, new DateOnly(2026, 12, 2)))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(clubDelegate, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/occasional-participations",
+            new CreateOccasionalParticipationRequest(sub14.Id, new DateOnly(2026, 12, 2)))).StatusCode);
 
         Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(futsalAdmin, $"/api/sports/profiles/{futsalEnrollment.ProfileId}", new UpdatePlayerProfileRequest("Lara", "Gómez Editada"))).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/category", new ChangeEnrollmentCategoryRequest(sub14.Id))).StatusCode);
@@ -212,6 +227,11 @@ public sealed class SportsRegistryTests : IAsyncLifetime
     private static async Task<HttpResponseMessage> PutAsync<T>(HttpClient client, string path, T body)
     {
         var token = await TokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(body) };
+        request.Headers.Add(token.HeaderName, token.Token); return await client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+    private static async Task<HttpResponseMessage> PostAsync<T>(HttpClient client, string path, T body)
+    {
+        var token = await TokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
         request.Headers.Add(token.HeaderName, token.Token); return await client.SendAsync(request, TestContext.Current.CancellationToken);
     }
     private static async Task<AntiforgeryTokenResponse> TokenAsync(HttpClient client) => (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery"))!;
