@@ -61,6 +61,44 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Unauthorized, await SendLoginAsync(tenant, "locked@example.test", Password, "club-lock"));
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-10")]
+    public async Task LastDelegateRequiresAuditedSuperadministratorExceptionAndOnlySuperadministratorRestoresIt()
+    {
+        await using var factory = CreateFactory(); using var super = CreateClient(factory);
+        await LoginAsync(super, "admin@example.test", "Integration-only-Password-42!", null);
+        var club = await CreateClubAsync(super, "Club Continuity", "club-continuity");
+        await CreateDelegateAsync(super, club.Id, "first@example.test");
+        using var tenant = CreateClient(factory);
+        await LoginAsync(tenant, "first@example.test", Password, "club-continuity");
+
+        var createToken = await GetTokenAsync(tenant);
+        using (var create = new HttpRequestMessage(HttpMethod.Post, "/api/tenant/delegates") { Content = JsonContent.Create(new CreateFirstDelegateRequest("second@example.test", Password)) })
+        {
+            create.Headers.Add(createToken.HeaderName, createToken.Token);
+            Assert.Equal(HttpStatusCode.Created, (await tenant.SendAsync(create, TestContext.Current.CancellationToken)).StatusCode);
+        }
+        var delegates = (await tenant.GetFromJsonAsync<List<AdministrativeAccountResponse>>("/api/tenant/delegates", TestContext.Current.CancellationToken))!;
+        var first = delegates.Single(item => item.Email == "first@example.test");
+        var second = delegates.Single(item => item.Email == "second@example.test");
+        Assert.Equal(HttpStatusCode.NoContent, await ChangeTenantDelegateAsync(tenant, second.Id, "deactivate", "Rotación administrativa"));
+        Assert.Equal(HttpStatusCode.Conflict, await ChangeTenantDelegateAsync(tenant, first.Id, "deactivate", "No debe quedar sin delegado"));
+
+        Assert.Equal(HttpStatusCode.NoContent, await ChangeGlobalDelegateAsync(super, club.Id, first.Id, "deactivate-exception", "Cierre excepcional autorizado para prueba"));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await tenant.GetAsync("/api/tenant/delegates", TestContext.Current.CancellationToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, await ChangeGlobalDelegateAsync(super, club.Id, first.Id, "restore", "Restaurar continuidad"));
+        using var restored = CreateClient(factory);
+        await LoginAsync(restored, "first@example.test", Password, "club-continuity");
+
+        await using var db = CreateDbContext();
+        var actions = await db.FunctionalAuditEvents.IgnoreQueryFilters().Where(item => item.ClubId == club.Id)
+            .Select(item => item.Action).ToListAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("delegate.deactivated", actions);
+        Assert.Contains("delegate.deactivated.exception", actions);
+        Assert.Contains("delegate.restored", actions);
+    }
+
     private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
         builder.UseSetting("ConnectionStrings:PostgreSql", _postgres.GetConnectionString());
@@ -88,6 +126,16 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
     {
         var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/clubs/{clubId}/delegates/first") { Content = JsonContent.Create(new CreateFirstDelegateRequest(email, Password)) };
         request.Headers.Add(token.HeaderName, token.Token); Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode);
+    }
+    private static async Task<HttpStatusCode> ChangeTenantDelegateAsync(HttpClient client, Guid accountId, string action, string reason)
+    {
+        var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/tenant/delegates/{accountId}/{action}") { Content = JsonContent.Create(new DelegateStatusRequest(reason)) };
+        request.Headers.Add(token.HeaderName, token.Token); return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
+    }
+    private static async Task<HttpStatusCode> ChangeGlobalDelegateAsync(HttpClient client, Guid clubId, Guid accountId, string action, string reason)
+    {
+        var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/clubs/{clubId}/delegates/{accountId}/{action}") { Content = JsonContent.Create(new DelegateStatusRequest(reason)) };
+        request.Headers.Add(token.HeaderName, token.Token); return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
     }
     private static async Task<AntiforgeryTokenResponse> GetTokenAsync(HttpClient client) => (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery"))!;
     private AccessDbContext CreateDbContext()

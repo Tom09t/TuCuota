@@ -42,6 +42,10 @@ export interface CurrentSessionResponse {
   clubSlug?: string | null;
 }
 
+export interface DelegateStatusRequest {
+  reason: string;
+}
+
 export interface HttpValidationProblemDetails {
   type?: string | null;
   title?: string | null;
@@ -124,9 +128,33 @@ export async function createFirstDelegate(clubId: string, body: CreateFirstDeleg
   return response.json() as Promise<AdministrativeAccountResponse>;
 }
 
+export async function exceptionallyDeactivateDelegate(clubId: string, accountId: string, body: DelegateStatusRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/delegates/${accountId}/deactivate-exception`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ExceptionallyDeactivateDelegate failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function restoreDelegate(clubId: string, accountId: string, body: DelegateStatusRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/delegates/${accountId}/restore`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RestoreDelegate failed with HTTP ${response.status}.`);
+  return;
+}
+
 export async function listTenantDelegates(baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse[]> {
   const response = await fetch(`${baseUrl}/api/tenant/delegates`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ListTenantDelegates failed with HTTP ${response.status}.`);
   return response.json() as Promise<AdministrativeAccountResponse[]>;
+}
+
+export async function createTenantDelegate(body: CreateFirstDelegateRequest, baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse> {
+  const response = await fetch(`${baseUrl}/api/tenant/delegates`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateTenantDelegate failed with HTTP ${response.status}.`);
+  return response.json() as Promise<AdministrativeAccountResponse>;
+}
+
+export async function deactivateTenantDelegate(accountId: string, body: DelegateStatusRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/tenant/delegates/${accountId}/deactivate`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`DeactivateTenantDelegate failed with HTTP ${response.status}.`);
+  return;
 }
 

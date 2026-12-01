@@ -1,6 +1,6 @@
 # R2 — Primer delegado y acceso tenant-aware
 
-**Estado:** implementado, pendiente de CI y aceptación del PR
+**Estado:** implementado y fusionado mediante PR #14
 **Fecha:** 2026-11-30
 **Incremento:** segundo corte vertical de R2
 

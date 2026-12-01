@@ -316,14 +316,122 @@ tenantApi.MapGet("/delegates", async (AccessDbContext db, CancellationToken canc
         .ToListAsync(cancellationToken)))
     .WithName("ListTenantDelegates").Produces<List<AdministrativeAccountResponse>>();
 
+var createDelegate = tenantApi.MapPost("/delegates", async (CreateFirstDelegateRequest request, HttpContext context,
+    IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var email = request.Email.Trim();
+    if (email.Length is < 3 or > 320 || !email.Contains('@') || request.Password.Length is < 12 or > 200)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["delegate"] = ["Correo o contraseña inválidos."] });
+    var normalizedEmail = email.ToUpperInvariant();
+    if (await db.AdministrativeAccounts.AnyAsync(item => item.NormalizedEmail == normalizedEmail, cancellationToken))
+        return Results.Conflict(new { code = "duplicate_email" });
+    var now = DateTimeOffset.UtcNow;
+    var account = new AdministrativeAccount
+    {
+        Id = Guid.NewGuid(), ClubId = tenant.ClubId, Email = email, NormalizedEmail = normalizedEmail,
+        PasswordHash = string.Empty, SecurityStamp = Guid.NewGuid().ToString("N"), Role = "Delegate",
+        IsActive = true, CreatedAt = now,
+    };
+    account.PasswordHash = new PasswordHasher<AdministrativeAccount>().HashPassword(account, request.Password);
+    db.AdministrativeAccounts.Add(account);
+    db.FunctionalAuditEvents.Add(CreateAudit(context, tenant.ClubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "delegate", context.User.FindFirstValue("session_id"), "delegate.created", "AdministrativeAccount",
+        account.Id.ToString(), new { account.Email, account.Role, account.IsActive }));
+    await db.SaveChangesAsync(cancellationToken);
+    return Results.Created($"/api/tenant/delegates/{account.Id}",
+        new AdministrativeAccountResponse(account.Id, account.ClubId, account.Email, account.Role, account.IsActive, account.CreatedAt));
+});
+createDelegate.WithName("CreateTenantDelegate").Produces<AdministrativeAccountResponse>(201)
+    .Produces(400).Produces(409).ProducesValidationProblem();
+
+var deactivateDelegate = tenantApi.MapPost("/delegates/{accountId:guid}/deactivate", async (Guid accountId,
+    DelegateStatusRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db,
+    TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var reason = request.Reason.Trim();
+    if (reason.Length is < 3 or > 500)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["El motivo es obligatorio."] });
+    await db.Database.ExecuteSqlRawAsync("LOCK TABLE access.administrative_accounts IN SHARE ROW EXCLUSIVE MODE", cancellationToken);
+    var account = await db.AdministrativeAccounts.SingleOrDefaultAsync(item => item.Id == accountId && item.Role == "Delegate", cancellationToken);
+    if (account is null) return Results.NotFound();
+    if (!account.IsActive) return Results.Conflict(new { code = "delegate_already_inactive" });
+    if (await db.AdministrativeAccounts.CountAsync(item => item.Role == "Delegate" && item.IsActive, cancellationToken) <= 1)
+        return Results.Conflict(new { code = "last_active_delegate" });
+    var now = DateTimeOffset.UtcNow;
+    account.IsActive = false; account.SecurityStamp = Guid.NewGuid().ToString("N");
+    await db.TenantAdministrativeSessions.Where(item => item.AccountId == account.Id && item.RevokedAt == null)
+        .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.RevokedAt, now), cancellationToken);
+    db.FunctionalAuditEvents.Add(CreateAudit(context, tenant.ClubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "delegate", context.User.FindFirstValue("session_id"), "delegate.deactivated", "AdministrativeAccount",
+        account.Id.ToString(), new { account.Email, account.IsActive }, reason: reason));
+    await db.SaveChangesAsync(cancellationToken);
+    return Results.NoContent();
+});
+deactivateDelegate.WithName("DeactivateTenantDelegate").Produces(204).Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
+
+var exceptionalDeactivate = clubs.MapPost("/{clubId:guid}/delegates/{accountId:guid}/deactivate-exception", async (
+    Guid clubId, Guid accountId, DelegateStatusRequest request, HttpContext context, IAntiforgery antiforgery,
+    AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var reason = request.Reason.Trim();
+    if (reason.Length is < 10 or > 500)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["La excepción exige un motivo de al menos 10 caracteres."] });
+    if (!await db.Clubs.AnyAsync(item => item.Id == clubId, cancellationToken)) return Results.NotFound();
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    await db.Database.ExecuteSqlRawAsync("LOCK TABLE access.administrative_accounts IN SHARE ROW EXCLUSIVE MODE", cancellationToken);
+    var account = await db.AdministrativeAccounts.SingleOrDefaultAsync(item => item.Id == accountId && item.Role == "Delegate", cancellationToken);
+    if (account is null) return Results.NotFound();
+    if (!account.IsActive) return Results.Conflict(new { code = "delegate_already_inactive" });
+    var now = DateTimeOffset.UtcNow;
+    account.IsActive = false; account.SecurityStamp = Guid.NewGuid().ToString("N");
+    await db.TenantAdministrativeSessions.Where(item => item.AccountId == account.Id && item.RevokedAt == null)
+        .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.RevokedAt, now), cancellationToken);
+    db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "superadministrator", context.User.FindFirstValue("session_id"), "delegate.deactivated.exception",
+        "AdministrativeAccount", account.Id.ToString(), new { account.Email, account.IsActive }, reason: reason));
+    await db.SaveChangesAsync(cancellationToken); await db.Database.CommitTransactionAsync(cancellationToken);
+    return Results.NoContent();
+});
+exceptionalDeactivate.WithName("ExceptionallyDeactivateDelegate").Produces(204).Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
+
+var restoreDelegate = clubs.MapPost("/{clubId:guid}/delegates/{accountId:guid}/restore", async (
+    Guid clubId, Guid accountId, DelegateStatusRequest request, HttpContext context, IAntiforgery antiforgery,
+    AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var reason = request.Reason.Trim();
+    if (reason.Length is < 3 or > 500)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["El motivo es obligatorio."] });
+    if (!await db.Clubs.AnyAsync(item => item.Id == clubId, cancellationToken)) return Results.NotFound();
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    var account = await db.AdministrativeAccounts.SingleOrDefaultAsync(item => item.Id == accountId && item.Role == "Delegate", cancellationToken);
+    if (account is null) return Results.NotFound();
+    if (account.IsActive) return Results.Conflict(new { code = "delegate_already_active" });
+    account.IsActive = true; account.SecurityStamp = Guid.NewGuid().ToString("N"); account.LockoutEnd = null; account.FailedLoginCount = 0;
+    db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "superadministrator", context.User.FindFirstValue("session_id"), "delegate.restored",
+        "AdministrativeAccount", account.Id.ToString(), new { account.Email, account.IsActive }, reason: reason));
+    await db.SaveChangesAsync(cancellationToken); await db.Database.CommitTransactionAsync(cancellationToken);
+    return Results.NoContent();
+});
+restoreDelegate.WithName("RestoreDelegate").Produces(204).Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
+
 app.Run();
 
 static FunctionalAuditEvent CreateAudit(HttpContext context, Guid clubId, string actorId, string actorType,
-    string? sessionId, string action, string resourceType, string resourceId, object newValues, string result = "succeeded") => new()
+    string? sessionId, string action, string resourceType, string resourceId, object newValues,
+    string result = "succeeded", string? reason = null) => new()
 {
     AuditId = Guid.NewGuid(), OccurredAt = DateTimeOffset.UtcNow, ClubId = clubId,
     ActorId = actorId, ActorType = actorType, SessionId = sessionId, Module = "Access", Action = action,
-    ResourceType = resourceType, ResourceId = resourceId, Result = result,
+    ResourceType = resourceType, ResourceId = resourceId, Result = result, Reason = reason,
     NewValues = JsonSerializer.Serialize(newValues), CorrelationId = context.TraceIdentifier,
     Channel = "administrative-api", SchemaVersion = 1,
 };

@@ -6,5 +6,6 @@ public sealed record CurrentSessionResponse(bool Authenticated, string? Email, s
 public sealed record CreateClubRequest(string Name, string Slug);
 public sealed record ClubResponse(Guid Id, string Name, string Slug, bool IsActive, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 public sealed record CreateFirstDelegateRequest(string Email, string Password);
+public sealed record DelegateStatusRequest(string Reason);
 public sealed record AdministrativeAccountResponse(Guid Id, Guid ClubId, string Email, string Role, bool IsActive, DateTimeOffset CreatedAt);
 
