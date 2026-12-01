@@ -4,6 +4,7 @@
 export interface AdministrativeAccountResponse {
   id: string;
   clubId: string;
+  disciplineId: string | null;
   email: string;
   role: string;
   isActive: boolean;
@@ -45,12 +46,18 @@ export interface CreateFirstDelegateRequest {
   password: string;
 }
 
+export interface CreateFirstDisciplineAdministratorRequest {
+  email: string;
+  password: string;
+}
+
 export interface CurrentSessionResponse {
   authenticated: boolean;
   email: string | null;
   role?: string | null;
   clubId?: string | null;
   clubSlug?: string | null;
+  disciplineId?: string | null;
 }
 
 export interface DelegateStatusRequest {
@@ -203,6 +210,12 @@ export async function reactivateDiscipline(clubId: string, disciplineId: string,
   return response.json() as Promise<DisciplineResponse>;
 }
 
+export async function createFirstDisciplineAdministrator(clubId: string, disciplineId: string, body: CreateFirstDisciplineAdministratorRequest, baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/administrators/first`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateFirstDisciplineAdministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<AdministrativeAccountResponse>;
+}
+
 export async function listTenantDelegates(baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse[]> {
   const response = await fetch(`${baseUrl}/api/tenant/delegates`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ListTenantDelegates failed with HTTP ${response.status}.`);
@@ -231,5 +244,17 @@ export async function createTenantDiscipline(body: CreateDisciplineRequest, base
   const response = await fetch(`${baseUrl}/api/tenant/disciplines`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`CreateTenantDiscipline failed with HTTP ${response.status}.`);
   return response.json() as Promise<DisciplineResponse>;
+}
+
+export async function getCurrentDiscipline(baseUrl = '', init?: RequestInit): Promise<DisciplineResponse> {
+  const response = await fetch(`${baseUrl}/api/discipline/current`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetCurrentDiscipline failed with HTTP ${response.status}.`);
+  return response.json() as Promise<DisciplineResponse>;
+}
+
+export async function listDisciplineAdministrators(baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse[]> {
+  const response = await fetch(`${baseUrl}/api/discipline/administrators`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListDisciplineAdministrators failed with HTTP ${response.status}.`);
+  return response.json() as Promise<AdministrativeAccountResponse[]>;
 }
 

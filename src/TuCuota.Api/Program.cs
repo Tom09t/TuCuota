@@ -55,6 +55,7 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("Superadministrator", policy => policy.RequireClaim(ClaimTypes.Role, "Superadministrator"));
     options.AddPolicy("ClubAdministrator", policy => policy.RequireClaim("identity_type", "tenant"));
     options.AddPolicy("Delegate", policy => policy.RequireClaim(ClaimTypes.Role, "Delegate"));
+    options.AddPolicy("DisciplineAdministrator", policy => policy.RequireClaim(ClaimTypes.Role, "DisciplineAdministrator"));
 });
 builder.Services
     .AddTuCuotaObservability(builder.Configuration, "TuCuota.Api")
@@ -180,11 +181,13 @@ app.MapPost("/api/auth/session", async (LoginRequest request, HttpContext contex
         tenantIdentity.AddClaim(new Claim("identity_type", "tenant"));
         tenantIdentity.AddClaim(new Claim("club_id", club.Id.ToString()));
         tenantIdentity.AddClaim(new Claim("club_slug", club.Slug));
+        if (account.DisciplineId is Guid disciplineId)
+            tenantIdentity.AddClaim(new Claim("discipline_id", disciplineId.ToString()));
         tenantIdentity.AddClaim(new Claim("session_id", tenantSession.Id.ToString()));
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(tenantIdentity),
             new AuthenticationProperties { IsPersistent = false, ExpiresUtc = tenantSession.ExpiresAt });
         await db.Database.CommitTransactionAsync(cancellationToken);
-        return Results.Ok(new CurrentSessionResponse(true, account.Email, account.Role, club.Id, club.Slug));
+        return Results.Ok(new CurrentSessionResponse(true, account.Email, account.Role, club.Id, club.Slug, account.DisciplineId));
     }
     var administrator = await db.PlatformAdministrators.SingleOrDefaultAsync(
         user => user.NormalizedEmail == normalizedEmail && user.IsActive, cancellationToken);
@@ -234,7 +237,8 @@ app.MapDelete("/api/auth/session", async (HttpContext context, IAntiforgery anti
 
 app.MapGet("/api/auth/session", (ClaimsPrincipal user) => Results.Ok(
     new CurrentSessionResponse(true, user.FindFirstValue(ClaimTypes.Email), user.FindFirstValue(ClaimTypes.Role),
-        Guid.TryParse(user.FindFirstValue("club_id"), out var clubId) ? clubId : null, user.FindFirstValue("club_slug"))))
+        Guid.TryParse(user.FindFirstValue("club_id"), out var clubId) ? clubId : null, user.FindFirstValue("club_slug"),
+        Guid.TryParse(user.FindFirstValue("discipline_id"), out var disciplineId) ? disciplineId : null)))
     .WithName("GetAdministrativeSession").Produces<CurrentSessionResponse>();
 
 var clubs = app.MapGroup("/api/clubs").RequireAuthorization("Superadministrator");
@@ -354,7 +358,7 @@ var createFirstDelegate = clubs.MapPost("/{clubId:guid}/delegates/first", async 
     await db.SaveChangesAsync(cancellationToken);
     await db.Database.CommitTransactionAsync(cancellationToken);
     return Results.Created($"/api/tenant/delegates/{account.Id}",
-        new AdministrativeAccountResponse(account.Id, account.ClubId, account.Email, account.Role, account.IsActive, account.CreatedAt));
+        new AdministrativeAccountResponse(account.Id, account.ClubId, account.DisciplineId, account.Email, account.Role, account.IsActive, account.CreatedAt));
 });
 createFirstDelegate.WithName("CreateFirstDelegate").Produces<AdministrativeAccountResponse>(201)
     .Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
@@ -363,7 +367,7 @@ var tenantApi = app.MapGroup("/api/tenant").RequireAuthorization("ClubAdministra
 tenantApi.MapGet("/delegates", async (AccessDbContext db, CancellationToken cancellationToken) =>
     Results.Ok(await db.AdministrativeAccounts.AsNoTracking().Where(item => item.Role == "Delegate")
         .OrderBy(item => item.Email)
-        .Select(item => new AdministrativeAccountResponse(item.Id, item.ClubId, item.Email, item.Role, item.IsActive, item.CreatedAt))
+        .Select(item => new AdministrativeAccountResponse(item.Id, item.ClubId, item.DisciplineId, item.Email, item.Role, item.IsActive, item.CreatedAt))
         .ToListAsync(cancellationToken)))
     .WithName("ListTenantDelegates").Produces<List<AdministrativeAccountResponse>>();
 
@@ -392,7 +396,7 @@ var createDelegate = tenantApi.MapPost("/delegates", async (CreateFirstDelegateR
         account.Id.ToString(), new { account.Email, account.Role, account.IsActive }));
     await db.SaveChangesAsync(cancellationToken);
     return Results.Created($"/api/tenant/delegates/{account.Id}",
-        new AdministrativeAccountResponse(account.Id, account.ClubId, account.Email, account.Role, account.IsActive, account.CreatedAt));
+        new AdministrativeAccountResponse(account.Id, account.ClubId, account.DisciplineId, account.Email, account.Role, account.IsActive, account.CreatedAt));
 });
 createDelegate.WithName("CreateTenantDelegate").Produces<AdministrativeAccountResponse>(201)
     .Produces(400).Produces(409).ProducesValidationProblem();
@@ -566,6 +570,59 @@ clubs.MapPost("/{clubId:guid}/disciplines/{disciplineId:guid}/reactivate", (Guid
     TenantContext tenant, CancellationToken cancellationToken) => changeDisciplineStatus(clubId, disciplineId, true,
         request, context, antiforgery, db, tenant, cancellationToken))
     .WithName("ReactivateDiscipline").Produces<DisciplineResponse>().Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
+
+var createFirstDisciplineAdministrator = clubs.MapPost(
+    "/{clubId:guid}/disciplines/{disciplineId:guid}/administrators/first", async (Guid clubId, Guid disciplineId,
+    CreateFirstDisciplineAdministratorRequest request, HttpContext context, IAntiforgery antiforgery,
+    AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    if (!await db.Clubs.AnyAsync(item => item.Id == clubId && item.IsActive, cancellationToken)) return Results.NotFound();
+    var email = request.Email.Trim();
+    if (email.Length is < 3 or > 320 || !email.Contains('@') || request.Password.Length is < 12 or > 200)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["administrator"] = ["Correo o contraseña inválidos."] });
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken); tenant.SetDiscipline(clubId, disciplineId);
+    if (!await db.Disciplines.AnyAsync(item => item.Id == disciplineId && item.IsActive, cancellationToken)) return Results.NotFound();
+    if (await db.AdministrativeAccounts.AnyAsync(item => item.Role == "DisciplineAdministrator" && item.DisciplineId == disciplineId, cancellationToken))
+        return Results.Conflict(new { code = "first_discipline_administrator_already_exists" });
+    var normalizedEmail = email.ToUpperInvariant();
+    if (await db.AdministrativeAccounts.AnyAsync(item => item.NormalizedEmail == normalizedEmail, cancellationToken))
+        return Results.Conflict(new { code = "duplicate_email" });
+    var account = new AdministrativeAccount
+    {
+        Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId, Email = email, NormalizedEmail = normalizedEmail,
+        PasswordHash = string.Empty, SecurityStamp = Guid.NewGuid().ToString("N"), Role = "DisciplineAdministrator",
+        IsActive = true, CreatedAt = DateTimeOffset.UtcNow,
+    };
+    account.PasswordHash = new PasswordHasher<AdministrativeAccount>().HashPassword(account, request.Password);
+    db.AdministrativeAccounts.Add(account);
+    db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "superadministrator", context.User.FindFirstValue("session_id"), "discipline-administrator.created",
+        "AdministrativeAccount", account.Id.ToString(), new { account.Email, account.Role, account.DisciplineId }));
+    await db.SaveChangesAsync(cancellationToken); await db.Database.CommitTransactionAsync(cancellationToken);
+    return Results.Created($"/api/discipline/administrators/{account.Id}",
+        new AdministrativeAccountResponse(account.Id, account.ClubId, account.DisciplineId, account.Email,
+            account.Role, account.IsActive, account.CreatedAt));
+});
+createFirstDisciplineAdministrator.WithName("CreateFirstDisciplineAdministrator")
+    .Produces<AdministrativeAccountResponse>(201).Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
+
+var disciplineApi = app.MapGroup("/api/discipline").RequireAuthorization("ClubAdministrator", "DisciplineAdministrator");
+disciplineApi.MapGet("/current", async (AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    if (tenant.DisciplineId is not Guid disciplineId) return Results.Forbid();
+    var discipline = await db.Disciplines.AsNoTracking().SingleOrDefaultAsync(item => item.Id == disciplineId, cancellationToken);
+    return discipline is null ? Results.NotFound() : Results.Ok(ToDisciplineResponse(discipline));
+}).WithName("GetCurrentDiscipline").Produces<DisciplineResponse>().Produces(403).Produces(404);
+
+disciplineApi.MapGet("/administrators", async (AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+    Results.Ok(await db.AdministrativeAccounts.AsNoTracking()
+        .Where(item => item.Role == "DisciplineAdministrator" && item.DisciplineId == tenant.DisciplineId)
+        .OrderBy(item => item.Email)
+        .Select(item => new AdministrativeAccountResponse(item.Id, item.ClubId, item.DisciplineId, item.Email,
+            item.Role, item.IsActive, item.CreatedAt)).ToListAsync(cancellationToken)))
+    .WithName("ListDisciplineAdministrators").Produces<List<AdministrativeAccountResponse>>();
 
 app.Run();
 

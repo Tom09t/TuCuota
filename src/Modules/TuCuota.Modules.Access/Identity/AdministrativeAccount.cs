@@ -4,6 +4,7 @@ public sealed class AdministrativeAccount
 {
     public required Guid Id { get; init; }
     public required Guid ClubId { get; init; }
+    public Guid? DisciplineId { get; init; }
     public required string Email { get; init; }
     public required string NormalizedEmail { get; init; }
     public required string PasswordHash { get; set; }

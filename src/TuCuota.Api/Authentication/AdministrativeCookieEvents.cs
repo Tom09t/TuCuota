@@ -33,13 +33,27 @@ public sealed class AdministrativeCookieEvents(AccessDbContext db, TenantContext
                 return;
             }
             await TenantDatabaseScope.BeginAsync(db, tenant, clubId, context.HttpContext.RequestAborted);
+            Guid? disciplineId = null;
+            if (context.Principal.FindFirstValue(ClaimTypes.Role) == "DisciplineAdministrator")
+            {
+                if (!Guid.TryParse(context.Principal.FindFirstValue("discipline_id"), out var parsedDisciplineId))
+                {
+                    await RejectAsync(context);
+                    return;
+                }
+                disciplineId = parsedDisciplineId;
+                tenant.SetDiscipline(clubId, parsedDisciplineId);
+            }
             var tenantSession = await db.TenantAdministrativeSessions.Include(item => item.Account)
                 .SingleOrDefaultAsync(item => item.Id == sessionId, context.HttpContext.RequestAborted);
             var clubIsActive = await db.Clubs.AsNoTracking().AnyAsync(item => item.Id == clubId && item.IsActive,
                 context.HttpContext.RequestAborted);
+            var disciplineIsActive = disciplineId is null || await db.Disciplines.AsNoTracking().AnyAsync(
+                item => item.Id == disciplineId && item.IsActive, context.HttpContext.RequestAborted);
             if (tenantSession is null || tenantSession.RevokedAt is not null || tenantSession.ExpiresAt <= now
                 || !tenantSession.Account.IsActive || tenantSession.Account.LockoutEnd > now
-                || tenantSession.SecurityStamp != tenantSession.Account.SecurityStamp || !clubIsActive)
+                || tenantSession.SecurityStamp != tenantSession.Account.SecurityStamp || !clubIsActive || !disciplineIsActive
+                || tenantSession.Account.DisciplineId != disciplineId)
                 await RejectAsync(context);
             return;
         }
