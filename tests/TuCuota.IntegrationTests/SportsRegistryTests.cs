@@ -124,6 +124,36 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         Assert.Equal(4, await sports.AuditEvents.IgnoreQueryFilters().CountAsync(TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-002")]
+    [Trait("AC", "AC-002-05;AC-002-06;AC-002-09;AC-002-11;AC-002-12;AC-002-13")]
+    public async Task DisciplineLifecyclePreservesIndependentEnrollmentAndCategoryHistory()
+    {
+        await using var factory = CreateFactory(); using var super = Client(factory); await LoginAsync(super, "admin@example.test", Password, null);
+        var club = await CreateClubAsync(super, "Club Lifecycle", "club-lifecycle"); await CreateDelegateAsync(super, club.Id, "delegate-lifecycle@example.test");
+        using var clubDelegate = Client(factory); await LoginAsync(clubDelegate, "delegate-lifecycle@example.test", Password, "club-lifecycle");
+        var futsal = await CreateDisciplineAsync(clubDelegate, "Futsal", "futsal"); var hockey = await CreateDisciplineAsync(clubDelegate, "Hockey", "hockey");
+        await CreateFirstAdminAsync(super, club.Id, futsal.Id, "futsal-lifecycle@example.test"); await CreateFirstAdminAsync(super, club.Id, hockey.Id, "hockey-lifecycle@example.test");
+        using var futsalAdmin = Client(factory); using var hockeyAdmin = Client(factory);
+        await LoginAsync(futsalAdmin, "futsal-lifecycle@example.test", Password, "club-lifecycle"); await LoginAsync(hockeyAdmin, "hockey-lifecycle@example.test", Password, "club-lifecycle");
+        var sub12 = await CreateCategoryAsync(futsalAdmin, "Sub 12"); var sub14 = await CreateCategoryAsync(futsalAdmin, "Sub 14"); var hockeyCategory = await CreateCategoryAsync(hockeyAdmin, "Hockey 2012");
+        var futsalEnrollment = await CreateEnrollmentAsync(futsalAdmin, new CreatePlayerEnrollmentRequest("33444555", "Lara", "Gómez", sub12.Id));
+        var hockeyEnrollment = await CreateEnrollmentAsync(hockeyAdmin, new CreatePlayerEnrollmentRequest("33444555", "Lara", "Gómez", hockeyCategory.Id));
+        Assert.Equal(futsalEnrollment.ProfileId, hockeyEnrollment.ProfileId);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(futsalAdmin, $"/api/sports/profiles/{futsalEnrollment.ProfileId}", new UpdatePlayerProfileRequest("Lara", "Gómez Editada"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/category", new ChangeEnrollmentCategoryRequest(sub14.Id))).StatusCode);
+        var history = await futsalAdmin.GetFromJsonAsync<List<CategoryChangeResponse>>($"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/category-history", TestContext.Current.CancellationToken);
+        var change = Assert.Single(history!); Assert.Equal(sub12.Id, change.PreviousCategoryId); Assert.Equal(sub14.Id, change.NewCategoryId);
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/status", new UpdateEnrollmentStatusRequest(false))).StatusCode);
+        var hockeyVisible = await hockeyAdmin.GetFromJsonAsync<List<PlayerEnrollmentResponse>>("/api/sports/enrollments", TestContext.Current.CancellationToken);
+        Assert.True(Assert.Single(hockeyVisible!).IsActive);
+
+        Assert.Equal(HttpStatusCode.OK, (await PutAsync(futsalAdmin, $"/api/sports/categories/{sub12.Id}/status", new UpdateSportsCategoryStatusRequest(false))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await PutAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/category", new ChangeEnrollmentCategoryRequest(sub12.Id))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PutAsync(clubDelegate, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/status", new UpdateEnrollmentStatusRequest(true))).StatusCode);
+    }
+
     private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
         builder.UseSetting("ConnectionStrings:PostgreSql", _postgres.GetConnectionString());
@@ -178,6 +208,11 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         var token = await TokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, "/api/sports/enrollments") { Content = JsonContent.Create(body) };
         request.Headers.Add(token.HeaderName, token.Token); var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
         response.EnsureSuccessStatusCode(); return (await response.Content.ReadFromJsonAsync<PlayerEnrollmentResponse>(TestContext.Current.CancellationToken))!;
+    }
+    private static async Task<HttpResponseMessage> PutAsync<T>(HttpClient client, string path, T body)
+    {
+        var token = await TokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(body) };
+        request.Headers.Add(token.HeaderName, token.Token); return await client.SendAsync(request, TestContext.Current.CancellationToken);
     }
     private static async Task<AntiforgeryTokenResponse> TokenAsync(HttpClient client) => (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery"))!;
     private AccessDbContext CreateAccessDb() => new(new DbContextOptionsBuilder<AccessDbContext>().UseNpgsql(_postgres.GetConnectionString(),

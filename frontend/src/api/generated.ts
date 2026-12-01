@@ -16,6 +16,10 @@ export interface AntiforgeryTokenResponse {
   headerName: string;
 }
 
+export interface ChangeEnrollmentCategoryRequest {
+  categoryId: string;
+}
+
 export interface ClubIdentityResponse {
   clubId: string;
   slug: string;
@@ -180,6 +184,63 @@ export interface UpdateClubIdentityRequest {
   primaryColor: string;
   secondaryColor: string;
   coverImageUrl: string | null;
+}
+
+export interface UpdateEnrollmentStatusRequest {
+  isActive: boolean;
+}
+
+export interface UpdatePlayerProfileRequest {
+  firstName: string;
+  lastName: string;
+  birthDate?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  guardianName?: string | null;
+}
+
+export interface UpdateSportsCategoryRequest {
+  name: string;
+}
+
+export interface UpdateSportsCategoryStatusRequest {
+  isActive: boolean;
+}
+
+export async function updateSportsCategory(categoryId: string, body: UpdateSportsCategoryRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/sports/categories/${categoryId}`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateSportsCategory failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function updateSportsCategoryStatus(categoryId: string, body: UpdateSportsCategoryStatusRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/sports/categories/${categoryId}/status`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateSportsCategoryStatus failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function updatePlayerProfile(profileId: string, body: UpdatePlayerProfileRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/sports/profiles/${profileId}`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdatePlayerProfile failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function updatePlayerEnrollmentStatus(enrollmentId: string, body: UpdateEnrollmentStatusRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/sports/enrollments/${enrollmentId}/status`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdatePlayerEnrollmentStatus failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function changePlayerEnrollmentCategory(enrollmentId: string, body: ChangeEnrollmentCategoryRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/sports/enrollments/${enrollmentId}/category`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ChangePlayerEnrollmentCategory failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function listPlayerEnrollmentCategoryHistory(enrollmentId: string, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/sports/enrollments/${enrollmentId}/category-history`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListPlayerEnrollmentCategoryHistory failed with HTTP ${response.status}.`);
+  return;
 }
 
 export async function listSportsCategories(baseUrl = '', init?: RequestInit): Promise<SportsCategoryResponse[]> {

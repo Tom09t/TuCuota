@@ -16,6 +16,7 @@ public static class SportsEndpoints
 {
     public static void MapSportsEndpoints(this WebApplication app)
     {
+        app.MapSportsLifecycleEndpoints();
         app.MapGet("/api/sports/categories", async (HttpContext context, SportsDbContext sports, TenantContext tenant,
             CancellationToken cancellationToken) =>
         {
@@ -150,7 +151,7 @@ public static class SportsEndpoints
                 sports.PlayerProfiles.Add(profile);
             }
             var enrollment = new Enrollment { Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId,
-                ProfileId = profile.Id, CategoryId = category.Id, IsActive = true, CreatedAt = now };
+                ProfileId = profile.Id, CategoryId = category.Id, IsActive = true, CreatedAt = now, UpdatedAt = now };
             sports.Enrollments.Add(enrollment); sports.AuditEvents.Add(NewAudit(context, clubId, disciplineId,
                 "player-enrollment.created", "Enrollment", enrollment.Id,
                 new { PlayerId = player.Id, ProfileId = profile.Id, CategoryId = category.Id }));

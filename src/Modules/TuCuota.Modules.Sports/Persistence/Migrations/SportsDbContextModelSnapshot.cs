@@ -93,6 +93,43 @@ namespace TuCuota.Modules.Sports.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TuCuota.Modules.Sports.Registry.CategoryChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DisciplineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("EnrollmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("NewCategoryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PreviousCategoryId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "DisciplineId", "NewCategoryId");
+
+                    b.HasIndex("ClubId", "DisciplineId", "PreviousCategoryId");
+
+                    b.HasIndex("ClubId", "DisciplineId", "EnrollmentId", "ChangedAt");
+
+                    b.ToTable("category_changes", "sports", t =>
+                        {
+                            t.HasCheckConstraint("ck_category_changes_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
             modelBuilder.Entity("TuCuota.Modules.Sports.Registry.ClubPlayerProfile", b =>
                 {
                     b.Property<Guid>("Id")
@@ -177,6 +214,9 @@ namespace TuCuota.Modules.Sports.Persistence.Migrations
                     b.Property<Guid>("ProfileId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ClubId", "ProfileId");
@@ -246,6 +286,30 @@ namespace TuCuota.Modules.Sports.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_categories_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
                         });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Sports.Registry.CategoryChange", b =>
+                {
+                    b.HasOne("TuCuota.Modules.Sports.Registry.Enrollment", null)
+                        .WithMany()
+                        .HasForeignKey("ClubId", "DisciplineId", "EnrollmentId")
+                        .HasPrincipalKey("ClubId", "DisciplineId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TuCuota.Modules.Sports.Registry.SportsCategory", null)
+                        .WithMany()
+                        .HasForeignKey("ClubId", "DisciplineId", "NewCategoryId")
+                        .HasPrincipalKey("ClubId", "DisciplineId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TuCuota.Modules.Sports.Registry.SportsCategory", null)
+                        .WithMany()
+                        .HasForeignKey("ClubId", "DisciplineId", "PreviousCategoryId")
+                        .HasPrincipalKey("ClubId", "DisciplineId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("TuCuota.Modules.Sports.Registry.ClubPlayerProfile", b =>
