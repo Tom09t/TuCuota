@@ -235,6 +235,41 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         Assert.Contains("discipline-administrator.restored", actions);
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-11")]
+    public async Task DelegateAndSuperadministratorUpdateIdentityWhileDisciplineAdministratorIsRejected()
+    {
+        await using var factory = CreateFactory(); using var super = CreateClient(factory);
+        await LoginAsync(super, "admin@example.test", "Integration-only-Password-42!", null);
+        var club = await CreateClubAsync(super, "Visual Club", "visual-club");
+        using var anonymous = CreateClient(factory);
+        var defaults = await anonymous.GetFromJsonAsync<ClubIdentityResponse>("/api/public/clubs/visual-club/identity", TestContext.Current.CancellationToken);
+        Assert.Equal("Visual Club", defaults!.DisplayName); Assert.Equal("#28734F", defaults.PrimaryColor);
+
+        await CreateDelegateAsync(super, club.Id, "visual-delegate@example.test");
+        using var tenant = CreateClient(factory); await LoginAsync(tenant, "visual-delegate@example.test", Password, "visual-club");
+        var delegated = await UpdateIdentityAsync(tenant, "/api/tenant/identity", new UpdateClubIdentityRequest(
+            "Visual Club Renovado", "https://assets.example.test/logo.png", "#112233", "#AABBCC", "https://assets.example.test/cover.jpg"));
+        Assert.Equal("#112233", delegated.PrimaryColor);
+        var publicIdentity = await anonymous.GetFromJsonAsync<ClubIdentityResponse>("/api/public/clubs/visual-club/identity", TestContext.Current.CancellationToken);
+        Assert.Equal("Visual Club Renovado", publicIdentity!.DisplayName); Assert.Equal(delegated.LogoUrl, publicIdentity.LogoUrl);
+
+        var discipline = await CreateTenantDisciplineAsync(tenant, "Visual Sport", "visual-sport");
+        await CreateFirstDisciplineAdministratorAsync(super, club.Id, discipline.Id, "visual-admin@example.test");
+        using var disciplineAdmin = CreateClient(factory); await LoginAsync(disciplineAdmin, "visual-admin@example.test", Password, "visual-club");
+        Assert.Equal(HttpStatusCode.Forbidden, await SendIdentityUpdateAsync(disciplineAdmin, "/api/tenant/identity",
+            new UpdateClubIdentityRequest("Forbidden", null, "#000000", "#FFFFFF", null)));
+
+        var global = await UpdateIdentityAsync(super, $"/api/clubs/{club.Id}/identity", new UpdateClubIdentityRequest(
+            "Visual Club Global", null, "#445566", "#DDEEFF", null));
+        Assert.Equal("Visual Club Global", global.DisplayName);
+        await using var db = CreateDbContext();
+        var audit = await db.FunctionalAuditEvents.IgnoreQueryFilters().Where(item => item.ClubId == club.Id
+            && item.Action == "club.identity.updated").ToListAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, audit.Count); Assert.All(audit, item => Assert.NotNull(item.PreviousValues));
+    }
+
     private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
         builder.UseSetting("ConnectionStrings:PostgreSql", _postgres.GetConnectionString());
@@ -307,6 +342,17 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post,
             $"/api/clubs/{clubId}/disciplines/{disciplineId}/administrators/{accountId}/{action}")
             { Content = JsonContent.Create(new DelegateStatusRequest(reason)) };
+        request.Headers.Add(token.HeaderName, token.Token); return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
+    }
+    private static async Task<ClubIdentityResponse> UpdateIdentityAsync(HttpClient client, string path, UpdateClubIdentityRequest identity)
+    {
+        var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(identity) };
+        request.Headers.Add(token.HeaderName, token.Token); var response = await client.SendAsync(request, TestContext.Current.CancellationToken); response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<ClubIdentityResponse>(TestContext.Current.CancellationToken))!;
+    }
+    private static async Task<HttpStatusCode> SendIdentityUpdateAsync(HttpClient client, string path, UpdateClubIdentityRequest identity)
+    {
+        var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(identity) };
         request.Headers.Add(token.HeaderName, token.Token); return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
     }
     private static async Task<AntiforgeryTokenResponse> GetTokenAsync(HttpClient client) => (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery"))!;
