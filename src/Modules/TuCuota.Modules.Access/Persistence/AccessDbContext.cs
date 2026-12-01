@@ -39,6 +39,7 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
             entity.ToTable("disciplines", table => table.HasCheckConstraint(
                 "ck_disciplines_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
             entity.HasKey(discipline => discipline.Id);
+            entity.HasAlternateKey(discipline => new { discipline.ClubId, discipline.Id });
             entity.Property(discipline => discipline.Id).ValueGeneratedNever();
             entity.Property(discipline => discipline.Name).HasMaxLength(200);
             entity.Property(discipline => discipline.Slug).HasMaxLength(100);
@@ -69,8 +70,12 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
         });
         modelBuilder.Entity<AdministrativeAccount>(entity =>
         {
-            entity.ToTable("administrative_accounts", table => table.HasCheckConstraint(
-                "ck_administrative_accounts_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
+            entity.ToTable("administrative_accounts", table =>
+            {
+                table.HasCheckConstraint("ck_administrative_accounts_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                table.HasCheckConstraint("ck_administrative_accounts_role_scope",
+                    "(\"Role\" = 'Delegate' AND \"DisciplineId\" IS NULL) OR (\"Role\" = 'DisciplineAdministrator' AND \"DisciplineId\" IS NOT NULL)");
+            });
             entity.HasKey(account => account.Id);
             entity.Property(account => account.Id).ValueGeneratedNever();
             entity.Property(account => account.Email).HasMaxLength(320);
@@ -80,6 +85,8 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
             entity.Property(account => account.Role).HasMaxLength(64);
             entity.HasAlternateKey(account => new { account.ClubId, account.Id });
             entity.HasIndex(account => new { account.ClubId, account.NormalizedEmail }).IsUnique();
+            entity.HasOne<Discipline>().WithMany().HasForeignKey(account => new { account.ClubId, account.DisciplineId })
+                .HasPrincipalKey(discipline => new { discipline.ClubId, discipline.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasQueryFilter("Tenant", account => account.ClubId == tenant.ClubId);
         });
         modelBuilder.Entity<TenantAdministrativeSession>(entity =>

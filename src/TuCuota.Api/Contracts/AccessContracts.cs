@@ -2,7 +2,8 @@ namespace TuCuota.Api.Contracts;
 
 public sealed record AntiforgeryTokenResponse(string Token, string HeaderName);
 public sealed record LoginRequest(string Email, string Password, string? ClubSlug = null);
-public sealed record CurrentSessionResponse(bool Authenticated, string? Email, string? Role = null, Guid? ClubId = null, string? ClubSlug = null);
+public sealed record CurrentSessionResponse(bool Authenticated, string? Email, string? Role = null, Guid? ClubId = null,
+    string? ClubSlug = null, Guid? DisciplineId = null);
 public sealed record CreateClubRequest(string Name, string Slug);
 public sealed record ClubResponse(Guid Id, string Name, string Slug, bool IsActive, DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt, DateTimeOffset? InactivatedAt, DateTimeOffset? ReactivatedAt);
@@ -12,6 +13,8 @@ public sealed record DisciplineStatusRequest(string Reason);
 public sealed record DisciplineResponse(Guid Id, Guid ClubId, string Name, string Slug, bool IsActive,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? InactivatedAt, DateTimeOffset? ReactivatedAt);
 public sealed record CreateFirstDelegateRequest(string Email, string Password);
+public sealed record CreateFirstDisciplineAdministratorRequest(string Email, string Password);
 public sealed record DelegateStatusRequest(string Reason);
-public sealed record AdministrativeAccountResponse(Guid Id, Guid ClubId, string Email, string Role, bool IsActive, DateTimeOffset CreatedAt);
+public sealed record AdministrativeAccountResponse(Guid Id, Guid ClubId, Guid? DisciplineId, string Email, string Role,
+    bool IsActive, DateTimeOffset CreatedAt);
 

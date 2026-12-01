@@ -209,6 +209,9 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("DisciplineId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Email")
                         .IsRequired()
                         .HasMaxLength(320)
@@ -245,12 +248,16 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ClubId", "DisciplineId");
+
                     b.HasIndex("ClubId", "NormalizedEmail")
                         .IsUnique();
 
                     b.ToTable("administrative_accounts", "access", t =>
                         {
                             t.HasCheckConstraint("ck_administrative_accounts_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+
+                            t.HasCheckConstraint("ck_administrative_accounts_role_scope", "(\"Role\" = 'Delegate' AND \"DisciplineId\" IS NULL) OR (\"Role\" = 'DisciplineAdministrator' AND \"DisciplineId\" IS NOT NULL)");
                         });
                 });
 
@@ -550,6 +557,15 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_outbox_messages_lease", "(\"LeaseOwner\" IS NULL) = (\"LeaseExpiresAt\" IS NULL)");
                         });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Access.Identity.AdministrativeAccount", b =>
+                {
+                    b.HasOne("TuCuota.Modules.Access.Clubs.Discipline", null)
+                        .WithMany()
+                        .HasForeignKey("ClubId", "DisciplineId")
+                        .HasPrincipalKey("ClubId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("TuCuota.Modules.Access.Identity.AdministrativeSession", b =>

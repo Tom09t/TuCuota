@@ -14,6 +14,13 @@ public sealed class TenantContext
         DisciplineId = null;
     }
 
+    public void SetDiscipline(Guid clubId, Guid disciplineId)
+    {
+        if (disciplineId == Guid.Empty) throw new ArgumentException("DisciplineId must not be empty.", nameof(disciplineId));
+        SetClub(clubId);
+        DisciplineId = disciplineId;
+    }
+
     public static TenantContext Global() => new();
     public static TenantContext ForClub(Guid clubId)
     {

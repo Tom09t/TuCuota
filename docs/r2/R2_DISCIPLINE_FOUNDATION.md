@@ -1,6 +1,6 @@
 # R2 — Fundación de disciplinas
 
-**Estado:** implementado, pendiente de CI y aceptación del PR
+**Estado:** implementado y fusionado mediante PR #17
 **Fecha:** 2026-12-01
 **Incremento:** quinto corte vertical de R2
 
