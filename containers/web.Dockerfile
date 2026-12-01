@@ -7,7 +7,7 @@ RUN npm run build
 
 FROM nginx/nginx-unprivileged:alpine3.24@sha256:2f67b750ab262c5821e067286dd0dc1adaee0ee8418fbe4956e751ac614b668a
 USER root
-RUN apk add --no-cache --upgrade libcrypto3=3.5.9-r2 libssl3=3.5.9-r2
+RUN apk add --no-cache --upgrade libcrypto3=3.5.10-r0 libssl3=3.5.10-r0
 COPY containers/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build --chown=101:101 /src/dist /usr/share/nginx/html
 USER 101
