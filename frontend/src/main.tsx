@@ -1,12 +1,29 @@
 import { FormEvent, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
-import { createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getCurrentDiscipline, getTenantClubIdentity, listClubDisciplines, listClubs, listDisciplineAdministrators, listTenantDelegates, listTenantDisciplines, reactivateClub, requestPasswordRecovery, resetPassword, updateTenantClubIdentity } from './api/generated';
+import { createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createPlayerEnrollment, createSportsCategory, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getCurrentDiscipline, getTenantClubIdentity, listClubDisciplines, listClubs, listDisciplineAdministrators, listPlayerEnrollments, listSportsCategories, listTenantDelegates, listTenantDisciplines, reactivateClub, requestPasswordRecovery, resetPassword, updateTenantClubIdentity } from './api/generated';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const credentials: RequestInit = { credentials: 'include' };
 async function csrfHeaders() { const token = await getAntiforgeryToken('', credentials); return { [token.headerName]: token.token }; }
+
+function SportsRegistry({ canWrite }: { canWrite: boolean }) {
+  const [categoryName, setCategoryName] = useState(''); const [dni, setDni] = useState('');
+  const [firstName, setFirstName] = useState(''); const [lastName, setLastName] = useState(''); const [categoryId, setCategoryId] = useState('');
+  const categories = useQuery({ queryKey: ['sports-categories'], queryFn: () => listSportsCategories('', credentials) });
+  const enrollments = useQuery({ queryKey: ['player-enrollments'], queryFn: () => listPlayerEnrollments('', credentials) });
+  const addCategory = useMutation({ mutationFn: async () => createSportsCategory({ name: categoryName }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setCategoryName(''); queryClient.invalidateQueries({ queryKey: ['sports-categories'] }); } });
+  const addEnrollment = useMutation({ mutationFn: async () => createPlayerEnrollment({ dni, firstName, lastName, categoryId }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setDni(''); setFirstName(''); setLastName(''); queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }); } });
+  const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
+  return <section aria-labelledby="registry-title"><h2 id="registry-title">Padrón deportivo</h2>
+    {canWrite && <><h3>Nueva categoría</h3><form onSubmit={submit(() => addCategory.mutate())}><label>Nombre<input required maxLength={200} value={categoryName} onChange={event => setCategoryName(event.target.value)} /></label><button disabled={addCategory.isPending}>Crear categoría</button></form>
+      <h3>Inscribir jugador</h3><form onSubmit={submit(() => addEnrollment.mutate())}><label>DNI<input required inputMode="numeric" value={dni} onChange={event => setDni(event.target.value)} /></label><label>Nombre<input required maxLength={200} value={firstName} onChange={event => setFirstName(event.target.value)} /></label><label>Apellido<input required maxLength={200} value={lastName} onChange={event => setLastName(event.target.value)} /></label><label>Categoría<select required value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Seleccionar</option>{categories.data?.filter(item => item.isActive).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><button disabled={addEnrollment.isPending}>Crear inscripción</button></form></>}
+    {(addCategory.isError || addEnrollment.isError) && <p role="alert">No fue posible guardar el padrón. Verificá el ámbito y los duplicados.</p>}
+    <h3>Inscripciones</h3><ul>{enrollments.data?.map(item => <li key={item.enrollmentId}><div><strong>{item.lastName}, {item.firstName}</strong><span>DNI {item.dni} · {item.categoryName}</span></div></li>)}</ul>
+    {(categories.isError || enrollments.isError) && <p role="alert">No fue posible consultar el padrón.</p>}
+  </section>;
+}
 
 function App() {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [clubSlug, setClubSlug] = useState('');
@@ -60,6 +77,7 @@ function App() {
         {completeRecovery.isSuccess && <p role="status">Contraseña actualizada. Ya podés iniciar sesión.</p>}{completeRecovery.isError && <p role="alert">El enlace es inválido o venció.</p>}
       </section></> : <>
       <div className="session"><span>{session.data.email} · {session.data.role}{session.data.clubSlug ? ` · /${session.data.clubSlug}` : ''}</span><button className="secondary" onClick={() => logout.mutate()}>Cerrar sesión</button></div>
+      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <SportsRegistry canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {isSuperadministrator ? <><section aria-labelledby="club-title"><h2 id="club-title">Clubes</h2><form onSubmit={submit(() => addClub.mutate())} className="club-form">
         <label>Nombre<input required minLength={2} maxLength={200} value={name} onChange={event => setName(event.target.value)} /></label><label>Slug<input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={slug} onChange={event => setSlug(event.target.value.toLowerCase())} /></label><button disabled={addClub.isPending}>Crear club</button></form>
         {addClub.isError && <p role="alert">No fue posible crear el club. Verificá el slug.</p>}<label>Motivo para cambiar el estado<input minLength={3} maxLength={500} value={clubStatusReason} onChange={event => setClubStatusReason(event.target.value)} /></label><ul>{clubs.data?.map(club => <li key={club.id}><div><strong>{club.name}</strong><span>/{club.slug} · {club.isActive ? 'Activo' : 'Inactivo'}</span></div><button className={club.isActive ? 'danger' : 'secondary'} disabled={changeClubStatus.isPending || clubStatusReason.length < 3} onClick={() => changeClubStatus.mutate({ id: club.id, active: club.isActive })}>{club.isActive ? 'Inactivar' : 'Reactivar'}</button></li>)}</ul>{changeClubStatus.isError && <p role="alert">No fue posible cambiar el estado del club.</p>}</section>
