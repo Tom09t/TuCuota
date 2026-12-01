@@ -8,6 +8,10 @@ public sealed record CreateClubRequest(string Name, string Slug);
 public sealed record ClubResponse(Guid Id, string Name, string Slug, bool IsActive, DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt, DateTimeOffset? InactivatedAt, DateTimeOffset? ReactivatedAt);
 public sealed record ClubStatusRequest(string Reason);
+public sealed record UpdateClubIdentityRequest(string DisplayName, string? LogoUrl, string PrimaryColor,
+    string SecondaryColor, string? CoverImageUrl);
+public sealed record ClubIdentityResponse(Guid ClubId, string Slug, string DisplayName, string? LogoUrl,
+    string PrimaryColor, string SecondaryColor, string? CoverImageUrl, DateTimeOffset UpdatedAt);
 public sealed record CreateDisciplineRequest(string Name, string Slug);
 public sealed record DisciplineStatusRequest(string Reason);
 public sealed record DisciplineResponse(Guid Id, Guid ClubId, string Name, string Slug, bool IsActive,

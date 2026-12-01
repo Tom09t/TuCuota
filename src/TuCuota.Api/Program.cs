@@ -261,7 +261,12 @@ var createClub = clubs.MapPost("/", async (CreateClubRequest request, HttpContex
         return Results.Conflict(new { code = "duplicate_slug" });
 
     var now = DateTimeOffset.UtcNow;
-    var club = new Club { Id = Guid.NewGuid(), Name = name, Slug = slug, IsActive = true, CreatedAt = now, UpdatedAt = now };
+    var club = new Club
+    {
+        Id = Guid.NewGuid(), Name = name, Slug = slug, DisplayName = name, LogoUrl = null,
+        PrimaryColor = "#28734F", SecondaryColor = "#F4F7F5", CoverImageUrl = null,
+        IsActive = true, CreatedAt = now, UpdatedAt = now,
+    };
     db.Clubs.Add(club);
     db.FunctionalAuditEvents.Add(new FunctionalAuditEvent
     {
@@ -719,7 +724,70 @@ var restoreDisciplineAdministrator = clubs.MapPost(
 restoreDisciplineAdministrator.WithName("RestoreDisciplineAdministrator")
     .Produces(204).Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
 
+app.MapGet("/api/public/clubs/{slug}/identity", async (string slug, AccessDbContext db, CancellationToken cancellationToken) =>
+{
+    var normalizedSlug = slug.Trim().ToLowerInvariant();
+    var identity = await db.Clubs.AsNoTracking().Where(item => item.Slug == normalizedSlug && item.IsActive)
+        .Select(item => new ClubIdentityResponse(item.Id, item.Slug, item.DisplayName, item.LogoUrl,
+            item.PrimaryColor, item.SecondaryColor, item.CoverImageUrl, item.UpdatedAt))
+        .SingleOrDefaultAsync(cancellationToken);
+    return identity is null ? Results.NotFound() : Results.Ok(identity);
+}).AllowAnonymous().WithName("GetPublicClubIdentity").Produces<ClubIdentityResponse>().Produces(404);
+
+tenantApi.MapGet("/identity", async (AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    var identity = await db.Clubs.AsNoTracking().Where(item => item.Id == tenant.ClubId)
+        .Select(item => new ClubIdentityResponse(item.Id, item.Slug, item.DisplayName, item.LogoUrl,
+            item.PrimaryColor, item.SecondaryColor, item.CoverImageUrl, item.UpdatedAt))
+        .SingleOrDefaultAsync(cancellationToken);
+    return identity is null ? Results.NotFound() : Results.Ok(identity);
+}).WithName("GetTenantClubIdentity").Produces<ClubIdentityResponse>().Produces(404);
+
+tenantApi.MapPut("/identity", (UpdateClubIdentityRequest request, HttpContext context, IAntiforgery antiforgery,
+    AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+    UpdateClubIdentityAsync(tenant.ClubId, request, "delegate", context, antiforgery, db, cancellationToken))
+    .WithName("UpdateTenantClubIdentity").Produces<ClubIdentityResponse>().Produces(400).Produces(404).ProducesValidationProblem();
+
+var updateGlobalClubIdentity = clubs.MapPut("/{clubId:guid}/identity", async (Guid clubId,
+    UpdateClubIdentityRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db,
+    TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    if (!await db.Clubs.AnyAsync(item => item.Id == clubId && item.IsActive, cancellationToken)) return Results.NotFound();
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    var result = await UpdateClubIdentityAsync(clubId, request, "superadministrator", context, antiforgery, db, cancellationToken);
+    if (context.Response.StatusCode < 400) await db.Database.CommitTransactionAsync(cancellationToken);
+    return result;
+});
+updateGlobalClubIdentity.WithName("UpdateGlobalClubIdentity").Produces<ClubIdentityResponse>()
+    .Produces(400).Produces(404).ProducesValidationProblem();
+
 app.Run();
+
+static async Task<IResult> UpdateClubIdentityAsync(Guid clubId, UpdateClubIdentityRequest request, string actorType,
+    HttpContext context, IAntiforgery antiforgery, AccessDbContext db, CancellationToken cancellationToken)
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var displayName = request.DisplayName.Trim();
+    var primaryColor = request.PrimaryColor.Trim().ToUpperInvariant();
+    var secondaryColor = request.SecondaryColor.Trim().ToUpperInvariant();
+    var logoUrl = NormalizeHttpsUrl(request.LogoUrl);
+    var coverImageUrl = NormalizeHttpsUrl(request.CoverImageUrl);
+    if (displayName.Length is < 2 or > 200 || !IsHexColor(primaryColor) || !IsHexColor(secondaryColor)
+        || logoUrl.Invalid || coverImageUrl.Invalid)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["identity"] = ["Nombre, colores o URLs inválidos."] });
+    var club = await db.Clubs.SingleOrDefaultAsync(item => item.Id == clubId && item.IsActive, cancellationToken);
+    if (club is null) return Results.NotFound();
+    var previous = new { club.DisplayName, club.LogoUrl, club.PrimaryColor, club.SecondaryColor, club.CoverImageUrl };
+    club.DisplayName = displayName; club.LogoUrl = logoUrl.Value; club.PrimaryColor = primaryColor;
+    club.SecondaryColor = secondaryColor; club.CoverImageUrl = coverImageUrl.Value; club.UpdatedAt = DateTimeOffset.UtcNow;
+    db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        actorType, context.User.FindFirstValue("session_id"), "club.identity.updated", "Club", club.Id.ToString(),
+        new { club.DisplayName, club.LogoUrl, club.PrimaryColor, club.SecondaryColor, club.CoverImageUrl }, previousValues: previous));
+    await db.SaveChangesAsync(cancellationToken);
+    return Results.Ok(new ClubIdentityResponse(club.Id, club.Slug, club.DisplayName, club.LogoUrl,
+        club.PrimaryColor, club.SecondaryColor, club.CoverImageUrl, club.UpdatedAt));
+}
 
 static async Task<IResult> CreateAdditionalDisciplineAdministratorAsync(Guid disciplineId,
     CreateFirstDisciplineAdministratorRequest request, string actorType, HttpContext context,
@@ -781,14 +849,27 @@ static async Task<IResult> DeactivateDisciplineAdministratorAsync(Guid disciplin
 
 static FunctionalAuditEvent CreateAudit(HttpContext context, Guid clubId, string actorId, string actorType,
     string? sessionId, string action, string resourceType, string resourceId, object newValues,
-    string result = "succeeded", string? reason = null) => new()
+    string result = "succeeded", string? reason = null, object? previousValues = null) => new()
 {
     AuditId = Guid.NewGuid(), OccurredAt = DateTimeOffset.UtcNow, ClubId = clubId,
     ActorId = actorId, ActorType = actorType, SessionId = sessionId, Module = "Access", Action = action,
     ResourceType = resourceType, ResourceId = resourceId, Result = result, Reason = reason,
+    PreviousValues = previousValues is null ? null : JsonSerializer.Serialize(previousValues),
     NewValues = JsonSerializer.Serialize(newValues), CorrelationId = context.TraceIdentifier,
     Channel = "administrative-api", SchemaVersion = 1,
 };
+
+static (string? Value, bool Invalid) NormalizeHttpsUrl(string? value)
+{
+    if (string.IsNullOrWhiteSpace(value)) return (null, false);
+    var trimmed = value.Trim();
+    return trimmed.Length <= 2048 && Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(uri.UserInfo)
+        ? (trimmed, false) : (null, true);
+}
+
+static bool IsHexColor(string value) => value.Length == 7 && value[0] == '#'
+    && value[1..].All(character => char.IsAsciiHexDigit(character));
 
 static (string Name, string Slug)? NormalizeDiscipline(CreateDisciplineRequest request)
 {

@@ -32,6 +32,11 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
             entity.Property(club => club.Id).ValueGeneratedNever();
             entity.Property(club => club.Name).HasMaxLength(200);
             entity.Property(club => club.Slug).HasMaxLength(100);
+            entity.Property(club => club.DisplayName).HasMaxLength(200);
+            entity.Property(club => club.LogoUrl).HasMaxLength(2048);
+            entity.Property(club => club.PrimaryColor).HasMaxLength(7);
+            entity.Property(club => club.SecondaryColor).HasMaxLength(7);
+            entity.Property(club => club.CoverImageUrl).HasMaxLength(2048);
             entity.HasIndex(club => club.Slug).IsUnique();
         });
         modelBuilder.Entity<Discipline>(entity =>

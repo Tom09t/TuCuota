@@ -1,6 +1,6 @@
 # R2 — Continuidad de administradores de disciplina
 
-**Estado:** implementado, pendiente de CI y aceptación del PR
+**Estado:** implementado y fusionado mediante PR #19
 **Fecha:** 2026-12-01
 **Incremento:** séptimo corte vertical de R2
 

@@ -16,6 +16,17 @@ export interface AntiforgeryTokenResponse {
   headerName: string;
 }
 
+export interface ClubIdentityResponse {
+  clubId: string;
+  slug: string;
+  displayName: string;
+  logoUrl: string | null;
+  primaryColor: string;
+  secondaryColor: string;
+  coverImageUrl: string | null;
+  updatedAt: string;
+}
+
 export interface ClubResponse {
   id: string;
   name: string;
@@ -108,6 +119,14 @@ export interface SystemStatusResponse {
   persistence: string;
 }
 
+export interface UpdateClubIdentityRequest {
+  displayName: string;
+  logoUrl: string | null;
+  primaryColor: string;
+  secondaryColor: string;
+  coverImageUrl: string | null;
+}
+
 export async function getSystemStatus(baseUrl = '', init?: RequestInit): Promise<SystemStatusResponse> {
   const response = await fetch(`${baseUrl}/api/system`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetSystemStatus failed with HTTP ${response.status}.`);
@@ -142,6 +161,12 @@ export async function deleteAdministrativeSession(baseUrl = '', init?: RequestIn
   const response = await fetch(`${baseUrl}/api/auth/session`, { ...init, method: 'DELETE', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`DeleteAdministrativeSession failed with HTTP ${response.status}.`);
   return;
+}
+
+export async function getPublicClubIdentity(slug: string, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const response = await fetch(`${baseUrl}/api/public/clubs/${slug}/identity`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetPublicClubIdentity failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
 }
 
 export async function listClubs(baseUrl = '', init?: RequestInit): Promise<ClubResponse[]> {
@@ -228,6 +253,12 @@ export async function restoreDisciplineAdministrator(clubId: string, disciplineI
   return;
 }
 
+export async function updateGlobalClubIdentity(clubId: string, body: UpdateClubIdentityRequest, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/identity`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateGlobalClubIdentity failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
+}
+
 export async function listTenantDelegates(baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse[]> {
   const response = await fetch(`${baseUrl}/api/tenant/delegates`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ListTenantDelegates failed with HTTP ${response.status}.`);
@@ -274,6 +305,18 @@ export async function deactivateDisciplineAdministratorAsDelegate(disciplineId: 
   const response = await fetch(`${baseUrl}/api/tenant/disciplines/${disciplineId}/administrators/${accountId}/deactivate`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`DeactivateDisciplineAdministratorAsDelegate failed with HTTP ${response.status}.`);
   return;
+}
+
+export async function getTenantClubIdentity(baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const response = await fetch(`${baseUrl}/api/tenant/identity`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetTenantClubIdentity failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
+}
+
+export async function updateTenantClubIdentity(body: UpdateClubIdentityRequest, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const response = await fetch(`${baseUrl}/api/tenant/identity`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateTenantClubIdentity failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
 }
 
 export async function getCurrentDiscipline(baseUrl = '', init?: RequestInit): Promise<DisciplineResponse> {
