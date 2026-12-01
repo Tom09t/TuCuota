@@ -11,6 +11,7 @@ public sealed class SportsDbContext(DbContextOptions<SportsDbContext> options, T
     public DbSet<ClubPlayerProfile> PlayerProfiles => Set<ClubPlayerProfile>();
     public DbSet<SportsCategory> Categories => Set<SportsCategory>();
     public DbSet<Enrollment> Enrollments => Set<Enrollment>();
+    public DbSet<CategoryChange> CategoryChanges => Set<CategoryChange>();
     public DbSet<SportsAuditEvent> AuditEvents => Set<SportsAuditEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -46,10 +47,25 @@ public sealed class SportsDbContext(DbContextOptions<SportsDbContext> options, T
         {
             entity.ToTable("enrollments", table => table.HasCheckConstraint("ck_enrollments_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
             entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever();
+            entity.HasAlternateKey(item => new { item.ClubId, item.DisciplineId, item.Id });
             entity.HasIndex(item => new { item.ClubId, item.DisciplineId, item.ProfileId }).IsUnique();
             entity.HasOne<ClubPlayerProfile>().WithMany().HasForeignKey(item => new { item.ClubId, item.ProfileId })
                 .HasPrincipalKey(item => new { item.ClubId, item.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<SportsCategory>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.CategoryId })
+                .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
+            entity.HasQueryFilter("Discipline", item => tenant.DisciplineId == null || item.DisciplineId == tenant.DisciplineId);
+        });
+        modelBuilder.Entity<CategoryChange>(entity =>
+        {
+            entity.ToTable("category_changes", table => table.HasCheckConstraint("ck_category_changes_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
+            entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever();
+            entity.HasIndex(item => new { item.ClubId, item.DisciplineId, item.EnrollmentId, item.ChangedAt });
+            entity.HasOne<Enrollment>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.EnrollmentId })
+                .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<SportsCategory>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.PreviousCategoryId })
+                .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<SportsCategory>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.NewCategoryId })
                 .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
             entity.HasQueryFilter("Discipline", item => tenant.DisciplineId == null || item.DisciplineId == tenant.DisciplineId);

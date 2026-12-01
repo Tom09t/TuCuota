@@ -1,10 +1,18 @@
 namespace TuCuota.Api.Contracts;
 
 public sealed record CreateSportsCategoryRequest(string Name);
+public sealed record UpdateSportsCategoryRequest(string Name);
+public sealed record UpdateSportsCategoryStatusRequest(bool IsActive);
 public sealed record SportsCategoryResponse(Guid Id, Guid ClubId, Guid DisciplineId, string Name, bool IsActive,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 public sealed record CreatePlayerEnrollmentRequest(string Dni, string FirstName, string LastName, Guid CategoryId,
     DateOnly? BirthDate = null, string? Phone = null, string? Email = null, string? GuardianName = null);
+public sealed record UpdatePlayerProfileRequest(string FirstName, string LastName, DateOnly? BirthDate = null,
+    string? Phone = null, string? Email = null, string? GuardianName = null);
+public sealed record UpdateEnrollmentStatusRequest(bool IsActive);
+public sealed record ChangeEnrollmentCategoryRequest(Guid CategoryId);
 public sealed record PlayerEnrollmentResponse(Guid EnrollmentId, Guid PlayerId, Guid ProfileId, Guid ClubId,
     Guid DisciplineId, Guid CategoryId, string CategoryName, string Dni, string FirstName, string LastName,
     DateOnly? BirthDate, string? Phone, string? Email, string? GuardianName, bool IsActive, DateTimeOffset CreatedAt);
+public sealed record CategoryChangeResponse(Guid Id, Guid EnrollmentId, Guid PreviousCategoryId, Guid NewCategoryId,
+    DateTimeOffset ChangedAt);
