@@ -1,6 +1,6 @@
 # R2 — Ciclo de vida de clubes
 
-**Estado:** implementado, pendiente de CI y aceptación del PR
+**Estado:** implementado y fusionado mediante PR #16
 **Fecha:** 2026-12-01
 **Incremento:** cuarto corte vertical de R2
 

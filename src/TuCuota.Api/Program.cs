@@ -54,6 +54,7 @@ builder.Services.AddAuthorization(options =>
         .RequireAuthenticatedUser().Build();
     options.AddPolicy("Superadministrator", policy => policy.RequireClaim(ClaimTypes.Role, "Superadministrator"));
     options.AddPolicy("ClubAdministrator", policy => policy.RequireClaim("identity_type", "tenant"));
+    options.AddPolicy("Delegate", policy => policy.RequireClaim(ClaimTypes.Role, "Delegate"));
 });
 builder.Services
     .AddTuCuotaObservability(builder.Configuration, "TuCuota.Api")
@@ -358,7 +359,7 @@ var createFirstDelegate = clubs.MapPost("/{clubId:guid}/delegates/first", async 
 createFirstDelegate.WithName("CreateFirstDelegate").Produces<AdministrativeAccountResponse>(201)
     .Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
 
-var tenantApi = app.MapGroup("/api/tenant").RequireAuthorization("ClubAdministrator");
+var tenantApi = app.MapGroup("/api/tenant").RequireAuthorization("ClubAdministrator", "Delegate");
 tenantApi.MapGet("/delegates", async (AccessDbContext db, CancellationToken cancellationToken) =>
     Results.Ok(await db.AdministrativeAccounts.AsNoTracking().Where(item => item.Role == "Delegate")
         .OrderBy(item => item.Email)
@@ -473,6 +474,99 @@ var restoreDelegate = clubs.MapPost("/{clubId:guid}/delegates/{accountId:guid}/r
 });
 restoreDelegate.WithName("RestoreDelegate").Produces(204).Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
 
+tenantApi.MapGet("/disciplines", async (AccessDbContext db, CancellationToken cancellationToken) =>
+    Results.Ok(await db.Disciplines.AsNoTracking().OrderBy(item => item.Name)
+        .Select(item => new DisciplineResponse(item.Id, item.ClubId, item.Name, item.Slug, item.IsActive,
+            item.CreatedAt, item.UpdatedAt, item.InactivatedAt, item.ReactivatedAt)).ToListAsync(cancellationToken)))
+    .WithName("ListTenantDisciplines").Produces<List<DisciplineResponse>>();
+
+var createTenantDiscipline = tenantApi.MapPost("/disciplines", async (CreateDisciplineRequest request,
+    HttpContext context, IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var normalized = NormalizeDiscipline(request);
+    if (normalized is null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["discipline"] = ["Nombre o slug inválido."] });
+    var (name, slug) = normalized.Value;
+    if (await db.Disciplines.AnyAsync(item => item.Slug == slug, cancellationToken))
+        return Results.Conflict(new { code = "duplicate_discipline_slug" });
+    var discipline = NewDiscipline(tenant.ClubId, name, slug);
+    db.Disciplines.Add(discipline);
+    db.FunctionalAuditEvents.Add(CreateAudit(context, tenant.ClubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "delegate", context.User.FindFirstValue("session_id"), "discipline.created", "Discipline", discipline.Id.ToString(),
+        new { discipline.Name, discipline.Slug, discipline.IsActive }));
+    await db.SaveChangesAsync(cancellationToken);
+    return Results.Created($"/api/tenant/disciplines/{discipline.Id}", ToDisciplineResponse(discipline));
+});
+createTenantDiscipline.WithName("CreateTenantDiscipline").Produces<DisciplineResponse>(201).Produces(400).Produces(409).ProducesValidationProblem();
+
+clubs.MapGet("/{clubId:guid}/disciplines", async (Guid clubId, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    if (!await db.Clubs.AnyAsync(item => item.Id == clubId, cancellationToken)) return Results.NotFound();
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    var values = await db.Disciplines.AsNoTracking().OrderBy(item => item.Name)
+        .Select(item => new DisciplineResponse(item.Id, item.ClubId, item.Name, item.Slug, item.IsActive,
+            item.CreatedAt, item.UpdatedAt, item.InactivatedAt, item.ReactivatedAt)).ToListAsync(cancellationToken);
+    await db.Database.CommitTransactionAsync(cancellationToken);
+    return Results.Ok(values);
+}).WithName("ListClubDisciplines").Produces<List<DisciplineResponse>>().Produces(404);
+
+var createGlobalDiscipline = clubs.MapPost("/{clubId:guid}/disciplines", async (Guid clubId, CreateDisciplineRequest request,
+    HttpContext context, IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    if (!await db.Clubs.AnyAsync(item => item.Id == clubId && item.IsActive, cancellationToken)) return Results.NotFound();
+    var normalized = NormalizeDiscipline(request);
+    if (normalized is null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["discipline"] = ["Nombre o slug inválido."] });
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    var (name, slug) = normalized.Value;
+    if (await db.Disciplines.AnyAsync(item => item.Slug == slug, cancellationToken))
+        return Results.Conflict(new { code = "duplicate_discipline_slug" });
+    var discipline = NewDiscipline(clubId, name, slug);
+    db.Disciplines.Add(discipline);
+    db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "superadministrator", context.User.FindFirstValue("session_id"), "discipline.created", "Discipline",
+        discipline.Id.ToString(), new { discipline.Name, discipline.Slug, discipline.IsActive }));
+    await db.SaveChangesAsync(cancellationToken); await db.Database.CommitTransactionAsync(cancellationToken);
+    return Results.Created($"/api/clubs/{clubId}/disciplines/{discipline.Id}", ToDisciplineResponse(discipline));
+});
+createGlobalDiscipline.WithName("CreateClubDiscipline").Produces<DisciplineResponse>(201).Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
+
+var changeDisciplineStatus = async (Guid clubId, Guid disciplineId, bool activate, DisciplineStatusRequest request,
+    HttpContext context, IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var reason = request.Reason.Trim();
+    if (reason.Length is < 3 or > 500)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["El motivo es obligatorio."] });
+    if (!await db.Clubs.AnyAsync(item => item.Id == clubId, cancellationToken)) return Results.NotFound();
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    var discipline = await db.Disciplines.SingleOrDefaultAsync(item => item.Id == disciplineId, cancellationToken);
+    if (discipline is null) return Results.NotFound();
+    if (discipline.IsActive == activate) return Results.Conflict(new { code = activate ? "discipline_already_active" : "discipline_already_inactive" });
+    var now = DateTimeOffset.UtcNow;
+    discipline.IsActive = activate; discipline.UpdatedAt = now;
+    if (activate) discipline.ReactivatedAt = now; else discipline.InactivatedAt = now;
+    db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "superadministrator", context.User.FindFirstValue("session_id"), activate ? "discipline.reactivated" : "discipline.deactivated",
+        "Discipline", discipline.Id.ToString(), new { discipline.Name, discipline.IsActive }, reason: reason));
+    await db.SaveChangesAsync(cancellationToken); await db.Database.CommitTransactionAsync(cancellationToken);
+    return Results.Ok(ToDisciplineResponse(discipline));
+};
+
+clubs.MapPost("/{clubId:guid}/disciplines/{disciplineId:guid}/deactivate", (Guid clubId, Guid disciplineId,
+    DisciplineStatusRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db,
+    TenantContext tenant, CancellationToken cancellationToken) => changeDisciplineStatus(clubId, disciplineId, false,
+        request, context, antiforgery, db, tenant, cancellationToken))
+    .WithName("DeactivateDiscipline").Produces<DisciplineResponse>().Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
+clubs.MapPost("/{clubId:guid}/disciplines/{disciplineId:guid}/reactivate", (Guid clubId, Guid disciplineId,
+    DisciplineStatusRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db,
+    TenantContext tenant, CancellationToken cancellationToken) => changeDisciplineStatus(clubId, disciplineId, true,
+        request, context, antiforgery, db, tenant, cancellationToken))
+    .WithName("ReactivateDiscipline").Produces<DisciplineResponse>().Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
+
 app.Run();
 
 static FunctionalAuditEvent CreateAudit(HttpContext context, Guid clubId, string actorId, string actorType,
@@ -485,6 +579,24 @@ static FunctionalAuditEvent CreateAudit(HttpContext context, Guid clubId, string
     NewValues = JsonSerializer.Serialize(newValues), CorrelationId = context.TraceIdentifier,
     Channel = "administrative-api", SchemaVersion = 1,
 };
+
+static (string Name, string Slug)? NormalizeDiscipline(CreateDisciplineRequest request)
+{
+    var name = request.Name.Trim(); var slug = request.Slug.Trim().ToLowerInvariant();
+    if (name.Length is < 2 or > 200 || slug.Length is < 2 or > 100
+        || slug.Any(character => !(char.IsAsciiLetterOrDigit(character) || character == '-'))) return null;
+    return (name, slug);
+}
+
+static Discipline NewDiscipline(Guid clubId, string name, string slug)
+{
+    var now = DateTimeOffset.UtcNow;
+    return new Discipline { Id = Guid.NewGuid(), ClubId = clubId, Name = name, Slug = slug, IsActive = true, CreatedAt = now, UpdatedAt = now };
+}
+
+static DisciplineResponse ToDisciplineResponse(Discipline discipline) => new(discipline.Id, discipline.ClubId,
+    discipline.Name, discipline.Slug, discipline.IsActive, discipline.CreatedAt, discipline.UpdatedAt,
+    discipline.InactivatedAt, discipline.ReactivatedAt);
 
 static Task WriteHealthResponseAsync(HttpContext context, Microsoft.Extensions.Diagnostics.HealthChecks.HealthReport report)
 {

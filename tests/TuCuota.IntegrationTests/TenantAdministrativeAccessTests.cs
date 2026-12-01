@@ -133,6 +133,38 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         Assert.Contains("club.deactivated", actions); Assert.Contains("club.reactivated", actions);
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-05")]
+    [Trait("AC", "AC-001-06")]
+    [Trait("AC", "AC-001-12")]
+    public async Task DisciplinesAllowTenantLocalSlugsAndRemainIsolatedThroughLifecycleChanges()
+    {
+        await using var factory = CreateFactory(); using var super = CreateClient(factory);
+        await LoginAsync(super, "admin@example.test", "Integration-only-Password-42!", null);
+        var clubA = await CreateClubAsync(super, "Discipline A", "discipline-a");
+        var clubB = await CreateClubAsync(super, "Discipline B", "discipline-b");
+        await CreateDelegateAsync(super, clubA.Id, "sports-a@example.test");
+        await CreateDelegateAsync(super, clubB.Id, "sports-b@example.test");
+        using var tenantA = CreateClient(factory); using var tenantB = CreateClient(factory);
+        await LoginAsync(tenantA, "sports-a@example.test", Password, "discipline-a");
+        await LoginAsync(tenantB, "sports-b@example.test", Password, "discipline-b");
+
+        var disciplineA = await CreateTenantDisciplineAsync(tenantA, "Fútbol", "futbol");
+        var disciplineB = await CreateTenantDisciplineAsync(tenantB, "Fútbol", "futbol");
+        Assert.NotEqual(disciplineA.Id, disciplineB.Id);
+        var listA = (await tenantA.GetFromJsonAsync<List<DisciplineResponse>>("/api/tenant/disciplines", TestContext.Current.CancellationToken))!;
+        var listB = (await tenantB.GetFromJsonAsync<List<DisciplineResponse>>("/api/tenant/disciplines", TestContext.Current.CancellationToken))!;
+        Assert.Single(listA); Assert.Equal(clubA.Id, listA[0].ClubId);
+        Assert.Single(listB); Assert.Equal(clubB.Id, listB[0].ClubId);
+
+        var inactive = await ChangeDisciplineAsync(super, clubA.Id, disciplineA.Id, "deactivate", "Pausa de la disciplina");
+        Assert.False(inactive.IsActive); Assert.NotNull(inactive.InactivatedAt);
+        Assert.True((await tenantB.GetFromJsonAsync<List<DisciplineResponse>>("/api/tenant/disciplines", TestContext.Current.CancellationToken))![0].IsActive);
+        var active = await ChangeDisciplineAsync(super, clubA.Id, disciplineA.Id, "reactivate", "Reanudar disciplina");
+        Assert.True(active.IsActive); Assert.NotNull(active.ReactivatedAt);
+    }
+
     private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
         builder.UseSetting("ConnectionStrings:PostgreSql", _postgres.GetConnectionString());
@@ -176,6 +208,18 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/clubs/{clubId}/{action}") { Content = JsonContent.Create(new ClubStatusRequest(reason)) };
         request.Headers.Add(token.HeaderName, token.Token); var response = await client.SendAsync(request, TestContext.Current.CancellationToken); response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<ClubResponse>(TestContext.Current.CancellationToken))!;
+    }
+    private static async Task<DisciplineResponse> CreateTenantDisciplineAsync(HttpClient client, string name, string slug)
+    {
+        var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, "/api/tenant/disciplines") { Content = JsonContent.Create(new CreateDisciplineRequest(name, slug)) };
+        request.Headers.Add(token.HeaderName, token.Token); var response = await client.SendAsync(request, TestContext.Current.CancellationToken); response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<DisciplineResponse>(TestContext.Current.CancellationToken))!;
+    }
+    private static async Task<DisciplineResponse> ChangeDisciplineAsync(HttpClient client, Guid clubId, Guid disciplineId, string action, string reason)
+    {
+        var token = await GetTokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/clubs/{clubId}/disciplines/{disciplineId}/{action}") { Content = JsonContent.Create(new DisciplineStatusRequest(reason)) };
+        request.Headers.Add(token.HeaderName, token.Token); var response = await client.SendAsync(request, TestContext.Current.CancellationToken); response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<DisciplineResponse>(TestContext.Current.CancellationToken))!;
     }
     private static async Task<AntiforgeryTokenResponse> GetTokenAsync(HttpClient client) => (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery"))!;
     private AccessDbContext CreateDbContext()

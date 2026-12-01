@@ -16,6 +16,7 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
     public DbSet<FunctionalAuditEvent> FunctionalAuditEvents => Set<FunctionalAuditEvent>();
     public DbSet<Club> Clubs => Set<Club>();
+    public DbSet<Discipline> Disciplines => Set<Discipline>();
     public DbSet<PlatformAdministrator> PlatformAdministrators => Set<PlatformAdministrator>();
     public DbSet<AdministrativeSession> AdministrativeSessions => Set<AdministrativeSession>();
     public DbSet<AdministrativeAccount> AdministrativeAccounts => Set<AdministrativeAccount>();
@@ -32,6 +33,17 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
             entity.Property(club => club.Name).HasMaxLength(200);
             entity.Property(club => club.Slug).HasMaxLength(100);
             entity.HasIndex(club => club.Slug).IsUnique();
+        });
+        modelBuilder.Entity<Discipline>(entity =>
+        {
+            entity.ToTable("disciplines", table => table.HasCheckConstraint(
+                "ck_disciplines_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
+            entity.HasKey(discipline => discipline.Id);
+            entity.Property(discipline => discipline.Id).ValueGeneratedNever();
+            entity.Property(discipline => discipline.Name).HasMaxLength(200);
+            entity.Property(discipline => discipline.Slug).HasMaxLength(100);
+            entity.HasIndex(discipline => new { discipline.ClubId, discipline.Slug }).IsUnique();
+            entity.HasQueryFilter("Tenant", discipline => discipline.ClubId == tenant.ClubId);
         });
         modelBuilder.Entity<PlatformAdministrator>(entity =>
         {

@@ -154,6 +154,50 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
                     b.ToTable("clubs", "access");
                 });
 
+            modelBuilder.Entity("TuCuota.Modules.Access.Clubs.Discipline", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("InactivatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset?>("ReactivatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "Slug")
+                        .IsUnique();
+
+                    b.ToTable("disciplines", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_disciplines_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
             modelBuilder.Entity("TuCuota.Modules.Access.Identity.AdministrativeAccount", b =>
                 {
                     b.Property<Guid>("Id")
