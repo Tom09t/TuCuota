@@ -18,6 +18,7 @@ public static class SportsEndpoints
     {
         app.MapSportsLifecycleEndpoints();
         app.MapOccasionalParticipationEndpoints();
+        app.MapSportsImportEndpoints();
         app.MapGet("/api/sports/categories", async (HttpContext context, SportsDbContext sports, TenantContext tenant,
             CancellationToken cancellationToken) =>
         {

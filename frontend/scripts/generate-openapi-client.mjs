@@ -49,16 +49,23 @@ for (const [route, pathItem] of Object.entries(document.paths ?? {})) {
     const returnType = responseSchema ? toTypeScriptType(responseSchema) : 'void';
     const requestSchema = operation.requestBody?.content?.['application/json']?.schema;
     const requestType = requestSchema ? toTypeScriptType(requestSchema) : null;
+    const multipartSchema = operation.requestBody?.content?.['multipart/form-data']?.schema;
+    const multipartProperties = Object.entries(multipartSchema?.properties ?? {});
     const functionName = `${operation.operationId[0].toLowerCase()}${operation.operationId.slice(1)}`;
     const pathParameters = [...(pathItem.parameters ?? []), ...(operation.parameters ?? [])]
       .filter((parameter) => parameter.in === 'path');
     const argumentsList = pathParameters.map((parameter) => `${parameter.name}: ${toTypeScriptType(parameter.schema)}`);
     if (requestType) argumentsList.push(`body: ${requestType}`);
+    for (const [name, schema] of multipartProperties) argumentsList.push(`${name}: ${schema.$ref?.endsWith('/IFormFile') ? 'File' : toTypeScriptType(schema)}`);
     argumentsList.push(`baseUrl = ''`, `init?: RequestInit`);
     const parameters = argumentsList.join(', ');
     const routeExpression = route.replace(/\{(\w+)\}/g, '${$1}');
     lines.push(`export async function ${functionName}(${parameters}): Promise<${returnType}> {`);
-    const body = requestType ? `, body: JSON.stringify(body)` : '';
+    if (multipartProperties.length > 0) {
+      lines.push('  const form = new FormData();');
+      for (const [name] of multipartProperties) lines.push(`  form.append('${name}', ${name});`);
+    }
+    const body = requestType ? `, body: JSON.stringify(body)` : multipartProperties.length > 0 ? `, body: form` : '';
     const contentType = requestType ? `, 'Content-Type': 'application/json'` : '';
     lines.push(`  const response = await fetch(\`${'${baseUrl}'}${routeExpression}\`, { ...init, method: '${method.toUpperCase()}'${body}, headers: { Accept: 'application/json'${contentType}, ...init?.headers } });`);
     lines.push(`  if (!response.ok) throw new Error(\`${operation.operationId} failed with HTTP ${'${response.status}'}.\`);`);

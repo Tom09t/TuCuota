@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.IO.Compression;
+using System.Security;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -126,7 +128,7 @@ public sealed class SportsRegistryTests : IAsyncLifetime
 
     [Fact]
     [Trait("SPEC", "SPEC-002")]
-    [Trait("AC", "AC-002-05;AC-002-06;AC-002-09;AC-002-10;AC-002-11;AC-002-12;AC-002-13")]
+    [Trait("AC", "AC-002-03;AC-002-05;AC-002-06;AC-002-09;AC-002-10;AC-002-11;AC-002-12;AC-002-13;AC-033-08;AC-033-09")]
     public async Task DisciplineLifecyclePreservesIndependentEnrollmentAndCategoryHistory()
     {
         await using var factory = CreateFactory(); using var super = Client(factory); await LoginAsync(super, "admin@example.test", Password, null);
@@ -155,6 +157,26 @@ public sealed class SportsRegistryTests : IAsyncLifetime
             new CreateOccasionalParticipationRequest(hockeyCategory.Id, new DateOnly(2026, 12, 2)))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(clubDelegate, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/occasional-participations",
             new CreateOccasionalParticipationRequest(sub14.Id, new DateOnly(2026, 12, 2)))).StatusCode);
+
+        var workbook = CreateXlsx([
+            ["DNI", "Nombre", "Apellido", "Categoria"],
+            ["33444555", "Lara", "Gómez", "Sub 12"],
+            ["44555666", "Mora", "Díaz", "Sub 14"],
+            ["55666777", "Uno", "Repetido", "Sub 12"],
+            ["55666777", "Dos", "Repetido", "Sub 14"],
+            ["66777888", "Categoría", "Inválida", "Hockey 2012"]]);
+        var preview = await PreviewImportAsync(futsalAdmin, workbook, "jugadores.xlsx");
+        Assert.Equal(5, preview.TotalRows); Assert.Equal(1, preview.ValidRows); Assert.Equal(3, preview.DuplicateRows); Assert.Equal(1, preview.ErrorRows);
+        Assert.Contains(preview.Rows, row => row.ErrorCode == "enrollment_already_exists");
+        Assert.Contains(preview.Rows, row => row.ErrorCode == "duplicate_dni_in_file");
+        Assert.Contains(preview.Rows, row => row.ErrorCode == "category_not_found_or_ambiguous");
+        var repeatedPreview = await PreviewImportAsync(futsalAdmin, workbook, "renombrado.xlsx", HttpStatusCode.OK);
+        Assert.Equal(preview.Id, repeatedPreview.Id);
+        var delegatedBatches = await clubDelegate.GetFromJsonAsync<List<SportsImportBatchResponse>>("/api/sports/imports", TestContext.Current.CancellationToken);
+        Assert.Contains(delegatedBatches!, batch => batch.Id == preview.Id);
+        var otherDisciplineBatches = await hockeyAdmin.GetFromJsonAsync<List<SportsImportBatchResponse>>("/api/sports/imports", TestContext.Current.CancellationToken);
+        Assert.Empty(otherDisciplineBatches!);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PreviewImportResponseAsync(clubDelegate, workbook, "delegado.xlsx")).StatusCode);
 
         Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(futsalAdmin, $"/api/sports/profiles/{futsalEnrollment.ProfileId}", new UpdatePlayerProfileRequest("Lara", "Gómez Editada"))).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/category", new ChangeEnrollmentCategoryRequest(sub14.Id))).StatusCode);
@@ -234,6 +256,34 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         var token = await TokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
         request.Headers.Add(token.HeaderName, token.Token); return await client.SendAsync(request, TestContext.Current.CancellationToken);
     }
+    private static async Task<SportsImportBatchResponse> PreviewImportAsync(HttpClient client, byte[] workbook, string fileName,
+        HttpStatusCode expected = HttpStatusCode.Created)
+    {
+        using var response = await PreviewImportResponseAsync(client, workbook, fileName); Assert.Equal(expected, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<SportsImportBatchResponse>(TestContext.Current.CancellationToken))!;
+    }
+    private static async Task<HttpResponseMessage> PreviewImportResponseAsync(HttpClient client, byte[] workbook, string fileName)
+    {
+        var token = await TokenAsync(client); using var content = new MultipartFormDataContent();
+        var file = new ByteArrayContent(workbook); file.Headers.ContentType = new("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"); content.Add(file, "file", fileName);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/sports/imports/preview") { Content = content };
+        request.Headers.Add(token.HeaderName, token.Token); return await client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+    private static byte[] CreateXlsx(IReadOnlyList<string[]> rows)
+    {
+        using var memory = new MemoryStream(); using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, true))
+        {
+            WriteZip(archive, "[Content_Types].xml", "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>");
+            WriteZip(archive, "_rels/.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
+            WriteZip(archive, "xl/workbook.xml", "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Jugadores\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+            WriteZip(archive, "xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
+            var xmlRows = string.Concat(rows.Select((row, rowIndex) => $"<row r=\"{rowIndex + 1}\">{string.Concat(row.Select((value, columnIndex) => $"<c r=\"{ColumnName(columnIndex)}{rowIndex + 1}\" t=\"inlineStr\"><is><t>{SecurityElement.Escape(value)}</t></is></c>"))}</row>"));
+            WriteZip(archive, "xl/worksheets/sheet1.xml", $"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>{xmlRows}</sheetData></worksheet>");
+        }
+        return memory.ToArray();
+    }
+    private static void WriteZip(ZipArchive archive, string name, string value) { using var writer = new StreamWriter(archive.CreateEntry(name).Open()); writer.Write(value); }
+    private static string ColumnName(int index) { var result = string.Empty; for (var value = index + 1; value > 0; value = (value - 1) / 26) result = (char)('A' + (value - 1) % 26) + result; return result; }
     private static async Task<AntiforgeryTokenResponse> TokenAsync(HttpClient client) => (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery"))!;
     private AccessDbContext CreateAccessDb() => new(new DbContextOptionsBuilder<AccessDbContext>().UseNpgsql(_postgres.GetConnectionString(),
         npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", "access")).Options, TenantContext.Global());

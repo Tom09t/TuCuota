@@ -19,3 +19,9 @@ public sealed record CategoryChangeResponse(Guid Id, Guid EnrollmentId, Guid Pre
 public sealed record CreateOccasionalParticipationRequest(Guid CategoryId, DateOnly ParticipationDate);
 public sealed record OccasionalParticipationResponse(Guid Id, Guid EnrollmentId, Guid CategoryId, string CategoryName,
     DateOnly ParticipationDate, DateTimeOffset CreatedAt);
+public sealed record SportsImportBatchResponse(Guid Id, string OriginalFileName, string FileHash, int TotalRows,
+    int ValidRows, int DuplicateRows, int ErrorRows, string UploadedBy, DateTimeOffset CreatedAt,
+    IReadOnlyList<SportsImportRowResponse> Rows);
+public sealed record SportsImportRowResponse(int RowNumber, string Classification, string? ErrorCode,
+    string? Dni, string? FirstName, string? LastName, string? CategoryName, Guid? CategoryId,
+    DateOnly? BirthDate, string? Phone, string? Email, string? GuardianName);
