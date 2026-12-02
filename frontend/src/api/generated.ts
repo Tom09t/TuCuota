@@ -197,8 +197,12 @@ export interface SportsImportBatchResponse {
   validRows: number;
   duplicateRows: number;
   errorRows: number;
+  status: string;
+  importedRows: number;
   uploadedBy: string;
   createdAt: string;
+  confirmedBy: string | null;
+  confirmedAt: string | null;
   rows: SportsImportRowResponse[];
 }
 
@@ -215,6 +219,9 @@ export interface SportsImportRowResponse {
   phone: string | null;
   email: string | null;
   guardianName: string | null;
+  isExcluded: boolean;
+  excludedBy: string | null;
+  excludedAt: string | null;
 }
 
 export interface SystemStatusResponse {
@@ -250,6 +257,10 @@ export interface UpdateSportsCategoryRequest {
 
 export interface UpdateSportsCategoryStatusRequest {
   isActive: boolean;
+}
+
+export interface UpdateSportsImportRowExclusionRequest {
+  isExcluded: boolean;
 }
 
 export async function updateSportsCategory(categoryId: string, body: UpdateSportsCategoryRequest, baseUrl = '', init?: RequestInit): Promise<void> {
@@ -329,6 +340,18 @@ export async function previewSportsImport(file: File, baseUrl = '', init?: Reque
   form.append('file', file);
   const response = await fetch(`${baseUrl}/api/sports/imports/preview`, { ...init, method: 'POST', body: form, headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`PreviewSportsImport failed with HTTP ${response.status}.`);
+  return response.json() as Promise<SportsImportBatchResponse>;
+}
+
+export async function updateSportsImportRowExclusion(batchId: string, rowNumber: number, body: UpdateSportsImportRowExclusionRequest, baseUrl = '', init?: RequestInit): Promise<SportsImportBatchResponse> {
+  const response = await fetch(`${baseUrl}/api/sports/imports/${batchId}/rows/${rowNumber}/exclusion`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateSportsImportRowExclusion failed with HTTP ${response.status}.`);
+  return response.json() as Promise<SportsImportBatchResponse>;
+}
+
+export async function confirmSportsImport(batchId: string, baseUrl = '', init?: RequestInit): Promise<SportsImportBatchResponse> {
+  const response = await fetch(`${baseUrl}/api/sports/imports/${batchId}/confirm`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ConfirmSportsImport failed with HTTP ${response.status}.`);
   return response.json() as Promise<SportsImportBatchResponse>;
 }
 

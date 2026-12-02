@@ -128,7 +128,7 @@ public sealed class SportsRegistryTests : IAsyncLifetime
 
     [Fact]
     [Trait("SPEC", "SPEC-002")]
-    [Trait("AC", "AC-002-03;AC-002-05;AC-002-06;AC-002-09;AC-002-10;AC-002-11;AC-002-12;AC-002-13;AC-033-08;AC-033-09")]
+    [Trait("AC", "AC-002-03;AC-002-05;AC-002-06;AC-002-09;AC-002-10;AC-002-11;AC-002-12;AC-002-13;AC-033-08;AC-033-09;AC-033-10;AC-033-11;AC-033-12;AC-033-13;AC-033-14")]
     public async Task DisciplineLifecyclePreservesIndependentEnrollmentAndCategoryHistory()
     {
         await using var factory = CreateFactory(); using var super = Client(factory); await LoginAsync(super, "admin@example.test", Password, null);
@@ -177,6 +177,28 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         var otherDisciplineBatches = await hockeyAdmin.GetFromJsonAsync<List<SportsImportBatchResponse>>("/api/sports/imports", TestContext.Current.CancellationToken);
         Assert.Empty(otherDisciplineBatches!);
         Assert.Equal(HttpStatusCode.Forbidden, (await PreviewImportResponseAsync(clubDelegate, workbook, "delegado.xlsx")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(futsalAdmin, $"/api/sports/imports/{preview.Id}/confirm")).StatusCode);
+        var errorRow = Assert.Single(preview.Rows, row => row.Classification == "error");
+        var exclusion = await PutAsync(futsalAdmin, $"/api/sports/imports/{preview.Id}/rows/{errorRow.RowNumber}/exclusion",
+            new UpdateSportsImportRowExclusionRequest(true));
+        Assert.Equal(HttpStatusCode.OK, exclusion.StatusCode);
+        Assert.True(Assert.Single((await exclusion.Content.ReadFromJsonAsync<SportsImportBatchResponse>(TestContext.Current.CancellationToken))!.Rows,
+            row => row.RowNumber == errorRow.RowNumber).IsExcluded);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(clubDelegate, $"/api/sports/imports/{preview.Id}/confirm")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(hockeyAdmin, $"/api/sports/imports/{preview.Id}/confirm")).StatusCode);
+
+        var confirmedResponse = await PostAsync(futsalAdmin, $"/api/sports/imports/{preview.Id}/confirm");
+        Assert.Equal(HttpStatusCode.OK, confirmedResponse.StatusCode);
+        var confirmed = (await confirmedResponse.Content.ReadFromJsonAsync<SportsImportBatchResponse>(TestContext.Current.CancellationToken))!;
+        Assert.Equal("confirmed", confirmed.Status); Assert.Equal(1, confirmed.ImportedRows); Assert.NotNull(confirmed.ConfirmedAt);
+        var repeatedConfirmation = await PostAsync(futsalAdmin, $"/api/sports/imports/{preview.Id}/confirm");
+        Assert.Equal(HttpStatusCode.OK, repeatedConfirmation.StatusCode);
+        Assert.Equal(confirmed.Id, (await repeatedConfirmation.Content.ReadFromJsonAsync<SportsImportBatchResponse>(TestContext.Current.CancellationToken))!.Id);
+        Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(futsalAdmin,
+            $"/api/sports/imports/{preview.Id}/rows/{errorRow.RowNumber}/exclusion", new UpdateSportsImportRowExclusionRequest(false))).StatusCode);
+        var importedEnrollments = await futsalAdmin.GetFromJsonAsync<List<PlayerEnrollmentResponse>>("/api/sports/enrollments", TestContext.Current.CancellationToken);
+        Assert.Equal(2, importedEnrollments!.Count); Assert.Single(importedEnrollments, item => item.Dni == "44555666");
 
         Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(futsalAdmin, $"/api/sports/profiles/{futsalEnrollment.ProfileId}", new UpdatePlayerProfileRequest("Lara", "Gómez Editada"))).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/category", new ChangeEnrollmentCategoryRequest(sub14.Id))).StatusCode);
@@ -254,6 +276,11 @@ public sealed class SportsRegistryTests : IAsyncLifetime
     private static async Task<HttpResponseMessage> PostAsync<T>(HttpClient client, string path, T body)
     {
         var token = await TokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        request.Headers.Add(token.HeaderName, token.Token); return await client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string path)
+    {
+        var token = await TokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, path);
         request.Headers.Add(token.HeaderName, token.Token); return await client.SendAsync(request, TestContext.Current.CancellationToken);
     }
     private static async Task<SportsImportBatchResponse> PreviewImportAsync(HttpClient client, byte[] workbook, string fileName,

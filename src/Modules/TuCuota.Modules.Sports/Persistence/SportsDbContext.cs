@@ -91,6 +91,7 @@ public sealed class SportsDbContext(DbContextOptions<SportsDbContext> options, T
             entity.ToTable("import_batches", table => table.HasCheckConstraint("ck_import_batches_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
             entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever();
             entity.Property(item => item.FileHash).HasMaxLength(64); entity.Property(item => item.OriginalFileName).HasMaxLength(255); entity.Property(item => item.UploadedBy).HasMaxLength(200);
+            entity.Property(item => item.Status).HasMaxLength(20).HasDefaultValue("preview"); entity.Property(item => item.ConfirmedBy).HasMaxLength(200);
             entity.HasAlternateKey(item => new { item.ClubId, item.DisciplineId, item.Id });
             entity.HasIndex(item => new { item.ClubId, item.DisciplineId, item.FileHash }).IsUnique();
             entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
@@ -103,6 +104,7 @@ public sealed class SportsDbContext(DbContextOptions<SportsDbContext> options, T
             entity.Property(item => item.Classification).HasMaxLength(20); entity.Property(item => item.ErrorCode).HasMaxLength(100);
             entity.Property(item => item.NormalizedDni).HasMaxLength(32); entity.Property(item => item.FirstName).HasMaxLength(200); entity.Property(item => item.LastName).HasMaxLength(200); entity.Property(item => item.CategoryName).HasMaxLength(200);
             entity.Property(item => item.Phone).HasMaxLength(100); entity.Property(item => item.Email).HasMaxLength(320); entity.Property(item => item.GuardianName).HasMaxLength(200);
+            entity.Property(item => item.ExcludedBy).HasMaxLength(200);
             entity.HasIndex(item => new { item.ClubId, item.DisciplineId, item.BatchId, item.RowNumber }).IsUnique();
             entity.HasOne<SportsImportBatch>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.BatchId })
                 .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Cascade);
