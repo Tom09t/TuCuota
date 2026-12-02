@@ -29,6 +29,7 @@ using TuCuota.Modules.Sports.Persistence;
 using TuCuota.Api.Sports;
 using TuCuota.Api.Billing;
 using TuCuota.Modules.Billing.Persistence;
+using TuCuota.Modules.Billing.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -73,6 +74,7 @@ builder.Services
     .WithMetrics(metrics => metrics.AddAspNetCoreInstrumentation());
 var healthChecks = builder.Services.AddHealthChecks();
 builder.Services.AddScoped(_ => TenantContext.Global());
+builder.Services.AddSingleton(new BillingClock(TimeProvider.System));
 
 var connectionString = builder.Configuration.GetConnectionString("PostgreSql");
 builder.Services.AddDbContext<AccessDbContext>(options =>

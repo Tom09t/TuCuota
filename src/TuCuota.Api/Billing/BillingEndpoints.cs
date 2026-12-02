@@ -6,6 +6,7 @@ using TuCuota.Api.Contracts;
 using TuCuota.BuildingBlocks.Tenancy;
 using TuCuota.Modules.Billing.Domain;
 using TuCuota.Modules.Billing.Persistence;
+using TuCuota.Modules.Billing.Services;
 using TuCuota.Modules.Access.Persistence;
 using TuCuota.Modules.Sports.Persistence;
 
@@ -40,8 +41,8 @@ public static class BillingEndpoints
             await PrepareGlobalScope(clubId, disciplineId, access, tenant, ct) ? await ListPrices(db, tenant, ct) : Results.NotFound())
             .WithName("ListCategoryPricesAsSuperadministrator").Produces<List<CategoryPriceResponse>>().Produces(404);
         global.MapPut("/categories/{categoryId:guid}/price", async (Guid clubId, Guid disciplineId, Guid categoryId, UpdateCategoryPriceRequest request,
-            HttpContext context, IAntiforgery antiforgery, AccessDbContext access, BillingDbContext db, SportsDbContext sports, TenantContext tenant, CancellationToken ct) =>
-            await PrepareGlobalScope(clubId, disciplineId, access, tenant, ct) ? await UpdatePrice(categoryId, request, context, antiforgery, db, sports, tenant, ct) : Results.NotFound())
+            HttpContext context, IAntiforgery antiforgery, AccessDbContext access, BillingDbContext db, SportsDbContext sports, TenantContext tenant, BillingClock clock, CancellationToken ct) =>
+            await PrepareGlobalScope(clubId, disciplineId, access, tenant, ct) ? await UpdatePrice(categoryId, request, context, antiforgery, db, sports, tenant, clock, ct) : Results.NotFound())
             .WithName("UpdateCategoryPriceAsSuperadministrator").Produces<CategoryPriceResponse>().Produces(404).Produces(409);
         global.MapGet("/fees", async (Guid clubId, Guid disciplineId, AccessDbContext access, BillingDbContext db, TenantContext tenant, CancellationToken ct) =>
             await PrepareGlobalScope(clubId, disciplineId, access, tenant, ct) ? await ListFees(db, tenant, ct) : Results.NotFound())
@@ -100,7 +101,7 @@ public static class BillingEndpoints
     }
 
     private static async Task<IResult> UpdatePrice(Guid categoryId, UpdateCategoryPriceRequest request, HttpContext context,
-        IAntiforgery antiforgery, BillingDbContext db, SportsDbContext sports, TenantContext tenant, CancellationToken ct)
+        IAntiforgery antiforgery, BillingDbContext db, SportsDbContext sports, TenantContext tenant, BillingClock clock, CancellationToken ct)
     {
         if (!Valid(tenant)) return Results.Forbid(); if (!await Validate(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
         if (request.Amount < 0 || decimal.Round(request.Amount, 2, MidpointRounding.AwayFromZero) != request.Amount)
@@ -108,14 +109,16 @@ public static class BillingEndpoints
         await sports.Database.BeginTransactionAsync(ct); await Scope(sports, tenant, ct);
         var categoryExists = await sports.Categories.AsNoTracking().AnyAsync(x => x.Id == categoryId && x.IsActive, ct);
         await sports.Database.CommitTransactionAsync(ct); if (!categoryExists) return Results.NotFound();
-        await Begin(db, tenant, ct); var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        await Begin(db, tenant, ct); var now = clock.GetUtcNow();
+        var timeZoneId = await db.Configurations.Select(x => x.TimeZoneId).SingleOrDefaultAsync(ct) ?? BillingCalendar.DefaultTimeZoneId;
+        var today = BillingCalendar.LocalDate(now, timeZoneId);
         var hasAny = await db.CategoryPrices.AnyAsync(x => x.CategoryId == categoryId, ct);
         var effective = hasAny ? new DateOnly(today.Year, today.Month, 1).AddMonths(1) : new DateOnly(today.Year, today.Month, 1);
         var existing = await db.CategoryPrices.SingleOrDefaultAsync(x => x.CategoryId == categoryId && x.EffectiveFrom == effective, ct);
         if (existing is not null) { await db.Database.RollbackTransactionAsync(ct); return Results.Conflict(new { code = "price_version_already_scheduled", effectiveFrom = effective }); }
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
         var item = new CategoryPriceVersion { Id = Guid.NewGuid(), ClubId = tenant.ClubId, DisciplineId = tenant.DisciplineId!.Value,
-            CategoryId = categoryId, Amount = request.Amount, Currency = "ARS", EffectiveFrom = effective, ChangedBy = actor, CreatedAt = DateTimeOffset.UtcNow };
+            CategoryId = categoryId, Amount = request.Amount, Currency = "ARS", EffectiveFrom = effective, ChangedBy = actor, CreatedAt = now };
         db.CategoryPrices.Add(item); Audit(db, context, tenant, "category-price.version-created", "CategoryPriceVersion", item.Id, null,
             new { item.CategoryId, item.Amount, item.Currency, item.EffectiveFrom });
         await db.SaveChangesAsync(ct); await db.Database.CommitTransactionAsync(ct);

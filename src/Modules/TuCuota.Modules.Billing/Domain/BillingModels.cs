@@ -34,7 +34,7 @@ public sealed class FeeGenerationRun
     public required DateOnly Period { get; init; }
     public required string Status { get; set; }
     public required DateTimeOffset ScheduledAt { get; init; }
-    public required DateTimeOffset StartedAt { get; init; }
+    public required DateTimeOffset StartedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public required int GeneratedCount { get; set; }
     public string? ErrorCode { get; set; }

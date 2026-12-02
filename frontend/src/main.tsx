@@ -66,7 +66,7 @@ function BillingFoundation({ canWrite }: { canWrite: boolean }) {
     {(saveConfiguration.isError || savePrice.isError) && <p role="alert">No fue posible guardar. Actualizá la vista y verificá el ámbito y la versión.</p>}
     <h3>Versiones de importes</h3><ul>{prices.data?.map(item => <li key={item.id}><strong>{item.amount.toLocaleString('es-AR')} {item.currency}</strong><span>Categoría {item.categoryId} · desde {item.effectiveFrom}</span></li>)}</ul>
     <h3>Cuotas generadas</h3><ul>{fees.data?.map(item => <li key={item.id}><strong>{item.amount.toLocaleString('es-AR')} {item.currency}</strong><span>Período {item.period} · vence {item.dueDate} · {item.status}</span></li>)}</ul>
-    <h3>Ejecuciones automáticas</h3><ul>{runs.data?.map(item => <li key={item.id}><strong>{item.period} · {item.status}</strong><span>{item.generatedCount} cuotas</span></li>)}</ul>
+    <h3>Ejecuciones automáticas</h3><ul>{runs.data?.map(item => <li key={item.id}><strong>{item.period} · {item.status}</strong><span>{item.generatedCount} cuotas{item.errorCode ? ` · error: ${item.errorCode}` : ''}</span></li>)}</ul>
     {(prices.isError || fees.isError || runs.isError) && <p role="alert">No fue posible consultar la información de cuotas.</p>}
   </section>;
 }

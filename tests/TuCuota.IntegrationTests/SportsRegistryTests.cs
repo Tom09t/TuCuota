@@ -5,13 +5,16 @@ using System.Security;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using TuCuota.Api.Contracts;
 using TuCuota.BuildingBlocks.Tenancy;
 using TuCuota.Modules.Access.Persistence;
+using TuCuota.Modules.Billing.Services;
 using TuCuota.Modules.Sports.Persistence;
 using TuCuota.Worker;
 
@@ -36,7 +39,8 @@ public sealed class SportsRegistryTests : IAsyncLifetime
     [Trait("AC", "AC-002-09;AC-002-11;AC-003-01;AC-003-09;AC-003-10;AC-003-12;AC-003-18")]
     public async Task WorkerUsesPreviousCategoryForCurrentPeriodAndPreservesFeesAfterInactivation()
     {
-        await using var factory = CreateFactory(); using var super = Client(factory); await LoginAsync(super, "admin@example.test", Password, null);
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 2, 15, 0, 0, TimeSpan.Zero));
+        await using var factory = CreateFactory(clock); using var super = Client(factory); await LoginAsync(super, "admin@example.test", Password, null);
         var club = await CreateClubAsync(super, "Club Billing", "club-billing"); await CreateDelegateAsync(super, club.Id, "delegate-billing@example.test");
         using var clubDelegate = Client(factory); await LoginAsync(clubDelegate, "delegate-billing@example.test", Password, "club-billing");
         var discipline = await CreateDisciplineAsync(clubDelegate, "Futsal", "futsal");
@@ -48,30 +52,58 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, $"/api/billing/categories/{initialCategory.Id}/price", new UpdateCategoryPriceRequest(10000m))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, $"/api/billing/categories/{nextCategory.Id}/price", new UpdateCategoryPriceRequest(20000m))).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(administrator, $"/api/sports/enrollments/{enrollment.EnrollmentId}/category", new ChangeEnrollmentCategoryRequest(nextCategory.Id))).StatusCode);
+        await SetSportsTimestampsAsync(enrollment.EnrollmentId, createdAt: new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero),
+            changedAt: new DateTimeOffset(2026, 12, 2, 12, 30, 0, TimeSpan.Zero), inactivatedAt: null);
 
         var scopes = factory.Services.GetRequiredService<IServiceScopeFactory>();
-        await new BillingGenerationCoordinator(scopes, new FixedTimeProvider(new DateTimeOffset(2026, 12, 3, 6, 0, 0, TimeSpan.Zero)))
-            .ScanAsync(TestContext.Current.CancellationToken);
+        await Coordinator(scopes, new DateTimeOffset(2026, 12, 3, 6, 0, 0, TimeSpan.Zero)).ScanAsync(TestContext.Current.CancellationToken);
         var december = Assert.Single((await administrator.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", TestContext.Current.CancellationToken))!);
         Assert.Equal(initialCategory.Id, december.CategoryId); Assert.Equal(10000m, december.Amount);
 
-        await new BillingGenerationCoordinator(scopes, new FixedTimeProvider(new DateTimeOffset(2027, 1, 3, 6, 0, 0, TimeSpan.Zero)))
-            .ScanAsync(TestContext.Current.CancellationToken);
+        // 31/12 22:00 en Buenos Aires ya es 01/01 en UTC: el cambio debe regir desde enero, no desde febrero.
+        clock.UtcNow = new DateTimeOffset(2027, 1, 1, 1, 0, 0, TimeSpan.Zero);
+        var priceChange = await PutAsync(administrator, $"/api/billing/categories/{nextCategory.Id}/price", new UpdateCategoryPriceRequest(25000m));
+        Assert.Equal(HttpStatusCode.OK, priceChange.StatusCode);
+        Assert.Equal(new DateOnly(2027, 1, 1), (await priceChange.Content.ReadFromJsonAsync<CategoryPriceResponse>(TestContext.Current.CancellationToken))!.EffectiveFrom);
+
+        // El día de generación (3) se perdió: la ejecución del 5 recupera el período y la del 6 no duplica.
+        await Coordinator(scopes, new DateTimeOffset(2027, 1, 5, 6, 0, 0, TimeSpan.Zero)).ScanAsync(TestContext.Current.CancellationToken);
+        await Coordinator(scopes, new DateTimeOffset(2027, 1, 6, 6, 0, 0, TimeSpan.Zero)).ScanAsync(TestContext.Current.CancellationToken);
         var generated = (await administrator.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", TestContext.Current.CancellationToken))!;
-        Assert.Equal(2, generated.Count); Assert.Contains(generated, fee => fee.Period == new DateOnly(2027, 1, 1) && fee.CategoryId == nextCategory.Id && fee.Amount == 20000m);
+        Assert.Equal(2, generated.Count); Assert.Contains(generated, fee => fee.Period == new DateOnly(2027, 1, 1) && fee.CategoryId == nextCategory.Id && fee.Amount == 25000m);
+        var runs = (await administrator.GetFromJsonAsync<List<FeeGenerationRunResponse>>("/api/billing/generation-runs", TestContext.Current.CancellationToken))!;
+        Assert.All(runs, run => Assert.Equal("Completed", run.Status)); Assert.Equal(2, runs.Count);
 
         Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(administrator, $"/api/sports/enrollments/{enrollment.EnrollmentId}/status", new UpdateEnrollmentStatusRequest(false))).StatusCode);
-        await new BillingGenerationCoordinator(scopes, new FixedTimeProvider(new DateTimeOffset(2027, 2, 3, 6, 0, 0, TimeSpan.Zero)))
-            .ScanAsync(TestContext.Current.CancellationToken);
+        await SetSportsTimestampsAsync(enrollment.EnrollmentId, createdAt: null, changedAt: null, inactivatedAt: new DateTimeOffset(2027, 1, 10, 12, 0, 0, TimeSpan.Zero));
+        await Coordinator(scopes, new DateTimeOffset(2027, 2, 3, 6, 0, 0, TimeSpan.Zero)).ScanAsync(TestContext.Current.CancellationToken);
         generated = (await administrator.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", TestContext.Current.CancellationToken))!;
         Assert.Equal(2, generated.Count);
         Assert.Equal(HttpStatusCode.Forbidden, (await PutAsync(clubDelegate, "/api/billing/configuration", new UpdateBillingConfigurationRequest(4, 11, 1))).StatusCode);
         Assert.NotEmpty((await clubDelegate.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", TestContext.Current.CancellationToken))!);
     }
 
-    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    private static BillingGenerationCoordinator Coordinator(IServiceScopeFactory scopes, DateTimeOffset utcNow) =>
+        new(scopes, new MutableTimeProvider(utcNow), NullLogger<BillingGenerationCoordinator>.Instance);
+
+    private async Task SetSportsTimestampsAsync(Guid enrollmentId, DateTimeOffset? createdAt, DateTimeOffset? changedAt, DateTimeOffset? inactivatedAt)
     {
-        public override DateTimeOffset GetUtcNow() => utcNow;
+        await using var connection = new NpgsqlConnection(_postgres.GetConnectionString()); await connection.OpenAsync(TestContext.Current.CancellationToken);
+        if (createdAt is not null) await Execute(connection, "UPDATE sports.enrollments SET \"CreatedAt\" = @value WHERE \"Id\" = @id", enrollmentId, createdAt.Value);
+        if (changedAt is not null) await Execute(connection, "UPDATE sports.category_changes SET \"ChangedAt\" = @value WHERE \"EnrollmentId\" = @id", enrollmentId, changedAt.Value);
+        if (inactivatedAt is not null) await Execute(connection, "UPDATE sports.enrollments SET \"InactivatedAt\" = @value WHERE \"Id\" = @id", enrollmentId, inactivatedAt.Value);
+        static async Task Execute(NpgsqlConnection connection, string sql, Guid id, DateTimeOffset value)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            command.Parameters.AddWithValue("id", id); command.Parameters.AddWithValue("value", value);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
+        }
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public DateTimeOffset UtcNow { get; set; } = utcNow;
+        public override DateTimeOffset GetUtcNow() => UtcNow;
     }
 
     [Fact]
@@ -258,8 +290,9 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, (await PutAsync(clubDelegate, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/status", new UpdateEnrollmentStatusRequest(true))).StatusCode);
     }
 
-    private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+    private WebApplicationFactory<Program> CreateFactory(TimeProvider? clock = null) => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
+        if (clock is not null) builder.ConfigureTestServices(services => services.AddSingleton(new BillingClock(clock)));
         builder.UseSetting("ConnectionStrings:PostgreSql", _postgres.GetConnectionString());
         builder.UseSetting("TuCuota:DevelopmentAdministrator:Email", "admin@example.test");
         builder.UseSetting("TuCuota:DevelopmentAdministrator:Password", Password);

@@ -74,6 +74,50 @@ public sealed class BillingPersistenceTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-003")]
+    [Trait("AC", "AC-003-09;AC-003-10")]
+    public async Task RunsRecordMissingPricesAndFailedRunsCanBeRetried()
+    {
+        var club = Guid.NewGuid(); var discipline = Guid.NewGuid(); var priced = Guid.NewGuid(); var unpriced = Guid.NewGuid();
+        var period = new DateOnly(2027, 3, 1); var tenant = new TenantContext(); tenant.SetDiscipline(club, discipline);
+        var ct = TestContext.Current.CancellationToken;
+        await using (var db = CreateDb(tenant))
+        {
+            await BeginScope(db, club, discipline); var now = DateTimeOffset.UtcNow;
+            db.Configurations.Add(new DisciplineBillingConfiguration { Id = Guid.NewGuid(), ClubId = club, DisciplineId = discipline,
+                GenerationDay = 5, DueDay = 10, TimeZoneId = "America/Argentina/Buenos_Aires", Version = 1, CreatedAt = now, UpdatedAt = now });
+            db.CategoryPrices.Add(new CategoryPriceVersion { Id = Guid.NewGuid(), ClubId = club, DisciplineId = discipline,
+                CategoryId = priced, Amount = 1000m, Currency = "ARS", EffectiveFrom = period, ChangedBy = "test", CreatedAt = now });
+            await db.SaveChangesAsync(ct); await db.Database.CommitTransactionAsync(ct);
+        }
+        await using (var db = CreateDb(tenant))
+        {
+            await BeginScope(db, club, discipline);
+            var failed = await new FeeGenerationService(db).RecordFailureAsync(club, discipline, period, DateTimeOffset.UtcNow, "TimeoutException", "failure", ct);
+            await db.Database.CommitTransactionAsync(ct);
+            Assert.Equal(FeeGenerationRunStatus.Failed, failed.Status); Assert.Equal("TimeoutException", failed.ErrorCode);
+        }
+        await using (var db = CreateDb(tenant))
+        {
+            await BeginScope(db, club, discipline);
+            var retried = await new FeeGenerationService(db).GenerateAsync(club, discipline, period, DateTimeOffset.UtcNow,
+                [new BillingEnrollmentSnapshot(Guid.NewGuid(), priced), new BillingEnrollmentSnapshot(Guid.NewGuid(), unpriced)], "retry", ct);
+            await db.Database.CommitTransactionAsync(ct);
+            Assert.Equal(FeeGenerationRunStatus.CompletedWithErrors, retried.Status);
+            Assert.Equal(FeeGenerationService.MissingCategoryPrice, retried.ErrorCode); Assert.Equal(1, retried.GeneratedCount);
+        }
+        await using (var db = CreateDb(tenant))
+        {
+            await BeginScope(db, club, discipline);
+            Assert.Single(await db.GenerationRuns.ToListAsync(ct)); Assert.Single(await db.Fees.ToListAsync(ct));
+            var audit = await db.AuditEvents.Where(x => x.Action == "fees.generated").SingleAsync(ct);
+            Assert.Equal("succeeded_with_errors", audit.Result); Assert.Contains("EnrollmentsWithoutPrice", audit.NewValues);
+            Assert.Single(await db.AuditEvents.Where(x => x.Action == "fees.generation-failed").ToListAsync(ct));
+            await db.Database.CommitTransactionAsync(ct);
+        }
+    }
+
     private BillingDbContext CreateDb(TenantContext tenant, bool administrator = false)
     {
         var connection = new NpgsqlConnectionStringBuilder(_postgres.GetConnectionString());
