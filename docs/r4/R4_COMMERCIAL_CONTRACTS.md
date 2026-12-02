@@ -6,9 +6,9 @@
 
 Primera parte de la política comercial: contrato por responsable (club completo o disciplina independiente), versiones, cambio de condiciones del mes en curso, gracia comercial, renovaciones con borrador, confirmación, edición y cancelación programada, continuidad temporal y alertas internas. El cierre mensual, el contador de pagos, las liquidaciones y su revisión, la suspensión y la regularización quedan para R4.3b.
 
-## Definiciones aplicadas pendientes de aprobación
+## Parámetros aprobados
 
-Se implementaron con la propuesta enviada a Tomi el 2026-12-02. Se ajustan si la aprobación funcional las cambia:
+Aprobados por Tomi el 2026-12-02 (pendientes 5 y 6 de SPEC-005/006/007; el resto figura en `R4_COMMERCIAL_SETTLEMENTS.md`):
 
 - **Anticipación insuficiente (SPEC-007):** se genera sólo la alerta del plazo más corto ya alcanzado y luego continúan las restantes.
 - **Zona y hora (SPEC-007):** `America/Argentina/Buenos_Aires`. Las versiones rigen desde el día 1 de su mes y las alertas se procesan diariamente a las 03:00 con Quartz persistente.

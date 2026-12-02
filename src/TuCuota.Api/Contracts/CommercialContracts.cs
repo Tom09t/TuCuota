@@ -18,3 +18,14 @@ public sealed record ContractChangeResponse(Guid Id, Guid? ContractVersionId, st
     string ChangedBy, DateTimeOffset ChangedAt);
 public sealed record CommercialAlertResponse(Guid Id, Guid ClubId, Guid? DisciplineId, Guid ContractId, string Kind, DateOnly TargetDate,
     int ThresholdDays, string ResponsibleName, DateTimeOffset CreatedAt);
+public sealed record SettlementResponse(Guid Id, Guid ContractId, Guid? DisciplineId, DateOnly Month, string ResponsibleName, decimal OriginalAmount,
+    decimal? FinalAmount, string Status, string? Decision, string? Justification, string? DecidedBy, DateTimeOffset? DecidedAt, DateOnly? DueDate,
+    string? PaymentMethod, DateOnly? PaidOn, string? PaymentRecordedBy, long Version);
+public sealed record DecideSettlementRequest(string Decision, decimal? FinalAmount, string? Justification, long ExpectedVersion);
+public sealed record RecordSettlementPaymentRequest(string Method, DateOnly PaidOn, long ExpectedVersion);
+public sealed record MonthlyClosureResponse(Guid Id, Guid ContractId, Guid ContractVersionId, DateOnly Month, int CountedPayments, int MinimumPayments,
+    string PenaltyMode, decimal PenaltyAmount, bool GraceExempt, decimal Charge, Guid? SettlementId, DateTimeOffset ClosedAt);
+public sealed record SuspendResponsibleRequest(string Reason);
+public sealed record ReactivateResponsibleRequest(bool EnableRegularization);
+public sealed record SuspensionResponse(Guid Id, Guid ContractId, Guid? DisciplineId, DateOnly SuspendedOn, string Reason, string SuspendedBy,
+    DateOnly? ReactivatedOn, string? ReactivatedBy, bool? RegularizationEnabled, IReadOnlyList<DateOnly> RegularizableMonths);

@@ -25,7 +25,8 @@ public sealed class CommercialAlertService(CommercialDbContext db)
                 if (contract.ContinuityUntil is { } until && until > end) targets.Add((CommercialAlertKinds.ContinuityExpiry, until));
                 else targets.Add((CommercialAlertKinds.ContractExpiry, end));
             }
-            var active = await db.Alerts.Where(x => x.ContractId == contract.Id && x.ResolvedAt == null).ToListAsync(ct);
+            var active = await db.Alerts.Where(x => x.ContractId == contract.Id && x.ResolvedAt == null
+                && (x.Kind == CommercialAlertKinds.ContractExpiry || x.Kind == CommercialAlertKinds.ContinuityExpiry)).ToListAsync(ct);
             foreach (var alert in active.Where(a => !targets.Contains((a.Kind, a.TargetDate)))) alert.ResolvedAt = now;
             foreach (var (kind, date) in targets)
             {

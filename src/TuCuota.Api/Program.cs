@@ -127,6 +127,7 @@ app.Use(async (context, next) =>
     }
 });
 app.UseAuthorization();
+app.UseCommercialSuspensionGuard();
 app.UseAntiforgery();
 app.UseRateLimiter();
 app.MapOpenApi().AllowAnonymous();
@@ -134,6 +135,8 @@ app.MapSportsEndpoints();
 app.MapBillingEndpoints();
 app.MapBenefitEndpoints();
 app.MapCommercialEndpoints();
+app.MapSettlementEndpoints();
+app.MapRegularizationEndpoints();
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
     Predicate = _ => false,

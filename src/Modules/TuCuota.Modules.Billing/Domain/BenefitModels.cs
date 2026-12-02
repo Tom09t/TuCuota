@@ -114,3 +114,48 @@ public sealed class LateChargePolicyVersion
     public required string CreatedBy { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
 }
+
+public static class RegularizationStatuses
+{
+    public const string Draft = "Draft";
+    public const string Confirmed = "Confirmed";
+}
+
+/// <summary>Propuesta de regularización de meses omitidos por suspensión comercial; no es cobrable hasta confirmarse.</summary>
+public sealed class FeeRegularization
+{
+    public required Guid Id { get; init; }
+    public required Guid ClubId { get; init; }
+    public required Guid DisciplineId { get; init; }
+    public required string Status { get; set; }
+    public required string CreatedBy { get; init; }
+    public required DateTimeOffset CreatedAt { get; init; }
+    public string? ConfirmedBy { get; set; }
+    public DateTimeOffset? ConfirmedAt { get; set; }
+    public required long Version { get; set; }
+}
+
+public sealed class FeeRegularizationItem
+{
+    public required Guid Id { get; init; }
+    public required Guid ClubId { get; init; }
+    public required Guid DisciplineId { get; init; }
+    public required Guid RegularizationId { get; init; }
+    public required Guid EnrollmentId { get; init; }
+    public required Guid CategoryId { get; init; }
+    public required Guid CategoryPriceVersionId { get; init; }
+    public required DateOnly Period { get; init; }
+    public required DateOnly DueDate { get; set; }
+    public required decimal BaseAmount { get; init; }
+    public required decimal Amount { get; init; }
+    public required string Currency { get; init; }
+    public Guid? BenefitId { get; init; }
+    public string? BenefitKind { get; init; }
+    public decimal? BenefitValue { get; init; }
+    public Guid? ScholarshipRuleVersionId { get; init; }
+    public Guid? LateChargePolicyVersionId { get; init; }
+    public required bool Excluded { get; set; }
+    public string? ExclusionReason { get; set; }
+    public Guid? FeeId { get; set; }
+    public required long Version { get; set; }
+}

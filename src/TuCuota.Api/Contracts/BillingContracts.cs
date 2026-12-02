@@ -37,3 +37,9 @@ public sealed record FeeAdjustmentResponse(Guid Id, Guid FeeId, Guid? PreviousBe
     decimal PreviousLateCharge, decimal NewLateCharge, string Reason, string ChangedBy, DateTimeOffset ChangedAt);
 public sealed record BenefitMutationResponse(BenefitResponse Benefit, BenefitResponse? Replaced, FeeAdjustmentResponse? CurrentFeeAdjustment);
 public sealed record BenefitConflictResponse(string Code, string Message, BenefitResponse? Conflicting, long? CurrentVersion);
+public sealed record FeeRegularizationItemResponse(Guid Id, Guid EnrollmentId, Guid CategoryId, DateOnly Period, DateOnly DueDate, decimal BaseAmount,
+    decimal Amount, string Currency, Guid? BenefitId, string? BenefitKind, bool Excluded, string? ExclusionReason, Guid? FeeId, long Version);
+public sealed record FeeRegularizationResponse(Guid Id, string Status, string CreatedBy, DateTimeOffset CreatedAt, string? ConfirmedBy,
+    DateTimeOffset? ConfirmedAt, long Version, IReadOnlyList<FeeRegularizationItemResponse> Items);
+public sealed record ReviewRegularizationItemRequest(DateOnly DueDate, bool Excluded, string? Reason, long ExpectedVersion);
+public sealed record ConfirmRegularizationRequest(long ExpectedVersion);

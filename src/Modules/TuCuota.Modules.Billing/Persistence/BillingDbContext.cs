@@ -16,6 +16,8 @@ public sealed class BillingDbContext(DbContextOptions<BillingDbContext> options,
     public DbSet<EnrollmentBenefit> Benefits => Set<EnrollmentBenefit>();
     public DbSet<FeeAmountAdjustment> FeeAdjustments => Set<FeeAmountAdjustment>();
     public DbSet<LateChargePolicyVersion> LateChargePolicies => Set<LateChargePolicyVersion>();
+    public DbSet<FeeRegularization> Regularizations => Set<FeeRegularization>();
+    public DbSet<FeeRegularizationItem> RegularizationItems => Set<FeeRegularizationItem>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -102,6 +104,22 @@ public sealed class BillingDbContext(DbContextOptions<BillingDbContext> options,
             entity.Property(x => x.Percentage).HasPrecision(9, 4); entity.Property(x => x.Tiers).HasColumnType("jsonb");
             entity.Property(x => x.CreatedBy).HasMaxLength(200);
             entity.HasIndex(x => new { x.ClubId, x.DisciplineId, x.Number }).IsUnique(); Scope(entity);
+        });
+        modelBuilder.Entity<FeeRegularization>(entity =>
+        {
+            entity.ToTable("fee_regularizations"); entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Status).HasMaxLength(30); entity.Property(x => x.CreatedBy).HasMaxLength(200);
+            entity.Property(x => x.ConfirmedBy).HasMaxLength(200); entity.Property(x => x.Version).IsConcurrencyToken();
+            entity.HasIndex(x => new { x.ClubId, x.DisciplineId }).IsUnique().HasFilter("\"Status\" = 'Draft'"); Scope(entity);
+        });
+        modelBuilder.Entity<FeeRegularizationItem>(entity =>
+        {
+            entity.ToTable("fee_regularization_items"); entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.BaseAmount).HasPrecision(19, 2); entity.Property(x => x.Amount).HasPrecision(19, 2);
+            entity.Property(x => x.Currency).HasMaxLength(3); entity.Property(x => x.BenefitKind).HasMaxLength(30);
+            entity.Property(x => x.BenefitValue).HasPrecision(19, 4); entity.Property(x => x.ExclusionReason).HasMaxLength(500);
+            entity.Property(x => x.Version).IsConcurrencyToken();
+            entity.HasIndex(x => new { x.ClubId, x.DisciplineId, x.RegularizationId, x.EnrollmentId, x.Period }).IsUnique(); Scope(entity);
         });
         modelBuilder.Entity<BillingAuditEvent>(entity =>
         {

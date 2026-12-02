@@ -3,6 +3,8 @@ using TuCuota.BuildingBlocks.Tenancy;
 using TuCuota.Modules.Access.Persistence;
 using TuCuota.Modules.Billing.Persistence;
 using TuCuota.Modules.Billing.Services;
+using TuCuota.Modules.Commercial.Persistence;
+using TuCuota.Modules.Commercial.Services;
 using TuCuota.Modules.Sports.Persistence;
 
 namespace TuCuota.Worker;
@@ -63,6 +65,13 @@ public sealed partial class BillingGenerationCoordinator(IServiceScopeFactory sc
             && (x.Status == FeeGenerationRunStatus.Completed || x.Status == FeeGenerationRunStatus.CompletedWithErrors), cancellationToken);
         await billing.Database.CommitTransactionAsync(cancellationToken);
         if (settled || DateOnly.FromDateTime(local.DateTime) < generationDate) return period;
+        // SPEC-005: la suspensión comercial del responsable bloquea la generación; el período queda sin cuotas salvo regularización.
+        var commercial = scope.ServiceProvider.GetRequiredService<CommercialDbContext>();
+        await commercial.Database.BeginTransactionAsync(cancellationToken);
+        await commercial.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.club_id', {clubId.ToString()}, true)", cancellationToken);
+        var suspended = await new SettlementService(commercial).IsSuspendedAsync(disciplineId, cancellationToken);
+        await commercial.Database.CommitTransactionAsync(cancellationToken);
+        if (suspended) return period;
 
         var sports = scope.ServiceProvider.GetRequiredService<SportsDbContext>();
         await sports.Database.BeginTransactionAsync(cancellationToken); await SetScope(sports, clubId, disciplineId, cancellationToken);

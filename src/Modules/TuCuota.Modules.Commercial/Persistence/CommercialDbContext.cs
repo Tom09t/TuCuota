@@ -13,6 +13,10 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
     public DbSet<GraceExemptMonth> GraceExemptions => Set<GraceExemptMonth>();
     public DbSet<CommercialAlert> Alerts => Set<CommercialAlert>();
     public DbSet<CommercialAuditEvent> AuditEvents => Set<CommercialAuditEvent>();
+    public DbSet<CountedPayment> CountedPayments => Set<CountedPayment>();
+    public DbSet<MonthlyClosure> Closures => Set<MonthlyClosure>();
+    public DbSet<Settlement> Settlements => Set<Settlement>();
+    public DbSet<CommercialSuspension> Suspensions => Set<CommercialSuspension>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -58,6 +62,37 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             entity.ToTable("alerts"); entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.Kind).HasMaxLength(40); entity.Property(x => x.ResponsibleName).HasMaxLength(200);
             entity.HasIndex(x => new { x.ClubId, x.ContractId, x.Kind, x.TargetDate, x.ThresholdDays }).IsUnique(); Scope(entity);
+        });
+        modelBuilder.Entity<CountedPayment>(entity =>
+        {
+            entity.ToTable("counted_payments"); entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.GatewayOperationId).HasMaxLength(200);
+            entity.HasIndex(x => x.FeeId).IsUnique(); entity.HasIndex(x => new { x.ClubId, x.ContractId, x.Month }); Scope(entity);
+        });
+        modelBuilder.Entity<MonthlyClosure>(entity =>
+        {
+            entity.ToTable("monthly_closures"); entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.PenaltyMode).HasMaxLength(30); entity.Property(x => x.PenaltyAmount).HasPrecision(19, 2);
+            entity.Property(x => x.Charge).HasPrecision(19, 2);
+            entity.HasIndex(x => new { x.ClubId, x.ContractId, x.Month }).IsUnique(); Scope(entity);
+        });
+        modelBuilder.Entity<Settlement>(entity =>
+        {
+            entity.ToTable("settlements", table => table.HasCheckConstraint("ck_settlement_amounts", "\"OriginalAmount\" > 0 AND (\"FinalAmount\" IS NULL OR \"FinalAmount\" >= 0)"));
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.ResponsibleName).HasMaxLength(200); entity.Property(x => x.OriginalAmount).HasPrecision(19, 2);
+            entity.Property(x => x.FinalAmount).HasPrecision(19, 2); entity.Property(x => x.Status).HasMaxLength(30);
+            entity.Property(x => x.Decision).HasMaxLength(30); entity.Property(x => x.Justification).HasMaxLength(1000);
+            entity.Property(x => x.DecidedBy).HasMaxLength(200); entity.Property(x => x.PaymentMethod).HasMaxLength(100);
+            entity.Property(x => x.PaymentRecordedBy).HasMaxLength(200); entity.Property(x => x.Version).IsConcurrencyToken();
+            entity.HasIndex(x => new { x.ClubId, x.ContractId, x.Month }).IsUnique(); Scope(entity);
+        });
+        modelBuilder.Entity<CommercialSuspension>(entity =>
+        {
+            entity.ToTable("suspensions"); entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Reason).HasMaxLength(500); entity.Property(x => x.SuspendedBy).HasMaxLength(200);
+            entity.Property(x => x.ReactivatedBy).HasMaxLength(200); entity.Property(x => x.Version).IsConcurrencyToken();
+            entity.HasIndex(x => x.ContractId).IsUnique().HasFilter("\"ReactivatedOn\" IS NULL"); Scope(entity);
         });
         modelBuilder.Entity<CommercialAuditEvent>(entity =>
         {

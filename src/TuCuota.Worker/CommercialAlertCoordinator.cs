@@ -7,7 +7,7 @@ using Quartz;
 
 namespace TuCuota.Worker;
 
-/// <summary>Procesa diariamente las alertas comerciales de cada club (SPEC-007); nunca suspende ni modifica contratos.</summary>
+/// <summary>Proceso comercial diario por club: cierre mensual, liquidaciones vencidas y alertas (SPEC-005/007). Nunca suspende.</summary>
 public sealed class CommercialAlertCoordinator(IServiceScopeFactory scopeFactory, TimeProvider timeProvider)
 {
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Argentina/Buenos_Aires");
@@ -26,6 +26,9 @@ public sealed class CommercialAlertCoordinator(IServiceScopeFactory scopeFactory
             var db = scope.ServiceProvider.GetRequiredService<CommercialDbContext>();
             await db.Database.BeginTransactionAsync(cancellationToken);
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.club_id', {clubId.ToString()}, true)", cancellationToken);
+            // Cierre del mes anterior (idempotente; corre desde el día 1 a las 03:00), vencimiento de liquidaciones y alertas.
+            await new SettlementService(db).CloseDueMonthsAsync(today, cancellationToken);
+            await new SettlementService(db).ProcessOverdueAsync(today, cancellationToken);
             created += await new CommercialAlertService(db).ProcessAsync(today, cancellationToken);
             await db.Database.CommitTransactionAsync(cancellationToken);
         }

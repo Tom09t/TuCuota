@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tansta
 import { cancelCommercialContractVersion, ClubResponse, confirmCommercialContractVersion, createCommercialContract, listCommercialAlerts, listCommercialContracts, startCommercialContractRenewal } from './api/generated';
 import { assignEnrollmentBenefit, BenefitResponse, createScholarshipType, listEnrollmentBenefits, listFeeAmountsDue, listLateChargePolicyVersions, listScholarshipTypes, replaceEnrollmentBenefit, updateLateChargePolicy } from './api/generated';
 import { changePlayerEnrollmentCategory, confirmSportsImport, createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createOccasionalParticipation, createPlayerEnrollment, createSportsCategory, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getBillingConfiguration, getCurrentDiscipline, getSportsImportBatch, getTenantClubIdentity, listCategoryPrices, listClubDisciplines, listClubs, listDisciplineAdministrators, listFeeGenerationRuns, listFees, listOccasionalParticipations, listPlayerEnrollments, listSportsCategories, listSportsImportBatches, listTenantDelegates, listTenantDisciplines, previewSportsImport, reactivateClub, requestPasswordRecovery, resetPassword, SportsImportBatchResponse, updateBillingConfiguration, updateCategoryPrice, updatePlayerEnrollmentStatus, updatePlayerProfile, updateSportsCategoryStatus, updateSportsImportRowExclusion, updateTenantClubIdentity } from './api/generated';
+import { confirmFeeRegularization, decideCommercialSettlement, FeeRegularizationResponse, listCommercialSettlements, listFeeRegularizations, listOwnCommercialSettlements, prepareFeeRegularization, reactivateCommercialResponsible, recordCommercialSettlementExternalPayment, reviewFeeRegularizationItem, SettlementResponse, suspendCommercialResponsible } from './api/generated';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -121,6 +122,62 @@ function BillingBenefits({ canWrite }: { canWrite: boolean }) {
 
 const penaltyLabels: Record<string, string> = { FixedMonthly: 'Cargo fijo mensual', PerMissingPayment: 'Por pago faltante' };
 
+const settlementLabels: Record<string, string> = { PendingApproval: 'Pendiente de aprobación', Pending: 'Pendiente', Overdue: 'Vencida', Paid: 'Pagada', Forgiven: 'Condonada' };
+const settlementLine = (item: SettlementResponse) => `${item.month.slice(0, 7)} · ${item.responsibleName} · ${settlementLabels[item.status] ?? item.status} · original ${item.originalAmount.toLocaleString('es-AR')}${item.finalAmount !== null ? ` · final ${item.finalAmount.toLocaleString('es-AR')}` : ''}${item.dueDate ? ` · vence ${item.dueDate}` : ''}`;
+
+function CommercialSettlements({ clubId, contractIds }: { clubId: string; contractIds: string[] }) {
+  const [justification, setJustification] = useState(''); const [finalAmount, setFinalAmount] = useState(''); const [paidOn, setPaidOn] = useState(''); const [method, setMethod] = useState('Transferencia');
+  const [suspendReason, setSuspendReason] = useState('');
+  const settlements = useQuery({ queryKey: ['commercial-settlements', clubId], queryFn: () => listCommercialSettlements(clubId, '', credentials) });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['commercial-settlements', clubId] });
+  const headers = async () => ({ ...credentials, headers: await csrfHeaders() });
+  const decide = useMutation({ mutationFn: async ({ item, decision }: { item: SettlementResponse; decision: string }) => decideCommercialSettlement(clubId, item.id, { decision,
+    finalAmount: decision === 'Adjusted' ? Number(finalAmount) : null, justification: justification || null, expectedVersion: item.version }, '', await headers()), onSuccess: refresh });
+  const pay = useMutation({ mutationFn: async (item: SettlementResponse) => recordCommercialSettlementExternalPayment(clubId, item.id, { method, paidOn, expectedVersion: item.version }, '', await headers()), onSuccess: refresh });
+  const suspend = useMutation({ mutationFn: async (contractId: string) => suspendCommercialResponsible(clubId, contractId, { reason: suspendReason }, '', await headers()) });
+  const reactivate = useMutation({ mutationFn: async ({ contractId, regularize }: { contractId: string; regularize: boolean }) => reactivateCommercialResponsible(clubId, contractId, { enableRegularization: regularize }, '', await headers()) });
+  return <><h3>Liquidaciones</h3><p>Se generan al cierre mensual y requieren aprobación. El pago por pasarela llega en R6; acá se registra el pago externo.</p>
+    <label>Justificación (ajuste o condonación)<input minLength={3} maxLength={500} value={justification} onChange={event => setJustification(event.target.value)} /></label>
+    <label>Importe ajustado ARS<input type="number" min={0} step="0.01" value={finalAmount} onChange={event => setFinalAmount(event.target.value)} /></label>
+    <label>Medio de pago externo<input value={method} onChange={event => setMethod(event.target.value)} /></label><label>Fecha de pago<input type="date" value={paidOn} onChange={event => setPaidOn(event.target.value)} /></label>
+    <ul>{settlements.data?.map(item => <li key={item.id}><span>{settlementLine(item)}</span>
+      {item.status === 'PendingApproval' && <><button onClick={() => decide.mutate({ item, decision: 'Approved' })}>Aprobar</button>
+        <button className="secondary" disabled={justification.length < 3 || finalAmount === ''} onClick={() => decide.mutate({ item, decision: 'Adjusted' })}>Ajustar</button>
+        <button className="secondary" disabled={justification.length < 3} onClick={() => decide.mutate({ item, decision: 'Forgiven' })}>Condonar</button></>}
+      {(item.status === 'Pending' || item.status === 'Overdue') && <button disabled={paidOn === ''} onClick={() => pay.mutate(item)}>Registrar pago externo</button>}</li>)}</ul>
+    <h3>Suspensión comercial</h3><p>Suspender bloquea altas, generación y modificaciones del responsable; las consultas siguen disponibles.</p>
+    <label>Motivo de suspensión<input minLength={3} maxLength={500} value={suspendReason} onChange={event => setSuspendReason(event.target.value)} /></label>
+    <ul>{contractIds.map(contractId => <li key={contractId}><span>Contrato {contractId.slice(0, 8)}</span>
+      <button className="danger" disabled={suspendReason.length < 3} onClick={() => suspend.mutate(contractId)}>Suspender</button>
+      <button className="secondary" onClick={() => reactivate.mutate({ contractId, regularize: true })}>Reactivar con regularización</button>
+      <button className="secondary" onClick={() => reactivate.mutate({ contractId, regularize: false })}>Reactivar sin regularización</button></li>)}</ul>
+    {(decide.isError || pay.isError || suspend.isError || reactivate.isError) && <p role="alert">No fue posible completar la operación. Verificá estado, versión y justificación.</p>}
+    {reactivate.data && <p role="status">Meses habilitados para regularizar: {reactivate.data.regularizableMonths.map(month => month.slice(0, 7)).join(', ') || 'ninguno'}.</p>}</>;
+}
+
+function TenantCommercial({ canWrite }: { canWrite: boolean }) {
+  const settlements = useQuery({ queryKey: ['own-settlements'], queryFn: () => listOwnCommercialSettlements('', credentials) });
+  const regularizations = useQuery({ queryKey: ['regularizations'], queryFn: () => listFeeRegularizations('', credentials) });
+  const [reason, setReason] = useState('');
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['regularizations'] });
+  const headers = async () => ({ ...credentials, headers: await csrfHeaders() });
+  const prepare = useMutation({ mutationFn: async () => prepareFeeRegularization('', { ...(await headers()), body: '{}' }), onSuccess: refresh });
+  const review = useMutation({ mutationFn: async ({ id, dueDate, excluded, version }: { id: string; dueDate: string; excluded: boolean; version: number }) =>
+    reviewFeeRegularizationItem(id, { dueDate, excluded, reason: excluded ? reason : null, expectedVersion: version }, '', await headers()), onSuccess: refresh });
+  const confirm = useMutation({ mutationFn: async (item: FeeRegularizationResponse) => confirmFeeRegularization(item.id, { expectedVersion: item.version }, '', await headers()), onSuccess: refresh });
+  return <section aria-labelledby="tenant-commercial-title"><h2 id="tenant-commercial-title">Liquidaciones y regularización</h2>
+    <h3>Mis liquidaciones comerciales</h3><ul>{settlements.data?.map(item => <li key={item.id}>{settlementLine(item)}</li>)}</ul>
+    <h3>Regularización de meses suspendidos</h3><p>La propuesta no es cobrable hasta confirmarla. Excluí a quien ya pagó el período por otro medio.</p>
+    {canWrite && <><button disabled={prepare.isPending} onClick={() => prepare.mutate()}>Preparar propuesta</button><label>Motivo de exclusión<input minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label></>}
+    <ul>{regularizations.data?.map(item => <li key={item.id}><div><strong>{item.status === 'Draft' ? 'Borrador' : 'Confirmada'}</strong><span> · {item.items.length} cuotas propuestas</span>
+      <ul>{item.items.map(row => <li key={row.id}><span>{row.period.slice(0, 7)} · jugador {row.enrollmentId.slice(0, 8)} · {row.amount.toLocaleString('es-AR')} {row.currency} · vence {row.dueDate}{row.excluded ? ` · excluida (${row.exclusionReason})` : ''}</span>
+        {canWrite && item.status === 'Draft' && <><input type="date" aria-label="Vencimiento" defaultValue={row.dueDate} onBlur={event => event.target.value !== row.dueDate && review.mutate({ id: row.id, dueDate: event.target.value, excluded: row.excluded, version: row.version })} />
+          <button className="secondary" disabled={!row.excluded && reason.length < 3} onClick={() => review.mutate({ id: row.id, dueDate: row.dueDate, excluded: !row.excluded, version: row.version })}>{row.excluded ? 'Incluir' : 'Excluir'}</button></>}</li>)}</ul></div>
+      {canWrite && item.status === 'Draft' && <button onClick={() => confirm.mutate(item)}>Confirmar y publicar</button>}</li>)}</ul>
+    {(prepare.isError || review.isError || confirm.isError) && <p role="alert">No fue posible completar la operación. Verificá que la regularización esté habilitada y la versión vigente.</p>}
+  </section>;
+}
+
 function CommercialCenter({ clubs }: { clubs: ClubResponse[] }) {
   const [clubId, setClubId] = useState(''); const [responsible, setResponsible] = useState(''); const [startMonth, setStartMonth] = useState(currentMonth());
   const [endDate, setEndDate] = useState(''); const [minimum, setMinimum] = useState(0); const [penaltyMode, setPenaltyMode] = useState('FixedMonthly');
@@ -149,7 +206,8 @@ function CommercialCenter({ clubs }: { clubs: ClubResponse[] }) {
         <ul>{contract.versions.map(version => <li key={version.id}><span>v{version.number} · {version.status}{version.id === contract.currentVersionId ? ' · vigente' : ''} · desde {version.startMonth.slice(0, 7)}{version.endDate ? ` hasta ${version.endDate}` : ''} · mínimo {version.minimumPayments} · {penaltyLabels[version.penaltyMode]} {version.penaltyAmount.toLocaleString('es-AR')}</span>
           {version.status === 'Draft' && <button onClick={() => confirm.mutate({ contractId: contract.id, versionId: version.id, version: version.version })}>Confirmar</button>}
           {version.number > 1 && version.status !== 'Cancelled' && version.id !== contract.currentVersionId && <button className="danger" disabled={cancelReason.length < 3} onClick={() => cancel.mutate({ contractId: contract.id, versionId: version.id, version: version.version })}>Cancelar renovación</button>}</li>)}</ul></div>
-        <button className="secondary" onClick={() => renew.mutate(contract.id)}>Iniciar renovación</button></li>)}</ul></>}
+        <button className="secondary" onClick={() => renew.mutate(contract.id)}>Iniciar renovación</button></li>)}</ul>
+      <CommercialSettlements clubId={clubId} contractIds={contracts.data?.map(contract => contract.id) ?? []} /></>}
     {(create.isError || renew.isError || confirm.isError || cancel.isError) && <p role="alert">No fue posible completar la operación. Verificá superposición, versión y justificación.</p>}
   </section>;
 }
@@ -209,6 +267,7 @@ function App() {
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <SportsRegistry canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <BillingFoundation canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <BillingBenefits canWrite={session.data.role === 'DisciplineAdministrator'} />}
+      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <TenantCommercial canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {isSuperadministrator ? <><section aria-labelledby="club-title"><h2 id="club-title">Clubes</h2><form onSubmit={submit(() => addClub.mutate())} className="club-form">
         <label>Nombre<input required minLength={2} maxLength={200} value={name} onChange={event => setName(event.target.value)} /></label><label>Slug<input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={slug} onChange={event => setSlug(event.target.value.toLowerCase())} /></label><button disabled={addClub.isPending}>Crear club</button></form>
         {addClub.isError && <p role="alert">No fue posible crear el club. Verificá el slug.</p>}<label>Motivo para cambiar el estado<input minLength={3} maxLength={500} value={clubStatusReason} onChange={event => setClubStatusReason(event.target.value)} /></label><ul>{clubs.data?.map(club => <li key={club.id}><div><strong>{club.name}</strong><span>/{club.slug} · {club.isActive ? 'Activo' : 'Inactivo'}</span></div><button className={club.isActive ? 'danger' : 'secondary'} disabled={changeClubStatus.isPending || clubStatusReason.length < 3} onClick={() => changeClubStatus.mutate({ id: club.id, active: club.isActive })}>{club.isActive ? 'Inactivar' : 'Reactivar'}</button></li>)}</ul>{changeClubStatus.isError && <p role="alert">No fue posible cambiar el estado del club.</p>}</section>
