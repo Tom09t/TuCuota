@@ -4091,6 +4091,87 @@
         }
       }
     },
+    "/api/payments": {
+      "get": {
+        "tags": [
+          "PaymentEndpoints"
+        ],
+        "operationId": "ListPayments",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PaymentResponse"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/payments/external": {
+      "post": {
+        "tags": [
+          "PaymentEndpoints"
+        ],
+        "operationId": "RegisterExternalPayment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterExternalPaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
     "/api/clubs": {
       "get": {
         "tags": [
@@ -7307,7 +7388,9 @@
           "amount",
           "currency",
           "status",
-          "createdAt"
+          "createdAt",
+          "settledAt",
+          "settlementOrigin"
         ],
         "type": "object",
         "properties": {
@@ -7356,6 +7439,19 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "settledAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "settlementOrigin": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -7703,6 +7799,145 @@
           }
         }
       },
+      "PaymentAllocationResponse": {
+        "required": [
+          "feeId",
+          "enrollmentId",
+          "period",
+          "feeAmount",
+          "lateCharge",
+          "amount",
+          "currency"
+        ],
+        "type": "object",
+        "properties": {
+          "feeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "enrollmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "period": {
+            "type": "string",
+            "format": "date"
+          },
+          "feeAmount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "lateCharge": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "amount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "currency": {
+            "type": "string"
+          }
+        }
+      },
+      "PaymentResponse": {
+        "required": [
+          "id",
+          "clubId",
+          "disciplineId",
+          "origin",
+          "method",
+          "methodDetail",
+          "paidOn",
+          "amount",
+          "currency",
+          "status",
+          "registeredBy",
+          "registeredByRole",
+          "registeredAt",
+          "notes",
+          "allocations"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clubId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "disciplineId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "methodDetail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "paidOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "amount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "registeredBy": {
+            "type": "string"
+          },
+          "registeredByRole": {
+            "type": "string"
+          },
+          "registeredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "notes": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "allocations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentAllocationResponse"
+            }
+          }
+        }
+      },
       "PersistenceStatusResponse": {
         "required": [
           "provider",
@@ -7853,6 +8088,53 @@
               "string"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "RegisterExternalPaymentRequest": {
+        "required": [
+          "feeIds",
+          "method",
+          "methodDetail",
+          "paidOn",
+          "amount",
+          "notes"
+        ],
+        "type": "object",
+        "properties": {
+          "feeIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "method": {
+            "type": "string"
+          },
+          "methodDetail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "paidOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "amount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "notes": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -8756,6 +9038,9 @@
     },
     {
       "name": "RegularizationEndpoints"
+    },
+    {
+      "name": "PaymentEndpoints"
     }
   ]
 }

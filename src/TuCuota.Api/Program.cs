@@ -32,6 +32,8 @@ using TuCuota.Api.Commercial;
 using TuCuota.Modules.Commercial.Persistence;
 using TuCuota.Modules.Billing.Persistence;
 using TuCuota.Modules.Billing.Services;
+using TuCuota.Api.Payments;
+using TuCuota.Modules.Payments.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -91,6 +93,10 @@ builder.Services.AddDbContext<BillingDbContext>(options =>
 builder.Services.AddDbContext<CommercialDbContext>(options =>
     options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
         npgsql.MigrationsHistoryTable("__ef_migrations_history", "commercial")));
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddDbContext<PaymentsDbContext>(options =>
+    options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
+        npgsql.MigrationsHistoryTable("__ef_migrations_history", "payments")));
 if (!string.IsNullOrWhiteSpace(connectionString))
 {
     healthChecks.AddCheck<PostgreSqlReadinessHealthCheck>("postgresql", tags: ["ready"]);
@@ -111,6 +117,8 @@ if (builder.Environment.IsDevelopment()
     await billingDb.Database.MigrateAsync();
     var commercialDb = scope.ServiceProvider.GetRequiredService<CommercialDbContext>();
     await commercialDb.Database.MigrateAsync();
+    var paymentsDb = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+    await paymentsDb.Database.MigrateAsync();
     await DevelopmentAdministratorBootstrap.ApplyAsync(scope.ServiceProvider, builder.Configuration);
 }
 
@@ -137,6 +145,7 @@ app.MapBenefitEndpoints();
 app.MapCommercialEndpoints();
 app.MapSettlementEndpoints();
 app.MapRegularizationEndpoints();
+app.MapPaymentEndpoints();
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
     Predicate = _ => false,

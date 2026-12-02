@@ -141,7 +141,7 @@ public static class BillingEndpoints
     {
         if (!tenant.HasTenant) return Results.Forbid(); await BeginRead(db, tenant, ct);
         var result = await db.Fees.AsNoTracking().OrderByDescending(x => x.Period).ThenBy(x => x.EnrollmentId)
-            .Select(x => new FeeResponse(x.Id, x.EnrollmentId, x.CategoryId, x.Period, x.DueDate, x.BaseAmount, x.Amount, x.Currency, x.Status, x.CreatedAt)).ToListAsync(ct);
+            .Select(x => new FeeResponse(x.Id, x.EnrollmentId, x.CategoryId, x.Period, x.DueDate, x.BaseAmount, x.Amount, x.Currency, x.Status, x.CreatedAt, x.SettledAt, x.SettlementOrigin)).ToListAsync(ct);
         await db.Database.CommitTransactionAsync(ct); return Results.Ok(result);
     }
 

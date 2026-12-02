@@ -54,7 +54,7 @@ public sealed class Fee
     public required decimal BaseAmount { get; init; }
     public required decimal Amount { get; set; }
     public required string Currency { get; init; }
-    public required string Status { get; init; }
+    public required string Status { get; set; }
     public required DateTimeOffset CreatedAt { get; init; }
     public Guid? BenefitId { get; set; }
     public string? BenefitKind { get; set; }
@@ -68,6 +68,20 @@ public sealed class Fee
     public decimal? LateChargePercentage { get; init; }
     public string? LateChargeTiers { get; init; }
     public long Version { get; set; }
+    public DateTimeOffset? SettledAt { get; set; }
+    public Guid? SettlementId { get; set; }
+    public string? SettlementOrigin { get; set; }
+}
+
+public static class FeeStatuses
+{
+    public const string Pending = "Pending";
+    public const string Paid = "Paid";
+}
+
+public static class FeeSettlementOrigins
+{
+    public const string External = "External";
 }
 
 public sealed class BillingAuditEvent

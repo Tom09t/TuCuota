@@ -5,6 +5,7 @@ import { cancelCommercialContractVersion, ClubResponse, confirmCommercialContrac
 import { assignEnrollmentBenefit, BenefitResponse, createScholarshipType, listEnrollmentBenefits, listFeeAmountsDue, listLateChargePolicyVersions, listScholarshipTypes, replaceEnrollmentBenefit, updateLateChargePolicy } from './api/generated';
 import { changePlayerEnrollmentCategory, confirmSportsImport, createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createOccasionalParticipation, createPlayerEnrollment, createSportsCategory, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getBillingConfiguration, getCurrentDiscipline, getSportsImportBatch, getTenantClubIdentity, listCategoryPrices, listClubDisciplines, listClubs, listDisciplineAdministrators, listFeeGenerationRuns, listFees, listOccasionalParticipations, listPlayerEnrollments, listSportsCategories, listSportsImportBatches, listTenantDelegates, listTenantDisciplines, previewSportsImport, reactivateClub, requestPasswordRecovery, resetPassword, SportsImportBatchResponse, updateBillingConfiguration, updateCategoryPrice, updatePlayerEnrollmentStatus, updatePlayerProfile, updateSportsCategoryStatus, updateSportsImportRowExclusion, updateTenantClubIdentity } from './api/generated';
 import { confirmFeeRegularization, decideCommercialSettlement, FeeRegularizationResponse, listCommercialSettlements, listFeeRegularizations, listOwnCommercialSettlements, prepareFeeRegularization, reactivateCommercialResponsible, recordCommercialSettlementExternalPayment, reviewFeeRegularizationItem, SettlementResponse, suspendCommercialResponsible } from './api/generated';
+import { FeeAmountDueResponse, listPayments, registerExternalPayment } from './api/generated';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -212,6 +213,48 @@ function CommercialCenter({ clubs }: { clubs: ClubResponse[] }) {
   </section>;
 }
 
+const paymentMethods: Record<string, string> = { Cash: 'Efectivo', BankTransfer: 'Transferencia bancaria', Other: 'Otro medio externo' };
+const originLabels: Record<string, string> = { External: 'Pago externo', Gateway: 'Pasarela' };
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
+
+function ExternalPayments({ canWrite }: { canWrite: boolean }) {
+  const [selected, setSelected] = useState<string[]>([]); const [method, setMethod] = useState('Cash');
+  const [methodDetail, setMethodDetail] = useState(''); const [paidOn, setPaidOn] = useState(today()); const [notes, setNotes] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
+  // Importe exigible a la fecha de pago: cuota + recargo de su política histórica, igual que lo calcula el backend.
+  const fees = useQuery({ queryKey: ['fee-amounts-due', paidOn], queryFn: async (): Promise<FeeAmountDueResponse[]> => {
+    const response = await fetch(`/api/billing/fees/amount-due?asOf=${encodeURIComponent(paidOn)}`, { ...credentials, headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new Error(`ListFeeAmountsDue failed with HTTP ${response.status}.`);
+    return response.json() as Promise<FeeAmountDueResponse[]>;
+  }, enabled: paidOn !== '' });
+  const payments = useQuery({ queryKey: ['payments'], queryFn: () => listPayments('', credentials) });
+  const pending = fees.data?.filter(item => item.status === 'Pending') ?? [];
+  const total = pending.filter(item => selected.includes(item.id)).reduce((sum, item) => sum + item.totalDue, 0);
+  const register = useMutation({
+    mutationFn: async () => registerExternalPayment({ feeIds: selected, method, methodDetail: methodDetail || null, paidOn, amount: Math.round(total * 100) / 100, notes: notes || null }, '',
+      { ...credentials, headers: { ...(await csrfHeaders()), 'Idempotency-Key': idempotencyKey } }),
+    onSuccess: () => { setSelected([]); setMethodDetail(''); setNotes(''); setIdempotencyKey(crypto.randomUUID()); ['fees', 'fee-amounts-due', 'payments'].forEach(key => queryClient.invalidateQueries({ queryKey: [key] })); },
+    // Sólo un error sin respuesta conserva la clave para reintentar la misma operación; una respuesta HTTP definitiva la renueva.
+    onError: (error: Error) => { if (error.message.includes('HTTP')) setIdempotencyKey(crypto.randomUUID()); },
+  });
+  const toggle = (id: string) => { setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]); setIdempotencyKey(crypto.randomUUID()); };
+  return <section aria-labelledby="payments-title"><h2 id="payments-title">Pagos externos</h2><p>Registro de cobros en efectivo, transferencia u otros medios. Cada cuota se cancela por su importe completo; no se procesa dinero.</p>
+    {canWrite && <form onSubmit={event => { event.preventDefault(); register.mutate(); }}>
+      <fieldset><legend>Cuotas pendientes</legend>{pending.length === 0 && <p className="hint">No hay cuotas pendientes.</p>}
+        {pending.map(item => <label key={item.id}><input type="checkbox" checked={selected.includes(item.id)} onChange={() => toggle(item.id)} />Período {item.period} · vence {item.dueDate} · inscripción {item.enrollmentId.slice(0, 8)} · <strong>{item.totalDue.toLocaleString('es-AR')} {item.currency}</strong>{item.lateCharge > 0 ? ` (incluye recargo ${item.lateCharge.toLocaleString('es-AR')})` : ''}</label>)}</fieldset>
+      <p><strong>Total a registrar: {total.toLocaleString('es-AR', { minimumFractionDigits: 2 })} ARS</strong></p>
+      <label>Medio<select value={method} onChange={event => setMethod(event.target.value)}>{Object.entries(paymentMethods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <label>Detalle del medio (opcional)<input maxLength={200} value={methodDetail} onChange={event => setMethodDetail(event.target.value)} /></label>
+      <label>Fecha de pago<input type="date" required max={today()} value={paidOn} onChange={event => setPaidOn(event.target.value)} /></label>
+      <label>Observaciones (opcional)<input maxLength={500} value={notes} onChange={event => setNotes(event.target.value)} /></label>
+      <button disabled={register.isPending || selected.length === 0}>Registrar pago externo</button>
+    </form>}
+    {register.isError && <p role="alert">No fue posible registrar el pago. Verificá que las cuotas sigan pendientes y vuelvan a intentarlo.</p>}
+    <h3>Historial de pagos</h3><ul>{payments.data?.map(item => <li key={item.id}><strong>{item.amount.toLocaleString('es-AR')} {item.currency} · {originLabels[item.origin] ?? item.origin}</strong><span>{item.paidOn} · {paymentMethods[item.method] ?? item.method}{item.methodDetail ? ` (${item.methodDetail})` : ''} · {item.allocations.length} cuota(s): {item.allocations.map(allocation => allocation.period).join(', ')}</span></li>)}</ul>
+    {payments.isError && <p role="alert">No fue posible consultar los pagos.</p>}
+  </section>;
+}
+
 function App() {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [clubSlug, setClubSlug] = useState('');
   const [recoveryClub, setRecoveryClub] = useState(''); const [recoveryEmail, setRecoveryEmail] = useState('');
@@ -268,6 +311,7 @@ function App() {
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <BillingFoundation canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <BillingBenefits canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <TenantCommercial canWrite={session.data.role === 'DisciplineAdministrator'} />}
+      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <ExternalPayments canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {isSuperadministrator ? <><section aria-labelledby="club-title"><h2 id="club-title">Clubes</h2><form onSubmit={submit(() => addClub.mutate())} className="club-form">
         <label>Nombre<input required minLength={2} maxLength={200} value={name} onChange={event => setName(event.target.value)} /></label><label>Slug<input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={slug} onChange={event => setSlug(event.target.value.toLowerCase())} /></label><button disabled={addClub.isPending}>Crear club</button></form>
         {addClub.isError && <p role="alert">No fue posible crear el club. Verificá el slug.</p>}<label>Motivo para cambiar el estado<input minLength={3} maxLength={500} value={clubStatusReason} onChange={event => setClubStatusReason(event.target.value)} /></label><ul>{clubs.data?.map(club => <li key={club.id}><div><strong>{club.name}</strong><span>/{club.slug} · {club.isActive ? 'Activo' : 'Inactivo'}</span></div><button className={club.isActive ? 'danger' : 'secondary'} disabled={changeClubStatus.isPending || clubStatusReason.length < 3} onClick={() => changeClubStatus.mutate({ id: club.id, active: club.isActive })}>{club.isActive ? 'Inactivar' : 'Reactivar'}</button></li>)}</ul>{changeClubStatus.isError && <p role="alert">No fue posible cambiar el estado del club.</p>}</section>

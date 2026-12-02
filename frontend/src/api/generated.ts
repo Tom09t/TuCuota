@@ -395,6 +395,8 @@ export interface FeeResponse {
   currency: string;
   status: string;
   createdAt: string;
+  settledAt: string | null;
+  settlementOrigin: string | null;
 }
 
 export interface HttpValidationProblemDetails {
@@ -465,6 +467,34 @@ export interface OccasionalParticipationResponse {
   createdAt: string;
 }
 
+export interface PaymentAllocationResponse {
+  feeId: string;
+  enrollmentId: string;
+  period: string;
+  feeAmount: number;
+  lateCharge: number;
+  amount: number;
+  currency: string;
+}
+
+export interface PaymentResponse {
+  id: string;
+  clubId: string;
+  disciplineId: string;
+  origin: string;
+  method: string;
+  methodDetail: string | null;
+  paidOn: string;
+  amount: number;
+  currency: string;
+  status: string;
+  registeredBy: string;
+  registeredByRole: string;
+  registeredAt: string;
+  notes: string | null;
+  allocations: PaymentAllocationResponse[];
+}
+
 export interface PersistenceStatusResponse {
   provider: string;
   schema: string;
@@ -499,6 +529,15 @@ export interface RecordSettlementPaymentRequest {
   method: string;
   paidOn: string;
   expectedVersion: number;
+}
+
+export interface RegisterExternalPaymentRequest {
+  feeIds: string[];
+  method: string;
+  methodDetail: string | null;
+  paidOn: string;
+  amount: number;
+  notes: string | null;
 }
 
 export interface ReplaceBenefitRequest {
@@ -1236,6 +1275,18 @@ export async function confirmFeeRegularization(regularizationId: string, body: C
   const response = await fetch(`${baseUrl}/api/billing/regularizations/${regularizationId}/confirm`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ConfirmFeeRegularization failed with HTTP ${response.status}.`);
   return response.json() as Promise<FeeRegularizationResponse>;
+}
+
+export async function listPayments(baseUrl = '', init?: RequestInit): Promise<PaymentResponse[]> {
+  const response = await fetch(`${baseUrl}/api/payments`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListPayments failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PaymentResponse[]>;
+}
+
+export async function registerExternalPayment(body: RegisterExternalPaymentRequest, baseUrl = '', init?: RequestInit): Promise<PaymentResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/external`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RegisterExternalPayment failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PaymentResponse>;
 }
 
 export async function listClubs(baseUrl = '', init?: RequestInit): Promise<ClubResponse[]> {
