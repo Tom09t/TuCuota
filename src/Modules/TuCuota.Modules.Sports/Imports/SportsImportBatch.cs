@@ -12,5 +12,9 @@ public sealed class SportsImportBatch
     public required int ValidRows { get; set; }
     public required int DuplicateRows { get; set; }
     public required int ErrorRows { get; set; }
+    public required string Status { get; set; }
+    public required int ImportedRows { get; set; }
+    public string? ConfirmedBy { get; set; }
+    public DateTimeOffset? ConfirmedAt { get; set; }
     public required DateTimeOffset CreatedAt { get; init; }
 }

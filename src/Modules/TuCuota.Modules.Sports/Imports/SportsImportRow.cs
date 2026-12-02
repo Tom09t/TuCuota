@@ -18,4 +18,7 @@ public sealed class SportsImportRow
     public string? Phone { get; init; }
     public string? Email { get; init; }
     public string? GuardianName { get; init; }
+    public bool IsExcluded { get; set; }
+    public string? ExcludedBy { get; set; }
+    public DateTimeOffset? ExcludedAt { get; set; }
 }

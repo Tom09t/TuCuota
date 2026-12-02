@@ -520,6 +520,112 @@
         }
       }
     },
+    "/api/sports/imports/{batchId}/rows/{rowNumber}/exclusion": {
+      "put": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "UpdateSportsImportRowExclusion",
+        "parameters": [
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rowNumber",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSportsImportRowExclusionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SportsImportBatchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
+    "/api/sports/imports/{batchId}/confirm": {
+      "post": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "ConfirmSportsImport",
+        "parameters": [
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SportsImportBatchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
     "/api/sports/categories": {
       "get": {
         "tags": [
@@ -3202,8 +3308,12 @@
           "validRows",
           "duplicateRows",
           "errorRows",
+          "status",
+          "importedRows",
           "uploadedBy",
           "createdAt",
+          "confirmedBy",
+          "confirmedAt",
           "rows"
         ],
         "type": "object",
@@ -3250,11 +3360,35 @@
             ],
             "format": "int32"
           },
+          "status": {
+            "type": "string"
+          },
+          "importedRows": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
           "uploadedBy": {
             "type": "string"
           },
           "createdAt": {
             "type": "string",
+            "format": "date-time"
+          },
+          "confirmedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "confirmedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
             "format": "date-time"
           },
           "rows": {
@@ -3278,7 +3412,10 @@
           "birthDate",
           "phone",
           "email",
-          "guardianName"
+          "guardianName",
+          "isExcluded",
+          "excludedBy",
+          "excludedAt"
         ],
         "type": "object",
         "properties": {
@@ -3354,6 +3491,22 @@
               "null",
               "string"
             ]
+          },
+          "isExcluded": {
+            "type": "boolean"
+          },
+          "excludedBy": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "excludedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -3478,6 +3631,17 @@
         "type": "object",
         "properties": {
           "isActive": {
+            "type": "boolean"
+          }
+        }
+      },
+      "UpdateSportsImportRowExclusionRequest": {
+        "required": [
+          "isExcluded"
+        ],
+        "type": "object",
+        "properties": {
+          "isExcluded": {
             "type": "boolean"
           }
         }
