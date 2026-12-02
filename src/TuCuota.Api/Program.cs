@@ -27,6 +27,9 @@ using TuCuota.Modules.Access.Identity;
 using TuCuota.Modules.Access.Reliability;
 using TuCuota.Modules.Sports.Persistence;
 using TuCuota.Api.Sports;
+using TuCuota.Api.Billing;
+using TuCuota.Modules.Billing.Persistence;
+using TuCuota.Modules.Billing.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -71,6 +74,7 @@ builder.Services
     .WithMetrics(metrics => metrics.AddAspNetCoreInstrumentation());
 var healthChecks = builder.Services.AddHealthChecks();
 builder.Services.AddScoped(_ => TenantContext.Global());
+builder.Services.AddSingleton(new BillingClock(TimeProvider.System));
 
 var connectionString = builder.Configuration.GetConnectionString("PostgreSql");
 builder.Services.AddDbContext<AccessDbContext>(options =>
@@ -79,6 +83,9 @@ builder.Services.AddDbContext<AccessDbContext>(options =>
 builder.Services.AddDbContext<SportsDbContext>(options =>
     options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
         npgsql.MigrationsHistoryTable("__ef_migrations_history", "sports")));
+builder.Services.AddDbContext<BillingDbContext>(options =>
+    options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
+        npgsql.MigrationsHistoryTable("__ef_migrations_history", "billing")));
 if (!string.IsNullOrWhiteSpace(connectionString))
 {
     healthChecks.AddCheck<PostgreSqlReadinessHealthCheck>("postgresql", tags: ["ready"]);
@@ -95,6 +102,8 @@ if (builder.Environment.IsDevelopment()
     await db.Database.MigrateAsync();
     var sportsDb = scope.ServiceProvider.GetRequiredService<SportsDbContext>();
     await sportsDb.Database.MigrateAsync();
+    var billingDb = scope.ServiceProvider.GetRequiredService<BillingDbContext>();
+    await billingDb.Database.MigrateAsync();
     await DevelopmentAdministratorBootstrap.ApplyAsync(scope.ServiceProvider, builder.Configuration);
 }
 
@@ -115,6 +124,7 @@ app.UseAntiforgery();
 app.UseRateLimiter();
 app.MapOpenApi().AllowAnonymous();
 app.MapSportsEndpoints();
+app.MapBillingEndpoints();
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
     Predicate = _ => false,

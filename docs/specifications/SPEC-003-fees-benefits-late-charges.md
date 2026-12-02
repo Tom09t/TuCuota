@@ -61,7 +61,7 @@ Incluye importes base, excepciones económicas, becas, generación automática, 
 
 ## Pendientes de definición
 
-- Regla para un día de generación o vencimiento que no exista en un mes calendario.
+- ~~Regla para un día de generación o vencimiento que no exista en un mes calendario.~~ Resuelta en R4.1: se materializa en el último día calendario del mes (`docs/r4/R4_BILLING_FOUNDATION.md`, *Parámetros aprobados*).
 - Composición de los tramos progresivos y su comportamiento monetario al recalcular una cuota actual impaga.
 
 Estos puntos no se completan por inferencia y requieren aprobación funcional.
