@@ -19,10 +19,10 @@ public sealed class CategoryPriceVersion
     public required Guid ClubId { get; init; }
     public required Guid DisciplineId { get; init; }
     public required Guid CategoryId { get; init; }
-    public required decimal Amount { get; init; }
+    public required decimal Amount { get; set; }
     public required string Currency { get; init; }
     public required DateOnly EffectiveFrom { get; init; }
-    public required string ChangedBy { get; init; }
+    public required string ChangedBy { get; set; }
     public required DateTimeOffset CreatedAt { get; init; }
 }
 

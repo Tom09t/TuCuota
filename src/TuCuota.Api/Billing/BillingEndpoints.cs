@@ -72,6 +72,8 @@ public static class BillingEndpoints
         if (!Valid(tenant)) return Results.Forbid(); if (!await Validate(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
         if (request.GenerationDay is < 1 or > 31 || request.DueDay is < 1 or > 31)
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["days"] = ["Los días deben estar entre 1 y 31."] });
+        if (request.DueDay < request.GenerationDay)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["dueDay"] = ["El día de vencimiento no puede ser anterior al día de generación."] });
         await Begin(db, tenant, ct); var now = DateTimeOffset.UtcNow; var item = await db.Configurations.SingleOrDefaultAsync(ct);
         object? previous = null;
         if (item is null)
@@ -115,8 +117,18 @@ public static class BillingEndpoints
         var hasAny = await db.CategoryPrices.AnyAsync(x => x.CategoryId == categoryId, ct);
         var effective = hasAny ? new DateOnly(today.Year, today.Month, 1).AddMonths(1) : new DateOnly(today.Year, today.Month, 1);
         var existing = await db.CategoryPrices.SingleOrDefaultAsync(x => x.CategoryId == categoryId && x.EffectiveFrom == effective, ct);
-        if (existing is not null) { await db.Database.RollbackTransactionAsync(ct); return Results.Conflict(new { code = "price_version_already_scheduled", effectiveFrom = effective }); }
         var actor = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+        if (existing is not null)
+        {
+            // Una versión todavía no aplicada a ninguna cuota puede corregirse; una ya aplicada es histórica.
+            if (await db.Fees.AnyAsync(x => x.CategoryPriceVersionId == existing.Id, ct))
+            { await db.Database.RollbackTransactionAsync(ct); return Results.Conflict(new { code = "price_version_already_applied", effectiveFrom = effective }); }
+            var previousAmount = existing.Amount; existing.Amount = request.Amount; existing.ChangedBy = actor;
+            Audit(db, context, tenant, "category-price.version-corrected", "CategoryPriceVersion", existing.Id, new { existing.CategoryId, Amount = previousAmount, existing.Currency, existing.EffectiveFrom },
+                new { existing.CategoryId, existing.Amount, existing.Currency, existing.EffectiveFrom });
+            await db.SaveChangesAsync(ct); await db.Database.CommitTransactionAsync(ct);
+            return Results.Ok(new CategoryPriceResponse(existing.Id, existing.CategoryId, existing.Amount, existing.Currency, existing.EffectiveFrom, existing.CreatedAt));
+        }
         var item = new CategoryPriceVersion { Id = Guid.NewGuid(), ClubId = tenant.ClubId, DisciplineId = tenant.DisciplineId!.Value,
             CategoryId = categoryId, Amount = request.Amount, Currency = "ARS", EffectiveFrom = effective, ChangedBy = actor, CreatedAt = now };
         db.CategoryPrices.Add(item); Audit(db, context, tenant, "category-price.version-created", "CategoryPriceVersion", item.Id, null,
@@ -135,7 +147,7 @@ public static class BillingEndpoints
 
     private static async Task<IResult> ListRuns(BillingDbContext db, TenantContext tenant, CancellationToken ct)
     {
-        if (!Valid(tenant)) return Results.Forbid(); await Begin(db, tenant, ct);
+        if (!tenant.HasTenant) return Results.Forbid(); await BeginRead(db, tenant, ct);
         var result = await db.GenerationRuns.AsNoTracking().OrderByDescending(x => x.Period)
             .Select(x => new FeeGenerationRunResponse(x.Id, x.Period, x.Status, x.ScheduledAt, x.StartedAt, x.CompletedAt, x.GeneratedCount, x.ErrorCode)).ToListAsync(ct);
         await db.Database.CommitTransactionAsync(ct); return Results.Ok(result);

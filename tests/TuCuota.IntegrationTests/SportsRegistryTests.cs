@@ -48,6 +48,7 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         using var administrator = Client(factory); await LoginAsync(administrator, "futsal-billing@example.test", Password, "club-billing");
         var initialCategory = await CreateCategoryAsync(administrator, "Inicial"); var nextCategory = await CreateCategoryAsync(administrator, "Siguiente");
         var enrollment = await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("77888999", "Cuota", "Determinística", initialCategory.Id));
+        Assert.Equal(HttpStatusCode.BadRequest, (await PutAsync(administrator, "/api/billing/configuration", new UpdateBillingConfigurationRequest(10, 5, 0))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, $"/api/billing/categories/{initialCategory.Id}/price", new UpdateCategoryPriceRequest(10000m))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, $"/api/billing/categories/{nextCategory.Id}/price", new UpdateCategoryPriceRequest(20000m))).StatusCode);
@@ -64,13 +65,20 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         clock.UtcNow = new DateTimeOffset(2027, 1, 1, 1, 0, 0, TimeSpan.Zero);
         var priceChange = await PutAsync(administrator, $"/api/billing/categories/{nextCategory.Id}/price", new UpdateCategoryPriceRequest(25000m));
         Assert.Equal(HttpStatusCode.OK, priceChange.StatusCode);
-        Assert.Equal(new DateOnly(2027, 1, 1), (await priceChange.Content.ReadFromJsonAsync<CategoryPriceResponse>(TestContext.Current.CancellationToken))!.EffectiveFrom);
+        var scheduled = (await priceChange.Content.ReadFromJsonAsync<CategoryPriceResponse>(TestContext.Current.CancellationToken))!;
+        Assert.Equal(new DateOnly(2027, 1, 1), scheduled.EffectiveFrom);
+        // Una versión programada y todavía no aplicada se corrige en lugar de devolver conflicto.
+        var correction = await PutAsync(administrator, $"/api/billing/categories/{nextCategory.Id}/price", new UpdateCategoryPriceRequest(26000m));
+        Assert.Equal(HttpStatusCode.OK, correction.StatusCode);
+        var corrected = (await correction.Content.ReadFromJsonAsync<CategoryPriceResponse>(TestContext.Current.CancellationToken))!;
+        Assert.Equal(scheduled.Id, corrected.Id); Assert.Equal(26000m, corrected.Amount);
 
         // El día de generación (3) se perdió: la ejecución del 5 recupera el período y la del 6 no duplica.
         await Coordinator(scopes, new DateTimeOffset(2027, 1, 5, 6, 0, 0, TimeSpan.Zero)).ScanAsync(TestContext.Current.CancellationToken);
         await Coordinator(scopes, new DateTimeOffset(2027, 1, 6, 6, 0, 0, TimeSpan.Zero)).ScanAsync(TestContext.Current.CancellationToken);
         var generated = (await administrator.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", TestContext.Current.CancellationToken))!;
-        Assert.Equal(2, generated.Count); Assert.Contains(generated, fee => fee.Period == new DateOnly(2027, 1, 1) && fee.CategoryId == nextCategory.Id && fee.Amount == 25000m);
+        Assert.Equal(2, generated.Count); Assert.Contains(generated, fee => fee.Period == new DateOnly(2027, 1, 1) && fee.CategoryId == nextCategory.Id && fee.Amount == 26000m);
+        Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(administrator, $"/api/billing/categories/{nextCategory.Id}/price", new UpdateCategoryPriceRequest(27000m))).StatusCode);
         var runs = (await administrator.GetFromJsonAsync<List<FeeGenerationRunResponse>>("/api/billing/generation-runs", TestContext.Current.CancellationToken))!;
         Assert.All(runs, run => Assert.Equal("Completed", run.Status)); Assert.Equal(2, runs.Count);
 
@@ -81,6 +89,7 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         Assert.Equal(2, generated.Count);
         Assert.Equal(HttpStatusCode.Forbidden, (await PutAsync(clubDelegate, "/api/billing/configuration", new UpdateBillingConfigurationRequest(4, 11, 1))).StatusCode);
         Assert.NotEmpty((await clubDelegate.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", TestContext.Current.CancellationToken))!);
+        Assert.Equal(3, (await clubDelegate.GetFromJsonAsync<List<FeeGenerationRunResponse>>("/api/billing/generation-runs", TestContext.Current.CancellationToken))!.Count);
     }
 
     private static BillingGenerationCoordinator Coordinator(IServiceScopeFactory scopes, DateTimeOffset utcNow) =>

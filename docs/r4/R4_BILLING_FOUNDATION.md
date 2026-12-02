@@ -23,6 +23,8 @@ El primer corte de R4 configura calendario e importes base por disciplina y gene
 - Worker automático con Quartz persistente, coordinación en PostgreSQL, ejecución diaria a las 03:00 de Buenos Aires y sin endpoint de generación manual.
 - Cada ejecución registra resultado y errores: `Completed`, `CompletedWithErrors` (`missing_category_price`, con las inscripciones sin precio en la auditoría) o `Failed` (tipo de excepción). Una ejecución `Failed` se reintenta en el próximo ciclo y un fallo no detiene las demás disciplinas.
 - Si el Worker no corre el día de generación, el primer ciclo posterior del mismo mes recupera el período; la elegibilidad se evalúa al comienzo del día de generación.
+- El día de vencimiento no puede ser anterior al día de generación; así ninguna cuota nace vencida, también cuando ambos días se materializan en el último día del mes.
+- Una versión de importe programada para un mes futuro puede corregirse mientras ninguna cuota la referencie; la corrección se audita con importe anterior y nuevo.
 - La vigencia de un cambio de importe se calcula con la fecha civil de la zona de la disciplina, no con la fecha UTC.
 - EF filters, RLS forzada y auditoría append-only en el esquema `billing`.
 - API autorizada: administrador de disciplina modifica; delegado consulta; superadministrador global opera mediante rutas explícitas por club y disciplina.
