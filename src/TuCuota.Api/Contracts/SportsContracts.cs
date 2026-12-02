@@ -16,3 +16,6 @@ public sealed record PlayerEnrollmentResponse(Guid EnrollmentId, Guid PlayerId, 
     DateOnly? BirthDate, string? Phone, string? Email, string? GuardianName, bool IsActive, DateTimeOffset CreatedAt);
 public sealed record CategoryChangeResponse(Guid Id, Guid EnrollmentId, Guid PreviousCategoryId, Guid NewCategoryId,
     DateTimeOffset ChangedAt);
+public sealed record CreateOccasionalParticipationRequest(Guid CategoryId, DateOnly ParticipationDate);
+public sealed record OccasionalParticipationResponse(Guid Id, Guid EnrollmentId, Guid CategoryId, string CategoryName,
+    DateOnly ParticipationDate, DateTimeOffset CreatedAt);
