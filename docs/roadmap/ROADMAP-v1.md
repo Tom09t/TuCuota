@@ -116,7 +116,7 @@ Cada incremento atraviesa estos estados:
 
 **Trazabilidad:** SPEC-002 / ACCEPTANCE-002; parte estructural de SPEC-033 / ACCEPTANCE-033; CON-013; ADR-0011.
 
-**Gate de salida R3:** ACCEPTANCE-002 aprobada y criterios estructurales de ACCEPTANCE-033 demostrados sin importar todavía saldos productivos.
+**Gate de salida propio de R3:** el padrón, su ciclo de vida y la importación estructural están verificados con autorización backend, aislamiento API/EF/RLS, auditoría, aprobación e idempotencia. `ACCEPTANCE-002` conserva evaluación acumulativa: los efectos económicos de `AC-002-09` y `AC-002-11` se demuestran en R4 y no bloquean su inicio, pero impiden declarar `ACCEPTANCE-002` completamente aprobada hasta contar con esa evidencia. Para `ACCEPTANCE-033`, R3 demuestra `AC-033-01` y `AC-033-08`–`14` sobre datos deportivos; la migración financiera permanece asignada a R4–R7. Véase `R3_GATE_CORRECTION.md`.
 
 ### R4 — Cuotas, beneficios y política comercial
 
@@ -257,7 +257,7 @@ La paralelización no permite integrar una capacidad si su dependencia todavía 
 | SPEC / ACCEPTANCE | Incremento primario | Evidencia de aceptación esperada |
 |---|---|---|
 | 001 | R2, con evidencia acumulativa en R3–R6 | aislamiento, roles, sesiones y auditoría por ámbito en R2; efectos sobre padrón, cuotas y pagos en sus incrementos propietarios |
-| 002 | R3 | ciclo de jugador, inscripción y categoría |
+| 002 | R3, con evidencia económica acumulativa en R4 | ciclo de jugador, inscripción y categoría en R3; efectos sobre cuotas de cambios de categoría y bajas en R4 |
 | 003 | R4 | cálculo, generación, beneficio y mora |
 | 004 | R5 | pago externo y aplicación a cuota |
 | 005–007 | R4 | política, ajustes, gracia, contratos y renovaciones |

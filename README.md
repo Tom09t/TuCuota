@@ -8,7 +8,8 @@ SaaS multiclub de cuotas deportivas, con piloto inicial previsto para Obras Futs
 - R0 cerrado y H1 autorizado.
 - R1 cerrado oficialmente en `main` mediante el PR #12.
 - El alcance propio de R2 está verificado; su cierre y la descomposición de evidencia acumulativa se documentan en `docs/r2/R2_CLOSURE.md`.
-- R3 es el siguiente incremento habilitado. Debe iniciarse en una rama y un chat nuevos, partiendo de `main` después de fusionar la corrección del gate de R2.
+- El alcance propio de R3 está verificado; su cierre y la distribución de evidencia económica acumulativa se documentan en `docs/r3/R3_CLOSURE.md` y `docs/roadmap/R3_GATE_CORRECTION.md`.
+- R4 es el siguiente incremento habilitado. Debe iniciarse desde `main` después de fusionar el cierre de R3 y requiere aprobación explícita de su primer corte.
 - Producción, infraestructura productiva, datos reales, credenciales financieras y dinero real permanecen prohibidos.
 
 El repositorio contiene la solución .NET 10, API y Worker, módulos, frontend React/TypeScript, PostgreSQL, migraciones, pruebas y documentación normativa.
@@ -40,7 +41,7 @@ No existen credenciales predeterminadas. No usar datos ni secretos reales.
 - `docs/specifications/` y `docs/acceptance/`: comportamiento normativo derivado.
 - `docs/architecture/`: ADR y cierre técnico.
 - `docs/roadmap/`: autorización H1 y orden de incrementos.
-- `docs/r0/`, `docs/r1/` y `docs/r2/`: decisiones y evidencia por incremento.
+- `docs/r0/`, `docs/r1/`, `docs/r2/` y `docs/r3/`: decisiones y evidencia por incremento.
 - `src/`, `tests/` y `frontend/`: implementación y verificaciones.
 
 ## Precedencia
