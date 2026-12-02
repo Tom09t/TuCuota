@@ -18,6 +18,7 @@
     <ProjectReference Include="..\TuCuota.BuildingBlocks\TuCuota.BuildingBlocks.csproj" />
     <ProjectReference Include="..\Modules\TuCuota.Modules.Access\TuCuota.Modules.Access.csproj" />
     <ProjectReference Include="..\Modules\TuCuota.Modules.Billing\TuCuota.Modules.Billing.csproj" />
+    <ProjectReference Include="..\Modules\TuCuota.Modules.Commercial\TuCuota.Modules.Commercial.csproj" />
     <ProjectReference Include="..\Modules\TuCuota.Modules.Sports\TuCuota.Modules.Sports.csproj" />
   </ItemGroup>
 </Project>

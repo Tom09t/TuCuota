@@ -25,6 +25,11 @@ export interface AssignBenefitRequest {
   endPeriod: string | null;
 }
 
+export interface AuthorizeContinuityRequest {
+  until: string;
+  expectedVersion: number;
+}
+
 export interface BenefitConflictResponse {
   code: string;
   message: string;
@@ -66,6 +71,11 @@ export interface BillingConfigurationResponse {
   updatedAt: string;
 }
 
+export interface CancelContractVersionRequest {
+  reason: string;
+  expectedVersion: number;
+}
+
 export interface CategoryPriceResponse {
   id: string;
   categoryId: string;
@@ -73,6 +83,16 @@ export interface CategoryPriceResponse {
   currency: string;
   effectiveFrom: string;
   createdAt: string;
+}
+
+export interface ChangeContractConditionsRequest {
+  conditions: ContractConditionsDto;
+  expectedVersion: number;
+}
+
+export interface ChangeContractGraceRequest {
+  graceEndMonth: string | null;
+  expectedVersion: number;
 }
 
 export interface ChangeEnrollmentCategoryRequest {
@@ -117,9 +137,82 @@ export interface ClubStatusRequest {
   reason: string;
 }
 
+export interface CommercialAlertResponse {
+  id: string;
+  clubId: string;
+  disciplineId: string | null;
+  contractId: string;
+  kind: string;
+  targetDate: string;
+  thresholdDays: number;
+  responsibleName: string;
+  createdAt: string;
+}
+
+export interface CommercialContractResponse {
+  id: string;
+  clubId: string;
+  disciplineId: string | null;
+  responsibleName: string;
+  graceEndMonth: string | null;
+  continuityUntil: string | null;
+  expiryDate: string | null;
+  currentVersionId: string | null;
+  version: number;
+  versions: ContractVersionResponse[];
+}
+
+export interface ConfirmContractVersionRequest {
+  expectedVersion: number;
+}
+
+export interface ContractChangeResponse {
+  id: string;
+  contractVersionId: string | null;
+  kind: string;
+  previousValues: string | null;
+  newValues: string;
+  reason: string | null;
+  changedBy: string;
+  changedAt: string;
+}
+
+export interface ContractConditionsDto {
+  minimumPayments: number;
+  penaltyMode: string;
+  penaltyAmount: number;
+}
+
+export interface ContractVersionResponse {
+  id: string;
+  number: number;
+  status: string;
+  startMonth: string;
+  endDate: string | null;
+  minimumPayments: number;
+  penaltyMode: string;
+  penaltyAmount: number;
+  copiedFromVersionId: string | null;
+  cancellationReason: string | null;
+  confirmedBy: string | null;
+  confirmedAt: string | null;
+  cancelledBy: string | null;
+  cancelledAt: string | null;
+  version: number;
+}
+
 export interface CreateClubRequest {
   name: string;
   slug: string;
+}
+
+export interface CreateCommercialContractRequest {
+  disciplineId: string | null;
+  responsibleName: string;
+  startMonth: string;
+  endDate: string | null;
+  conditions: ContractConditionsDto;
+  graceEndMonth: string | null;
 }
 
 export interface CreateDisciplineRequest {
@@ -190,6 +283,13 @@ export interface DisciplineResponse {
 
 export interface DisciplineStatusRequest {
   reason: string;
+}
+
+export interface EditContractVersionRequest {
+  startMonth: string;
+  endDate: string | null;
+  conditions: ContractConditionsDto;
+  expectedVersion: number;
 }
 
 export interface EndBenefitRequest {
@@ -890,6 +990,72 @@ export async function endEnrollmentBenefitAsSuperadministrator(clubId: string, d
   const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/benefits/${benefitId}/end`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`EndEnrollmentBenefitAsSuperadministrator failed with HTTP ${response.status}.`);
   return response.json() as Promise<BenefitResponse>;
+}
+
+export async function listCommercialContracts(clubId: string, baseUrl = '', init?: RequestInit): Promise<CommercialContractResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/commercial/contracts`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListCommercialContracts failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CommercialContractResponse[]>;
+}
+
+export async function createCommercialContract(clubId: string, body: CreateCommercialContractRequest, baseUrl = '', init?: RequestInit): Promise<CommercialContractResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/commercial/contracts`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateCommercialContract failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CommercialContractResponse>;
+}
+
+export async function changeCommercialContractConditions(clubId: string, contractId: string, body: ChangeContractConditionsRequest, baseUrl = '', init?: RequestInit): Promise<CommercialContractResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/commercial/contracts/${contractId}/conditions`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ChangeCommercialContractConditions failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CommercialContractResponse>;
+}
+
+export async function changeCommercialContractGrace(clubId: string, contractId: string, body: ChangeContractGraceRequest, baseUrl = '', init?: RequestInit): Promise<CommercialContractResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/commercial/contracts/${contractId}/grace`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ChangeCommercialContractGrace failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CommercialContractResponse>;
+}
+
+export async function authorizeCommercialContractContinuity(clubId: string, contractId: string, body: AuthorizeContinuityRequest, baseUrl = '', init?: RequestInit): Promise<CommercialContractResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/commercial/contracts/${contractId}/continuity`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`AuthorizeCommercialContractContinuity failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CommercialContractResponse>;
+}
+
+export async function startCommercialContractRenewal(clubId: string, contractId: string, baseUrl = '', init?: RequestInit): Promise<CommercialContractResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/commercial/contracts/${contractId}/renewals`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`StartCommercialContractRenewal failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CommercialContractResponse>;
+}
+
+export async function editCommercialContractVersion(clubId: string, contractId: string, versionId: string, body: EditContractVersionRequest, baseUrl = '', init?: RequestInit): Promise<CommercialContractResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/commercial/contracts/${contractId}/versions/${versionId}`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`EditCommercialContractVersion failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CommercialContractResponse>;
+}
+
+export async function confirmCommercialContractVersion(clubId: string, contractId: string, versionId: string, body: ConfirmContractVersionRequest, baseUrl = '', init?: RequestInit): Promise<CommercialContractResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/commercial/contracts/${contractId}/versions/${versionId}/confirm`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ConfirmCommercialContractVersion failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CommercialContractResponse>;
+}
+
+export async function cancelCommercialContractVersion(clubId: string, contractId: string, versionId: string, body: CancelContractVersionRequest, baseUrl = '', init?: RequestInit): Promise<CommercialContractResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/commercial/contracts/${contractId}/versions/${versionId}/cancel`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CancelCommercialContractVersion failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CommercialContractResponse>;
+}
+
+export async function listCommercialContractChanges(clubId: string, contractId: string, baseUrl = '', init?: RequestInit): Promise<ContractChangeResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/commercial/contracts/${contractId}/changes`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListCommercialContractChanges failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ContractChangeResponse[]>;
+}
+
+export async function listCommercialAlerts(clubId: string, baseUrl = '', init?: RequestInit): Promise<CommercialAlertResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/commercial/alerts`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListCommercialAlerts failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CommercialAlertResponse[]>;
 }
 
 export async function listClubs(baseUrl = '', init?: RequestInit): Promise<ClubResponse[]> {

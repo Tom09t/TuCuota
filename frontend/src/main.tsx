@@ -1,6 +1,7 @@
 import { FormEvent, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
+import { cancelCommercialContractVersion, ClubResponse, confirmCommercialContractVersion, createCommercialContract, listCommercialAlerts, listCommercialContracts, startCommercialContractRenewal } from './api/generated';
 import { assignEnrollmentBenefit, BenefitResponse, createScholarshipType, listEnrollmentBenefits, listFeeAmountsDue, listLateChargePolicyVersions, listScholarshipTypes, replaceEnrollmentBenefit, updateLateChargePolicy } from './api/generated';
 import { changePlayerEnrollmentCategory, confirmSportsImport, createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createOccasionalParticipation, createPlayerEnrollment, createSportsCategory, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getBillingConfiguration, getCurrentDiscipline, getSportsImportBatch, getTenantClubIdentity, listCategoryPrices, listClubDisciplines, listClubs, listDisciplineAdministrators, listFeeGenerationRuns, listFees, listOccasionalParticipations, listPlayerEnrollments, listSportsCategories, listSportsImportBatches, listTenantDelegates, listTenantDisciplines, previewSportsImport, reactivateClub, requestPasswordRecovery, resetPassword, SportsImportBatchResponse, updateBillingConfiguration, updateCategoryPrice, updatePlayerEnrollmentStatus, updatePlayerProfile, updateSportsCategoryStatus, updateSportsImportRowExclusion, updateTenantClubIdentity } from './api/generated';
 import './styles.css';
@@ -118,6 +119,41 @@ function BillingBenefits({ canWrite }: { canWrite: boolean }) {
   </section>;
 }
 
+const penaltyLabels: Record<string, string> = { FixedMonthly: 'Cargo fijo mensual', PerMissingPayment: 'Por pago faltante' };
+
+function CommercialCenter({ clubs }: { clubs: ClubResponse[] }) {
+  const [clubId, setClubId] = useState(''); const [responsible, setResponsible] = useState(''); const [startMonth, setStartMonth] = useState(currentMonth());
+  const [endDate, setEndDate] = useState(''); const [minimum, setMinimum] = useState(0); const [penaltyMode, setPenaltyMode] = useState('FixedMonthly');
+  const [penaltyAmount, setPenaltyAmount] = useState(''); const [graceEnd, setGraceEnd] = useState(''); const [cancelReason, setCancelReason] = useState('');
+  const contracts = useQuery({ queryKey: ['commercial-contracts', clubId], queryFn: () => listCommercialContracts(clubId, '', credentials), enabled: clubId !== '' });
+  const alerts = useQuery({ queryKey: ['commercial-alerts', clubId], queryFn: () => listCommercialAlerts(clubId, '', credentials), enabled: clubId !== '' });
+  const refresh = () => { queryClient.invalidateQueries({ queryKey: ['commercial-contracts', clubId] }); queryClient.invalidateQueries({ queryKey: ['commercial-alerts', clubId] }); };
+  const headers = async () => ({ ...credentials, headers: await csrfHeaders() });
+  const create = useMutation({ mutationFn: async () => createCommercialContract(clubId, { disciplineId: null, responsibleName: responsible, startMonth, endDate: endDate || null,
+    conditions: { minimumPayments: minimum, penaltyMode, penaltyAmount: Number(penaltyAmount) }, graceEndMonth: graceEnd ? `${graceEnd}-01` : null }, '', await headers()), onSuccess: refresh });
+  const renew = useMutation({ mutationFn: async (contractId: string) => startCommercialContractRenewal(clubId, contractId, '', await headers()), onSuccess: refresh });
+  const confirm = useMutation({ mutationFn: async ({ contractId, versionId, version }: { contractId: string; versionId: string; version: number }) => confirmCommercialContractVersion(clubId, contractId, versionId, { expectedVersion: version }, '', await headers()), onSuccess: refresh });
+  const cancel = useMutation({ mutationFn: async ({ contractId, versionId, version }: { contractId: string; versionId: string; version: number }) => cancelCommercialContractVersion(clubId, contractId, versionId, { reason: cancelReason, expectedVersion: version }, '', await headers()), onSuccess: refresh });
+  const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
+  return <section aria-labelledby="commercial-title"><h2 id="commercial-title">Centro comercial</h2><p>Contratos, renovaciones y alertas informativas. Ninguna alerta suspende ni modifica contratos.</p>
+    <label>Club<select value={clubId} onChange={event => setClubId(event.target.value)}><option value="">Seleccionar</option>{clubs.map(club => <option key={club.id} value={club.id}>{club.name}</option>)}</select></label>
+    {clubId && <><h3>Alertas activas</h3><ul>{alerts.data?.map(item => <li key={item.id}><strong>{item.responsibleName}</strong><span>{item.kind === 'ContinuityExpiry' ? 'Continuidad' : 'Contrato'} vence {item.targetDate} · {item.thresholdDays === 0 ? 'vencido' : `${item.thresholdDays} días`}</span></li>)}</ul>
+      <h3>Contrato del club</h3><form onSubmit={submit(() => create.mutate())}><label>Responsable<input required minLength={2} maxLength={200} value={responsible} onChange={event => setResponsible(event.target.value)} /></label>
+        <label>Inicio<input type="month" required value={startMonth.slice(0, 7)} onChange={event => setStartMonth(`${event.target.value}-01`)} /></label><label>Finalización<input type="date" value={endDate} onChange={event => setEndDate(event.target.value)} /></label>
+        <label>Mínimo mensual de pagos<input type="number" min={0} required value={minimum} onChange={event => setMinimum(Number(event.target.value))} /></label>
+        <label>Penalización<select value={penaltyMode} onChange={event => setPenaltyMode(event.target.value)}><option value="FixedMonthly">Cargo fijo mensual</option><option value="PerMissingPayment">Por pago faltante</option></select></label>
+        <label>Importe ARS<input type="number" min={0} step="0.01" required value={penaltyAmount} onChange={event => setPenaltyAmount(event.target.value)} /></label><label>Último mes de gracia<input type="month" value={graceEnd} onChange={event => setGraceEnd(event.target.value)} /></label>
+        <button disabled={create.isPending}>Crear contrato</button></form>
+      <label>Justificación para cancelar una renovación<input minLength={3} maxLength={500} value={cancelReason} onChange={event => setCancelReason(event.target.value)} /></label>
+      <h3>Contratos</h3><ul>{contracts.data?.map(contract => <li key={contract.id}><div><strong>{contract.responsibleName}</strong><span>{contract.expiryDate ? `Vence ${contract.expiryDate}` : 'Sin vencimiento pendiente'}{contract.continuityUntil ? ` · continuidad hasta ${contract.continuityUntil}` : ''}{contract.graceEndMonth ? ` · gracia hasta ${contract.graceEndMonth.slice(0, 7)}` : ''}</span>
+        <ul>{contract.versions.map(version => <li key={version.id}><span>v{version.number} · {version.status}{version.id === contract.currentVersionId ? ' · vigente' : ''} · desde {version.startMonth.slice(0, 7)}{version.endDate ? ` hasta ${version.endDate}` : ''} · mínimo {version.minimumPayments} · {penaltyLabels[version.penaltyMode]} {version.penaltyAmount.toLocaleString('es-AR')}</span>
+          {version.status === 'Draft' && <button onClick={() => confirm.mutate({ contractId: contract.id, versionId: version.id, version: version.version })}>Confirmar</button>}
+          {version.number > 1 && version.status !== 'Cancelled' && version.id !== contract.currentVersionId && <button className="danger" disabled={cancelReason.length < 3} onClick={() => cancel.mutate({ contractId: contract.id, versionId: version.id, version: version.version })}>Cancelar renovación</button>}</li>)}</ul></div>
+        <button className="secondary" onClick={() => renew.mutate(contract.id)}>Iniciar renovación</button></li>)}</ul></>}
+    {(create.isError || renew.isError || confirm.isError || cancel.isError) && <p role="alert">No fue posible completar la operación. Verificá superposición, versión y justificación.</p>}
+  </section>;
+}
+
 function App() {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [clubSlug, setClubSlug] = useState('');
   const [recoveryClub, setRecoveryClub] = useState(''); const [recoveryEmail, setRecoveryEmail] = useState('');
@@ -176,6 +212,7 @@ function App() {
       {isSuperadministrator ? <><section aria-labelledby="club-title"><h2 id="club-title">Clubes</h2><form onSubmit={submit(() => addClub.mutate())} className="club-form">
         <label>Nombre<input required minLength={2} maxLength={200} value={name} onChange={event => setName(event.target.value)} /></label><label>Slug<input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={slug} onChange={event => setSlug(event.target.value.toLowerCase())} /></label><button disabled={addClub.isPending}>Crear club</button></form>
         {addClub.isError && <p role="alert">No fue posible crear el club. Verificá el slug.</p>}<label>Motivo para cambiar el estado<input minLength={3} maxLength={500} value={clubStatusReason} onChange={event => setClubStatusReason(event.target.value)} /></label><ul>{clubs.data?.map(club => <li key={club.id}><div><strong>{club.name}</strong><span>/{club.slug} · {club.isActive ? 'Activo' : 'Inactivo'}</span></div><button className={club.isActive ? 'danger' : 'secondary'} disabled={changeClubStatus.isPending || clubStatusReason.length < 3} onClick={() => changeClubStatus.mutate({ id: club.id, active: club.isActive })}>{club.isActive ? 'Inactivar' : 'Reactivar'}</button></li>)}</ul>{changeClubStatus.isError && <p role="alert">No fue posible cambiar el estado del club.</p>}</section>
+        <CommercialCenter clubs={clubs.data ?? []} />
         <section aria-labelledby="delegate-title"><h2 id="delegate-title">Primer delegado</h2><form onSubmit={submit(() => addDelegate.mutate())}>
           <label>Club<select required value={delegateClub} onChange={event => setDelegateClub(event.target.value)}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label>
           <label>Correo<input type="email" required value={delegateEmail} onChange={event => setDelegateEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={delegatePassword} onChange={event => setDelegatePassword(event.target.value)} /></label><button disabled={addDelegate.isPending}>Crear primer delegado</button>

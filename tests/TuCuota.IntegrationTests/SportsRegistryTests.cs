@@ -141,6 +141,40 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, (await super.GetAsync($"/api/clubs/{club.Id}/disciplines/{Guid.NewGuid()}/billing/benefits", ct)).StatusCode);
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-005;SPEC-007")]
+    [Trait("AC", "AC-005-01;AC-005-02;AC-007-03;AC-007-05")]
+    public async Task OnlySuperadministratorManagesCommercialContracts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory(new MutableTimeProvider(new DateTimeOffset(2026, 12, 15, 15, 0, 0, TimeSpan.Zero)));
+        using var super = Client(factory); await LoginAsync(super, "admin@example.test", Password, null);
+        var club = await CreateClubAsync(super, "Club Comercial", "club-comercial"); await CreateDelegateAsync(super, club.Id, "delegate-commercial@example.test");
+        using var clubDelegate = Client(factory); await LoginAsync(clubDelegate, "delegate-commercial@example.test", Password, "club-comercial");
+        var discipline = await CreateDisciplineAsync(clubDelegate, "Vóley", "voley");
+        var request = new CreateCommercialContractRequest(discipline.Id, "Vóley independiente", new DateOnly(2026, 12, 1), new DateOnly(2027, 6, 30),
+            new ContractConditionsDto(40, "PerMissingPayment", 1500m), new DateOnly(2027, 1, 1));
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(clubDelegate, $"/api/clubs/{club.Id}/commercial/contracts", request)).StatusCode);
+        var created = await PostAsync(super, $"/api/clubs/{club.Id}/commercial/contracts", request);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var contract = (await created.Content.ReadFromJsonAsync<CommercialContractResponse>(ct))!;
+        Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(super, $"/api/clubs/{club.Id}/commercial/contracts", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(super, $"/api/clubs/{club.Id}/commercial/contracts", request with { DisciplineId = Guid.NewGuid() })).StatusCode);
+        var renewal = await PostAsync(super, $"/api/clubs/{club.Id}/commercial/contracts/{contract.Id}/renewals");
+        Assert.Equal(HttpStatusCode.Created, renewal.StatusCode);
+        var draft = (await renewal.Content.ReadFromJsonAsync<CommercialContractResponse>(ct))!.Versions.Single(x => x.Status == "Draft");
+        Assert.Equal(new DateOnly(2027, 7, 1), draft.StartMonth); Assert.Equal(40, draft.MinimumPayments);
+        var edited = await PutAsync(super, $"/api/clubs/{club.Id}/commercial/contracts/{contract.Id}/versions/{draft.Id}",
+            new EditContractVersionRequest(new DateOnly(2027, 6, 1), null, new ContractConditionsDto(60, "FixedMonthly", 90000m), draft.Version));
+        Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
+        var overlapping = (await edited.Content.ReadFromJsonAsync<CommercialContractResponse>(ct))!.Versions.Single(x => x.Id == draft.Id);
+        Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(super, $"/api/clubs/{club.Id}/commercial/contracts/{contract.Id}/versions/{draft.Id}/confirm",
+            new ConfirmContractVersionRequest(overlapping.Version))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await clubDelegate.GetAsync($"/api/clubs/{club.Id}/commercial/contracts", ct)).StatusCode);
+        Assert.Single((await super.GetFromJsonAsync<List<CommercialContractResponse>>($"/api/clubs/{club.Id}/commercial/contracts", ct))!);
+        Assert.NotEmpty((await super.GetFromJsonAsync<List<ContractChangeResponse>>($"/api/clubs/{club.Id}/commercial/contracts/{contract.Id}/changes", ct))!);
+    }
+
     private static BillingGenerationCoordinator Coordinator(IServiceScopeFactory scopes, DateTimeOffset utcNow) =>
         new(scopes, new MutableTimeProvider(utcNow), NullLogger<BillingGenerationCoordinator>.Instance);
 
