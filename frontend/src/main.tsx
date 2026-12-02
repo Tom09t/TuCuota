@@ -1,6 +1,7 @@
 import { FormEvent, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
+import { assignEnrollmentBenefit, BenefitResponse, createScholarshipType, listEnrollmentBenefits, listFeeAmountsDue, listLateChargePolicyVersions, listScholarshipTypes, replaceEnrollmentBenefit, updateLateChargePolicy } from './api/generated';
 import { changePlayerEnrollmentCategory, confirmSportsImport, createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createOccasionalParticipation, createPlayerEnrollment, createSportsCategory, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getBillingConfiguration, getCurrentDiscipline, getSportsImportBatch, getTenantClubIdentity, listCategoryPrices, listClubDisciplines, listClubs, listDisciplineAdministrators, listFeeGenerationRuns, listFees, listOccasionalParticipations, listPlayerEnrollments, listSportsCategories, listSportsImportBatches, listTenantDelegates, listTenantDisciplines, previewSportsImport, reactivateClub, requestPasswordRecovery, resetPassword, SportsImportBatchResponse, updateBillingConfiguration, updateCategoryPrice, updatePlayerEnrollmentStatus, updatePlayerProfile, updateSportsCategoryStatus, updateSportsImportRowExclusion, updateTenantClubIdentity } from './api/generated';
 import './styles.css';
 
@@ -71,6 +72,52 @@ function BillingFoundation({ canWrite }: { canWrite: boolean }) {
   </section>;
 }
 
+function currentMonth() { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`; }
+function nextMonth() { const now = new Date(); const next = new Date(now.getFullYear(), now.getMonth() + 1, 1); return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-01`; }
+const kindLabels: Record<string, string> = { FixedAmount: 'Importe fijo', Percentage: 'Descuento %', Scholarship: 'Beca' };
+
+function BillingBenefits({ canWrite }: { canWrite: boolean }) {
+  const [enabled, setEnabled] = useState(false); const [graceDays, setGraceDays] = useState(0); const [mode, setMode] = useState('Percentage');
+  const [policyValue, setPolicyValue] = useState(''); const [tiers, setTiers] = useState('1:5, 11:10');
+  const [scholarshipName, setScholarshipName] = useState(''); const [scholarshipKind, setScholarshipKind] = useState('Percentage'); const [scholarshipValue, setScholarshipValue] = useState('');
+  const [enrollmentId, setEnrollmentId] = useState(''); const [kind, setKind] = useState('Percentage'); const [value, setValue] = useState(''); const [typeId, setTypeId] = useState('');
+  const [start, setStart] = useState(currentMonth()); const [pendingReplacement, setPendingReplacement] = useState<BenefitResponse | null>(null);
+  const policies = useQuery({ queryKey: ['late-charge-policies'], queryFn: () => listLateChargePolicyVersions('', credentials) });
+  const scholarships = useQuery({ queryKey: ['scholarship-types'], queryFn: () => listScholarshipTypes('', credentials) });
+  const benefits = useQuery({ queryKey: ['benefits'], queryFn: () => listEnrollmentBenefits('', credentials) });
+  const amounts = useQuery({ queryKey: ['fee-amounts-due'], queryFn: () => listFeeAmountsDue('', credentials) });
+  const enrollments = useQuery({ queryKey: ['enrollments'], queryFn: () => listPlayerEnrollments('', credentials), enabled: canWrite });
+  const refresh = () => ['benefits', 'fee-amounts-due', 'fees', 'scholarship-types', 'late-charge-policies'].forEach(key => queryClient.invalidateQueries({ queryKey: [key] }));
+  const benefitBody = () => ({ enrollmentId, kind, value: kind === 'Scholarship' ? null : Number(value), scholarshipTypeId: kind === 'Scholarship' ? typeId : null, startPeriod: start, endPeriod: null });
+  const savePolicy = useMutation({ mutationFn: async () => updateLateChargePolicy({ enabled, graceDays, mode: enabled ? mode : null,
+    fixedAmount: mode === 'Fixed' ? Number(policyValue) : null, percentage: mode === 'Percentage' ? Number(policyValue) : null,
+    tiers: mode === 'Progressive' ? tiers.split(',').map(item => item.split(':')).map(([fromDay, percentage]) => ({ fromDay: Number(fromDay), percentage: Number(percentage) })) : null,
+    expectedNumber: policies.data?.[0]?.number ?? 0 }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: refresh });
+  const saveScholarship = useMutation({ mutationFn: async () => createScholarshipType({ name: scholarshipName, kind: scholarshipKind, value: Number(scholarshipValue) }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setScholarshipName(''); refresh(); } });
+  const assign = useMutation({ mutationFn: async () => assignEnrollmentBenefit(benefitBody(), '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: refresh, onError: async (error: Error) => { if (error.message.includes('409')) { const all = await listEnrollmentBenefits('', credentials); setPendingReplacement(all.find(item => item.enrollmentId === enrollmentId && item.status === 'Active' && (!item.endPeriod || item.endPeriod >= start)) ?? null); } } });
+  const replace = useMutation({ mutationFn: async (current: BenefitResponse) => replaceEnrollmentBenefit(current.id, { replacement: benefitBody(), confirmed: true, expectedVersion: current.version }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setPendingReplacement(null); refresh(); } });
+  const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
+  const describe = (item: BenefitResponse) => `${kindLabels[item.kind] ?? item.kind}${item.value != null ? ` ${item.value}` : ''} · desde ${item.startPeriod}${item.endPeriod ? ` hasta ${item.endPeriod}` : ''}`;
+  return <section aria-labelledby="benefits-title"><h2 id="benefits-title">Beneficios y mora</h2><p>Un beneficio por inscripción y período; el recargo se calcula al consultar y se muestra separado.</p>
+    {canWrite && <><h3>Política de mora</h3><form onSubmit={submit(() => savePolicy.mutate())}><label><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />Mora activa</label><label>Días de gracia<input type="number" min={0} max={365} value={graceDays} onChange={event => setGraceDays(Number(event.target.value))} /></label>
+      {enabled && <><label>Modalidad<select value={mode} onChange={event => setMode(event.target.value)}><option value="Fixed">Fija</option><option value="Percentage">Porcentual</option><option value="Progressive">Progresiva por tramos</option></select></label>
+      {mode === 'Progressive' ? <label>Tramos (día desde vencimiento:%)<input required value={tiers} onChange={event => setTiers(event.target.value)} /></label> : <label>{mode === 'Fixed' ? 'Importe ARS' : 'Porcentaje'}<input type="number" min={0} step="0.01" required value={policyValue} onChange={event => setPolicyValue(event.target.value)} /></label>}</>}
+      <button disabled={savePolicy.isPending}>Guardar nueva versión</button></form><p className="hint">Rige sólo para cuotas generadas después. Progresiva: se aplica el porcentaje del tramo alcanzado, después de la gracia.</p>
+      <h3>Tipos de beca</h3><form onSubmit={submit(() => saveScholarship.mutate())}><label>Nombre<input required minLength={2} maxLength={120} value={scholarshipName} onChange={event => setScholarshipName(event.target.value)} /></label><label>Regla<select value={scholarshipKind} onChange={event => setScholarshipKind(event.target.value)}><option value="Percentage">Descuento %</option><option value="FixedAmount">Importe fijo</option></select></label><label>Valor<input type="number" min={0} step="0.01" required value={scholarshipValue} onChange={event => setScholarshipValue(event.target.value)} /></label><button disabled={saveScholarship.isPending}>Crear beca</button></form>
+      <h3>Asignar beneficio</h3><form onSubmit={submit(() => assign.mutate())}><label>Inscripción<select required value={enrollmentId} onChange={event => setEnrollmentId(event.target.value)}><option value="">Seleccionar</option>{enrollments.data?.filter(item => item.isActive).map(item => <option key={item.enrollmentId} value={item.enrollmentId}>{item.lastName}, {item.firstName} · {item.categoryName}</option>)}</select></label>
+        <label>Modalidad<select value={kind} onChange={event => setKind(event.target.value)}><option value="Percentage">Descuento %</option><option value="FixedAmount">Importe fijo</option><option value="Scholarship">Beca</option></select></label>
+        {kind === 'Scholarship' ? <label>Beca<select required value={typeId} onChange={event => setTypeId(event.target.value)}><option value="">Seleccionar</option>{scholarships.data?.filter(item => item.isActive).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label> : <label>Valor<input type="number" min={0} step="0.01" required value={value} onChange={event => setValue(event.target.value)} /></label>}
+        <label>Aplicar<select value={start} onChange={event => setStart(event.target.value)}><option value={currentMonth()}>A la cuota impaga del mes actual</option><option value={nextMonth()}>Desde el mes siguiente</option></select></label><button disabled={assign.isPending}>Asignar</button></form>
+      {pendingReplacement && <div role="alert"><p>La inscripción ya tiene un beneficio: <strong>{describe(pendingReplacement)}</strong>. El nuevo ({kindLabels[kind]}, desde {start}) lo reemplazará sin superposición.</p><button onClick={() => replace.mutate(pendingReplacement)} disabled={replace.isPending}>Confirmar reemplazo</button><button className="secondary" onClick={() => setPendingReplacement(null)}>Cancelar</button></div>}</>}
+    {(savePolicy.isError || saveScholarship.isError || (assign.isError && !pendingReplacement) || replace.isError) && <p role="alert">No fue posible guardar. Verificá los datos, el período y la versión.</p>}
+    <h3>Becas</h3><ul>{scholarships.data?.map(item => <li key={item.id}><strong>{item.name}</strong><span>{kindLabels[item.currentRule.kind]} {item.currentRule.value} · versión {item.currentRule.number}{item.isActive ? '' : ' · inactiva'}</span></li>)}</ul>
+    <h3>Beneficios asignados</h3><ul>{benefits.data?.map(item => <li key={item.id}><strong>{describe(item)}</strong><span>Inscripción {item.enrollmentId} · {item.status}</span></li>)}</ul>
+    <h3>Importe a pagar hoy</h3><ul>{amounts.data?.map(item => <li key={item.id}><strong>{item.amount.toLocaleString('es-AR')} + recargo {item.lateCharge.toLocaleString('es-AR')} = {item.totalDue.toLocaleString('es-AR')} {item.currency}</strong><span>Período {item.period} · vence {item.dueDate}{item.inGracePeriod ? ' · en gracia' : item.isOverdue ? ` · ${item.daysOverdue} días de atraso` : ''}</span></li>)}</ul>
+    {(benefits.isError || amounts.isError || scholarships.isError || policies.isError) && <p role="alert">No fue posible consultar beneficios o mora.</p>}
+  </section>;
+}
+
 function App() {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [clubSlug, setClubSlug] = useState('');
   const [recoveryClub, setRecoveryClub] = useState(''); const [recoveryEmail, setRecoveryEmail] = useState('');
@@ -125,6 +172,7 @@ function App() {
       <div className="session"><span>{session.data.email} · {session.data.role}{session.data.clubSlug ? ` · /${session.data.clubSlug}` : ''}</span><button className="secondary" onClick={() => logout.mutate()}>Cerrar sesión</button></div>
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <SportsRegistry canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <BillingFoundation canWrite={session.data.role === 'DisciplineAdministrator'} />}
+      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <BillingBenefits canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {isSuperadministrator ? <><section aria-labelledby="club-title"><h2 id="club-title">Clubes</h2><form onSubmit={submit(() => addClub.mutate())} className="club-form">
         <label>Nombre<input required minLength={2} maxLength={200} value={name} onChange={event => setName(event.target.value)} /></label><label>Slug<input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={slug} onChange={event => setSlug(event.target.value.toLowerCase())} /></label><button disabled={addClub.isPending}>Crear club</button></form>
         {addClub.isError && <p role="alert">No fue posible crear el club. Verificá el slug.</p>}<label>Motivo para cambiar el estado<input minLength={3} maxLength={500} value={clubStatusReason} onChange={event => setClubStatusReason(event.target.value)} /></label><ul>{clubs.data?.map(club => <li key={club.id}><div><strong>{club.name}</strong><span>/{club.slug} · {club.isActive ? 'Activo' : 'Inactivo'}</span></div><button className={club.isActive ? 'danger' : 'secondary'} disabled={changeClubStatus.isPending || clubStatusReason.length < 3} onClick={() => changeClubStatus.mutate({ id: club.id, active: club.isActive })}>{club.isActive ? 'Inactivar' : 'Reactivar'}</button></li>)}</ul>{changeClubStatus.isError && <p role="alert">No fue posible cambiar el estado del club.</p>}</section>

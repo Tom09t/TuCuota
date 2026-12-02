@@ -92,6 +92,55 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         Assert.Equal(3, (await clubDelegate.GetFromJsonAsync<List<FeeGenerationRunResponse>>("/api/billing/generation-runs", TestContext.Current.CancellationToken))!.Count);
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-003")]
+    [Trait("AC", "AC-003-02;AC-003-03;AC-003-04;AC-003-14;AC-003-15;AC-003-17;AC-003-18")]
+    public async Task BenefitAndLateChargeApiEnforcesScopeAndRecalculatesCurrentFee()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory(new MutableTimeProvider(new DateTimeOffset(2026, 12, 15, 15, 0, 0, TimeSpan.Zero)));
+        using var super = Client(factory); await LoginAsync(super, "admin@example.test", Password, null);
+        var club = await CreateClubAsync(super, "Club Beneficios", "club-beneficios"); await CreateDelegateAsync(super, club.Id, "delegate-benefits@example.test");
+        using var clubDelegate = Client(factory); await LoginAsync(clubDelegate, "delegate-benefits@example.test", Password, "club-beneficios");
+        var discipline = await CreateDisciplineAsync(clubDelegate, "Hockey", "hockey");
+        await CreateFirstAdminAsync(super, club.Id, discipline.Id, "hockey-benefits@example.test");
+        using var administrator = Client(factory); await LoginAsync(administrator, "hockey-benefits@example.test", Password, "club-beneficios");
+        var category = await CreateCategoryAsync(administrator, "Primera");
+        var enrollment = await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("66777888", "Beca", "Vigente", category.Id));
+        Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(10000m))).StatusCode);
+        var policy = new UpdateLateChargePolicyRequest(true, 2, "Percentage", null, 10m, null, 0);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PutAsync(clubDelegate, "/api/billing/late-charge-policy", policy)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/late-charge-policy", policy)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(administrator, "/api/billing/late-charge-policy", policy)).StatusCode);
+
+        await Coordinator(factory.Services.GetRequiredService<IServiceScopeFactory>(), new DateTimeOffset(2026, 12, 3, 6, 0, 0, TimeSpan.Zero)).ScanAsync(ct);
+        var due = Assert.Single((await clubDelegate.GetFromJsonAsync<List<FeeAmountDueResponse>>("/api/billing/fees/amount-due?asOf=2026-12-12", ct))!);
+        Assert.True(due.InGracePeriod); Assert.Equal(0m, due.LateCharge);
+        due = Assert.Single((await administrator.GetFromJsonAsync<List<FeeAmountDueResponse>>("/api/billing/fees/amount-due", ct))!);
+        Assert.Equal(5, due.DaysOverdue); Assert.Equal(1000m, due.LateCharge); Assert.Equal(11000m, due.TotalDue);
+
+        var benefit = new AssignBenefitRequest(enrollment.EnrollmentId, "Percentage", 50m, null, new DateOnly(2026, 12, 1), null);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(clubDelegate, "/api/billing/benefits", benefit)).StatusCode);
+        var created = await PostAsync(administrator, "/api/billing/benefits", benefit);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var mutation = (await created.Content.ReadFromJsonAsync<BenefitMutationResponse>(ct))!;
+        Assert.Equal(5000m, mutation.CurrentFeeAdjustment!.NewAmount); Assert.Equal(500m, mutation.CurrentFeeAdjustment.NewLateCharge);
+        var overlap = await PostAsync(administrator, "/api/billing/benefits", benefit with { Kind = "FixedAmount", Value = 1000m });
+        Assert.Equal(HttpStatusCode.Conflict, overlap.StatusCode);
+        Assert.Equal("benefit_overlap", (await overlap.Content.ReadFromJsonAsync<BenefitConflictResponse>(ct))!.Code);
+        due = Assert.Single((await clubDelegate.GetFromJsonAsync<List<FeeAmountDueResponse>>("/api/billing/fees/amount-due", ct))!);
+        Assert.Equal(5000m, due.Amount); Assert.Equal(500m, due.LateCharge); Assert.Equal(new DateOnly(2026, 12, 10), due.DueDate);
+        Assert.Single((await clubDelegate.GetFromJsonAsync<List<FeeAdjustmentResponse>>($"/api/billing/fees/{due.Id}/adjustments", ct))!);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(clubDelegate, "/api/billing/scholarship-types", new CreateScholarshipTypeRequest("Mérito", "Percentage", 25m))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await PostAsync(administrator, "/api/billing/scholarship-types", new CreateScholarshipTypeRequest("Mérito", "Percentage", 25m))).StatusCode);
+        Assert.Single((await clubDelegate.GetFromJsonAsync<List<ScholarshipTypeResponse>>("/api/billing/scholarship-types", ct))!);
+        Assert.Single((await clubDelegate.GetFromJsonAsync<List<BenefitResponse>>("/api/billing/benefits", ct))!);
+        Assert.Single((await super.GetFromJsonAsync<List<BenefitResponse>>($"/api/clubs/{club.Id}/disciplines/{discipline.Id}/billing/benefits", ct))!);
+        Assert.Equal(HttpStatusCode.NotFound, (await super.GetAsync($"/api/clubs/{club.Id}/disciplines/{Guid.NewGuid()}/billing/benefits", ct)).StatusCode);
+    }
+
     private static BillingGenerationCoordinator Coordinator(IServiceScopeFactory scopes, DateTimeOffset utcNow) =>
         new(scopes, new MutableTimeProvider(utcNow), NullLogger<BillingGenerationCoordinator>.Instance);
 

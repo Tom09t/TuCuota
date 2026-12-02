@@ -16,6 +16,45 @@ export interface AntiforgeryTokenResponse {
   headerName: string;
 }
 
+export interface AssignBenefitRequest {
+  enrollmentId: string;
+  kind: string;
+  value: number | null;
+  scholarshipTypeId: string | null;
+  startPeriod: string;
+  endPeriod: string | null;
+}
+
+export interface BenefitConflictResponse {
+  code: string;
+  message: string;
+  conflicting: string;
+  currentVersion: number | null;
+}
+
+export interface BenefitMutationResponse {
+  benefit: BenefitResponse;
+  replaced: string;
+  currentFeeAdjustment: string;
+}
+
+export interface BenefitResponse {
+  id: string;
+  enrollmentId: string;
+  kind: string;
+  value: number | null;
+  scholarshipTypeId: string | null;
+  scholarshipRuleVersionId: string | null;
+  startPeriod: string;
+  endPeriod: string | null;
+  status: string;
+  replacesBenefitId: string | null;
+  replacedByBenefitId: string | null;
+  createdBy: string;
+  createdAt: string;
+  version: number;
+}
+
 export interface BillingConfigurationResponse {
   id: string;
   clubId: string;
@@ -38,6 +77,18 @@ export interface CategoryPriceResponse {
 
 export interface ChangeEnrollmentCategoryRequest {
   categoryId: string;
+}
+
+export interface ChangeScholarshipRulesRequest {
+  kind: string;
+  value: number;
+  scope: string;
+  expectedVersion: number;
+}
+
+export interface ChangeScholarshipStatusRequest {
+  isActive: boolean;
+  expectedVersion: number;
 }
 
 export interface ClubIdentityResponse {
@@ -102,6 +153,12 @@ export interface CreatePlayerEnrollmentRequest {
   guardianName?: string | null;
 }
 
+export interface CreateScholarshipTypeRequest {
+  name: string;
+  kind: string;
+  value: number;
+}
+
 export interface CreateSportsCategoryRequest {
   name: string;
 }
@@ -133,6 +190,48 @@ export interface DisciplineResponse {
 
 export interface DisciplineStatusRequest {
   reason: string;
+}
+
+export interface EndBenefitRequest {
+  endPeriod: string;
+  expectedVersion: number;
+}
+
+export interface FeeAdjustmentResponse {
+  id: string;
+  feeId: string;
+  previousBenefitId: string | null;
+  benefitId: string | null;
+  previousAmount: number;
+  newAmount: number;
+  previousLateCharge: number;
+  newLateCharge: number;
+  reason: string;
+  changedBy: string;
+  changedAt: string;
+}
+
+export interface FeeAmountDueResponse {
+  id: string;
+  enrollmentId: string;
+  categoryId: string;
+  period: string;
+  dueDate: string;
+  baseAmount: number;
+  amount: number;
+  currency: string;
+  status: string;
+  benefitId: string | null;
+  benefitKind: string | null;
+  benefitValue: number | null;
+  asOf: string;
+  isOverdue: boolean;
+  inGracePeriod: boolean;
+  daysOverdue: number;
+  lateCharge: number;
+  totalDue: number;
+  lateChargePolicy: LateChargePolicySnapshotResponse;
+  version: number;
 }
 
 export interface FeeGenerationRunResponse {
@@ -169,6 +268,32 @@ export interface HttpValidationProblemDetails {
 }
 
 export interface IFormFile {
+}
+
+export interface LateChargePolicyResponse {
+  id: string;
+  number: number;
+  enabled: boolean;
+  graceDays: number;
+  mode: string | null;
+  fixedAmount: number | null;
+  percentage: number | null;
+  tiers: LateChargeTierDto[];
+  createdAt: string;
+}
+
+export interface LateChargePolicySnapshotResponse {
+  enabled: boolean;
+  graceDays: number;
+  mode: string | null;
+  fixedAmount: number | null;
+  percentage: number | null;
+  tiers: LateChargeTierDto[];
+}
+
+export interface LateChargeTierDto {
+  fromDay: number;
+  percentage: number;
 }
 
 export interface LoginRequest {
@@ -212,6 +337,12 @@ export interface PlayerEnrollmentResponse {
   createdAt: string;
 }
 
+export interface ReplaceBenefitRequest {
+  replacement: AssignBenefitRequest;
+  confirmed: boolean;
+  expectedVersion: number;
+}
+
 export interface RequestPasswordRecoveryRequest {
   clubSlug: string;
   email: string;
@@ -221,6 +352,24 @@ export interface ResetPasswordRequest {
   clubSlug: string;
   token: string;
   newPassword: string;
+}
+
+export interface ScholarshipRuleResponse {
+  id: string;
+  number: number;
+  kind: string;
+  value: number;
+  changeScope: string;
+  createdAt: string;
+}
+
+export interface ScholarshipTypeResponse {
+  id: string;
+  name: string;
+  isActive: boolean;
+  version: number;
+  currentRule: ScholarshipRuleResponse;
+  history: ScholarshipRuleResponse[];
 }
 
 export interface SportsCategoryResponse {
@@ -294,6 +443,16 @@ export interface UpdateClubIdentityRequest {
 
 export interface UpdateEnrollmentStatusRequest {
   isActive: boolean;
+}
+
+export interface UpdateLateChargePolicyRequest {
+  enabled: boolean;
+  graceDays: number;
+  mode: string | null;
+  fixedAmount: number | null;
+  percentage: number | null;
+  tiers: LateChargeTierDto[] | null;
+  expectedNumber: number;
 }
 
 export interface UpdatePlayerProfileRequest {
@@ -587,6 +746,150 @@ export async function listFeeGenerationRunsAsSuperadministrator(clubId: string, 
   const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/generation-runs`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ListFeeGenerationRunsAsSuperadministrator failed with HTTP ${response.status}.`);
   return response.json() as Promise<FeeGenerationRunResponse[]>;
+}
+
+export async function listFeeAmountsDue(baseUrl = '', init?: RequestInit): Promise<FeeAmountDueResponse[]> {
+  const response = await fetch(`${baseUrl}/api/billing/fees/amount-due`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListFeeAmountsDue failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FeeAmountDueResponse[]>;
+}
+
+export async function listFeeAdjustments(feeId: string, baseUrl = '', init?: RequestInit): Promise<FeeAdjustmentResponse[]> {
+  const response = await fetch(`${baseUrl}/api/billing/fees/${feeId}/adjustments`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListFeeAdjustments failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FeeAdjustmentResponse[]>;
+}
+
+export async function listLateChargePolicyVersions(baseUrl = '', init?: RequestInit): Promise<LateChargePolicyResponse[]> {
+  const response = await fetch(`${baseUrl}/api/billing/late-charge-policy`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListLateChargePolicyVersions failed with HTTP ${response.status}.`);
+  return response.json() as Promise<LateChargePolicyResponse[]>;
+}
+
+export async function updateLateChargePolicy(body: UpdateLateChargePolicyRequest, baseUrl = '', init?: RequestInit): Promise<LateChargePolicyResponse> {
+  const response = await fetch(`${baseUrl}/api/billing/late-charge-policy`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateLateChargePolicy failed with HTTP ${response.status}.`);
+  return response.json() as Promise<LateChargePolicyResponse>;
+}
+
+export async function listScholarshipTypes(baseUrl = '', init?: RequestInit): Promise<ScholarshipTypeResponse[]> {
+  const response = await fetch(`${baseUrl}/api/billing/scholarship-types`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListScholarshipTypes failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ScholarshipTypeResponse[]>;
+}
+
+export async function createScholarshipType(body: CreateScholarshipTypeRequest, baseUrl = '', init?: RequestInit): Promise<ScholarshipTypeResponse> {
+  const response = await fetch(`${baseUrl}/api/billing/scholarship-types`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateScholarshipType failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ScholarshipTypeResponse>;
+}
+
+export async function changeScholarshipRules(typeId: string, body: ChangeScholarshipRulesRequest, baseUrl = '', init?: RequestInit): Promise<ScholarshipTypeResponse> {
+  const response = await fetch(`${baseUrl}/api/billing/scholarship-types/${typeId}/rules`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ChangeScholarshipRules failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ScholarshipTypeResponse>;
+}
+
+export async function changeScholarshipTypeStatus(typeId: string, body: ChangeScholarshipStatusRequest, baseUrl = '', init?: RequestInit): Promise<ScholarshipTypeResponse> {
+  const response = await fetch(`${baseUrl}/api/billing/scholarship-types/${typeId}/status`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ChangeScholarshipTypeStatus failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ScholarshipTypeResponse>;
+}
+
+export async function listEnrollmentBenefits(baseUrl = '', init?: RequestInit): Promise<BenefitResponse[]> {
+  const response = await fetch(`${baseUrl}/api/billing/benefits`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListEnrollmentBenefits failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BenefitResponse[]>;
+}
+
+export async function assignEnrollmentBenefit(body: AssignBenefitRequest, baseUrl = '', init?: RequestInit): Promise<BenefitMutationResponse> {
+  const response = await fetch(`${baseUrl}/api/billing/benefits`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`AssignEnrollmentBenefit failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BenefitMutationResponse>;
+}
+
+export async function replaceEnrollmentBenefit(benefitId: string, body: ReplaceBenefitRequest, baseUrl = '', init?: RequestInit): Promise<BenefitMutationResponse> {
+  const response = await fetch(`${baseUrl}/api/billing/benefits/${benefitId}/replace`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ReplaceEnrollmentBenefit failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BenefitMutationResponse>;
+}
+
+export async function endEnrollmentBenefit(benefitId: string, body: EndBenefitRequest, baseUrl = '', init?: RequestInit): Promise<BenefitResponse> {
+  const response = await fetch(`${baseUrl}/api/billing/benefits/${benefitId}/end`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`EndEnrollmentBenefit failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BenefitResponse>;
+}
+
+export async function listFeeAmountsDueAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<FeeAmountDueResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/fees/amount-due`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListFeeAmountsDueAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FeeAmountDueResponse[]>;
+}
+
+export async function listFeeAdjustmentsAsSuperadministrator(clubId: string, disciplineId: string, feeId: string, baseUrl = '', init?: RequestInit): Promise<FeeAdjustmentResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/fees/${feeId}/adjustments`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListFeeAdjustmentsAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FeeAdjustmentResponse[]>;
+}
+
+export async function listLateChargePolicyVersionsAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<LateChargePolicyResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/late-charge-policy`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListLateChargePolicyVersionsAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<LateChargePolicyResponse[]>;
+}
+
+export async function updateLateChargePolicyAsSuperadministrator(clubId: string, disciplineId: string, body: UpdateLateChargePolicyRequest, baseUrl = '', init?: RequestInit): Promise<LateChargePolicyResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/late-charge-policy`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateLateChargePolicyAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<LateChargePolicyResponse>;
+}
+
+export async function listScholarshipTypesAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<ScholarshipTypeResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/scholarship-types`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListScholarshipTypesAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ScholarshipTypeResponse[]>;
+}
+
+export async function createScholarshipTypeAsSuperadministrator(clubId: string, disciplineId: string, body: CreateScholarshipTypeRequest, baseUrl = '', init?: RequestInit): Promise<ScholarshipTypeResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/scholarship-types`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateScholarshipTypeAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ScholarshipTypeResponse>;
+}
+
+export async function changeScholarshipRulesAsSuperadministrator(clubId: string, disciplineId: string, typeId: string, body: ChangeScholarshipRulesRequest, baseUrl = '', init?: RequestInit): Promise<ScholarshipTypeResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/scholarship-types/${typeId}/rules`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ChangeScholarshipRulesAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ScholarshipTypeResponse>;
+}
+
+export async function changeScholarshipTypeStatusAsSuperadministrator(clubId: string, disciplineId: string, typeId: string, body: ChangeScholarshipStatusRequest, baseUrl = '', init?: RequestInit): Promise<ScholarshipTypeResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/scholarship-types/${typeId}/status`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ChangeScholarshipTypeStatusAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ScholarshipTypeResponse>;
+}
+
+export async function listEnrollmentBenefitsAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<BenefitResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/benefits`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListEnrollmentBenefitsAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BenefitResponse[]>;
+}
+
+export async function assignEnrollmentBenefitAsSuperadministrator(clubId: string, disciplineId: string, body: AssignBenefitRequest, baseUrl = '', init?: RequestInit): Promise<BenefitMutationResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/benefits`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`AssignEnrollmentBenefitAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BenefitMutationResponse>;
+}
+
+export async function replaceEnrollmentBenefitAsSuperadministrator(clubId: string, disciplineId: string, benefitId: string, body: ReplaceBenefitRequest, baseUrl = '', init?: RequestInit): Promise<BenefitMutationResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/benefits/${benefitId}/replace`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ReplaceEnrollmentBenefitAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BenefitMutationResponse>;
+}
+
+export async function endEnrollmentBenefitAsSuperadministrator(clubId: string, disciplineId: string, benefitId: string, body: EndBenefitRequest, baseUrl = '', init?: RequestInit): Promise<BenefitResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/benefits/${benefitId}/end`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`EndEnrollmentBenefitAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BenefitResponse>;
 }
 
 export async function listClubs(baseUrl = '', init?: RequestInit): Promise<ClubResponse[]> {

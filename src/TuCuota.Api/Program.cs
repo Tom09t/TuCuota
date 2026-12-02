@@ -125,6 +125,7 @@ app.UseRateLimiter();
 app.MapOpenApi().AllowAnonymous();
 app.MapSportsEndpoints();
 app.MapBillingEndpoints();
+app.MapBenefitEndpoints();
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
     Predicate = _ => false,
