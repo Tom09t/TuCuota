@@ -124,6 +124,9 @@ export interface HttpValidationProblemDetails {
   errors?: string;
 }
 
+export interface IFormFile {
+}
+
 export interface LoginRequest {
   email: string;
   password: string;
@@ -184,6 +187,34 @@ export interface SportsCategoryResponse {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SportsImportBatchResponse {
+  id: string;
+  originalFileName: string;
+  fileHash: string;
+  totalRows: number;
+  validRows: number;
+  duplicateRows: number;
+  errorRows: number;
+  uploadedBy: string;
+  createdAt: string;
+  rows: SportsImportRowResponse[];
+}
+
+export interface SportsImportRowResponse {
+  rowNumber: number;
+  classification: string;
+  errorCode: string | null;
+  dni: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  categoryName: string | null;
+  categoryId: string | null;
+  birthDate: string | null;
+  phone: string | null;
+  email: string | null;
+  guardianName: string | null;
 }
 
 export interface SystemStatusResponse {
@@ -279,6 +310,26 @@ export async function createOccasionalParticipationAsSuperadministrator(clubId: 
   const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/sports/enrollments/${enrollmentId}/occasional-participations`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`CreateOccasionalParticipationAsSuperadministrator failed with HTTP ${response.status}.`);
   return response.json() as Promise<OccasionalParticipationResponse>;
+}
+
+export async function listSportsImportBatches(baseUrl = '', init?: RequestInit): Promise<SportsImportBatchResponse[]> {
+  const response = await fetch(`${baseUrl}/api/sports/imports`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListSportsImportBatches failed with HTTP ${response.status}.`);
+  return response.json() as Promise<SportsImportBatchResponse[]>;
+}
+
+export async function getSportsImportBatch(batchId: string, baseUrl = '', init?: RequestInit): Promise<SportsImportBatchResponse> {
+  const response = await fetch(`${baseUrl}/api/sports/imports/${batchId}`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetSportsImportBatch failed with HTTP ${response.status}.`);
+  return response.json() as Promise<SportsImportBatchResponse>;
+}
+
+export async function previewSportsImport(file: File, baseUrl = '', init?: RequestInit): Promise<SportsImportBatchResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await fetch(`${baseUrl}/api/sports/imports/preview`, { ...init, method: 'POST', body: form, headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`PreviewSportsImport failed with HTTP ${response.status}.`);
+  return response.json() as Promise<SportsImportBatchResponse>;
 }
 
 export async function listSportsCategories(baseUrl = '', init?: RequestInit): Promise<SportsCategoryResponse[]> {

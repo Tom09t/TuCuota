@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using TuCuota.BuildingBlocks.Tenancy;
 using TuCuota.Modules.Sports.Auditing;
+using TuCuota.Modules.Sports.Importing;
 using TuCuota.Modules.Sports.Registry;
 
 namespace TuCuota.Modules.Sports.Persistence;
@@ -13,6 +14,8 @@ public sealed class SportsDbContext(DbContextOptions<SportsDbContext> options, T
     public DbSet<Enrollment> Enrollments => Set<Enrollment>();
     public DbSet<CategoryChange> CategoryChanges => Set<CategoryChange>();
     public DbSet<OccasionalParticipation> OccasionalParticipations => Set<OccasionalParticipation>();
+    public DbSet<SportsImportBatch> ImportBatches => Set<SportsImportBatch>();
+    public DbSet<SportsImportRow> ImportRows => Set<SportsImportRow>();
     public DbSet<SportsAuditEvent> AuditEvents => Set<SportsAuditEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -78,6 +81,31 @@ public sealed class SportsDbContext(DbContextOptions<SportsDbContext> options, T
             entity.HasIndex(item => new { item.ClubId, item.DisciplineId, item.EnrollmentId, item.ParticipationDate });
             entity.HasOne<Enrollment>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.EnrollmentId })
                 .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<SportsCategory>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.CategoryId })
+                .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
+            entity.HasQueryFilter("Discipline", item => tenant.DisciplineId == null || item.DisciplineId == tenant.DisciplineId);
+        });
+        modelBuilder.Entity<SportsImportBatch>(entity =>
+        {
+            entity.ToTable("import_batches", table => table.HasCheckConstraint("ck_import_batches_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
+            entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever();
+            entity.Property(item => item.FileHash).HasMaxLength(64); entity.Property(item => item.OriginalFileName).HasMaxLength(255); entity.Property(item => item.UploadedBy).HasMaxLength(200);
+            entity.HasAlternateKey(item => new { item.ClubId, item.DisciplineId, item.Id });
+            entity.HasIndex(item => new { item.ClubId, item.DisciplineId, item.FileHash }).IsUnique();
+            entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
+            entity.HasQueryFilter("Discipline", item => tenant.DisciplineId == null || item.DisciplineId == tenant.DisciplineId);
+        });
+        modelBuilder.Entity<SportsImportRow>(entity =>
+        {
+            entity.ToTable("import_rows", table => table.HasCheckConstraint("ck_import_rows_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
+            entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever();
+            entity.Property(item => item.Classification).HasMaxLength(20); entity.Property(item => item.ErrorCode).HasMaxLength(100);
+            entity.Property(item => item.NormalizedDni).HasMaxLength(32); entity.Property(item => item.FirstName).HasMaxLength(200); entity.Property(item => item.LastName).HasMaxLength(200); entity.Property(item => item.CategoryName).HasMaxLength(200);
+            entity.Property(item => item.Phone).HasMaxLength(100); entity.Property(item => item.Email).HasMaxLength(320); entity.Property(item => item.GuardianName).HasMaxLength(200);
+            entity.HasIndex(item => new { item.ClubId, item.DisciplineId, item.BatchId, item.RowNumber }).IsUnique();
+            entity.HasOne<SportsImportBatch>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.BatchId })
+                .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<SportsCategory>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.CategoryId })
                 .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
