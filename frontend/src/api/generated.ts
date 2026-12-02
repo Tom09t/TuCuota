@@ -16,6 +16,26 @@ export interface AntiforgeryTokenResponse {
   headerName: string;
 }
 
+export interface BillingConfigurationResponse {
+  id: string;
+  clubId: string;
+  disciplineId: string;
+  generationDay: number;
+  dueDay: number;
+  timeZoneId: string;
+  version: number;
+  updatedAt: string;
+}
+
+export interface CategoryPriceResponse {
+  id: string;
+  categoryId: string;
+  amount: number;
+  currency: string;
+  effectiveFrom: string;
+  createdAt: string;
+}
+
 export interface ChangeEnrollmentCategoryRequest {
   categoryId: string;
 }
@@ -113,6 +133,30 @@ export interface DisciplineResponse {
 
 export interface DisciplineStatusRequest {
   reason: string;
+}
+
+export interface FeeGenerationRunResponse {
+  id: string;
+  period: string;
+  status: string;
+  scheduledAt: string;
+  startedAt: string;
+  completedAt: string | null;
+  generatedCount: number;
+  errorCode: string | null;
+}
+
+export interface FeeResponse {
+  id: string;
+  enrollmentId: string;
+  categoryId: string;
+  period: string;
+  dueDate: string;
+  baseAmount: number;
+  amount: number;
+  currency: string;
+  status: string;
+  createdAt: string;
 }
 
 export interface HttpValidationProblemDetails {
@@ -228,6 +272,16 @@ export interface SystemStatusResponse {
   service: string;
   status: string;
   persistence: string;
+}
+
+export interface UpdateBillingConfigurationRequest {
+  generationDay: number;
+  dueDay: number;
+  expectedVersion: number;
+}
+
+export interface UpdateCategoryPriceRequest {
+  amount: number;
 }
 
 export interface UpdateClubIdentityRequest {
@@ -455,6 +509,84 @@ export async function getPublicClubIdentity(slug: string, baseUrl = '', init?: R
   const response = await fetch(`${baseUrl}/api/public/clubs/${slug}/identity`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetPublicClubIdentity failed with HTTP ${response.status}.`);
   return response.json() as Promise<ClubIdentityResponse>;
+}
+
+export async function getBillingConfiguration(baseUrl = '', init?: RequestInit): Promise<BillingConfigurationResponse> {
+  const response = await fetch(`${baseUrl}/api/billing/configuration`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetBillingConfiguration failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BillingConfigurationResponse>;
+}
+
+export async function updateBillingConfiguration(body: UpdateBillingConfigurationRequest, baseUrl = '', init?: RequestInit): Promise<BillingConfigurationResponse> {
+  const response = await fetch(`${baseUrl}/api/billing/configuration`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateBillingConfiguration failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BillingConfigurationResponse>;
+}
+
+export async function listBillingConfigurations(baseUrl = '', init?: RequestInit): Promise<BillingConfigurationResponse[]> {
+  const response = await fetch(`${baseUrl}/api/billing/configurations`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListBillingConfigurations failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BillingConfigurationResponse[]>;
+}
+
+export async function listCategoryPrices(baseUrl = '', init?: RequestInit): Promise<CategoryPriceResponse[]> {
+  const response = await fetch(`${baseUrl}/api/billing/category-prices`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListCategoryPrices failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CategoryPriceResponse[]>;
+}
+
+export async function updateCategoryPrice(categoryId: string, body: UpdateCategoryPriceRequest, baseUrl = '', init?: RequestInit): Promise<CategoryPriceResponse> {
+  const response = await fetch(`${baseUrl}/api/billing/categories/${categoryId}/price`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateCategoryPrice failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CategoryPriceResponse>;
+}
+
+export async function listFees(baseUrl = '', init?: RequestInit): Promise<FeeResponse[]> {
+  const response = await fetch(`${baseUrl}/api/billing/fees`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListFees failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FeeResponse[]>;
+}
+
+export async function listFeeGenerationRuns(baseUrl = '', init?: RequestInit): Promise<FeeGenerationRunResponse[]> {
+  const response = await fetch(`${baseUrl}/api/billing/generation-runs`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListFeeGenerationRuns failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FeeGenerationRunResponse[]>;
+}
+
+export async function getBillingConfigurationAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<BillingConfigurationResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/configuration`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetBillingConfigurationAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BillingConfigurationResponse>;
+}
+
+export async function updateBillingConfigurationAsSuperadministrator(clubId: string, disciplineId: string, body: UpdateBillingConfigurationRequest, baseUrl = '', init?: RequestInit): Promise<BillingConfigurationResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/configuration`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateBillingConfigurationAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<BillingConfigurationResponse>;
+}
+
+export async function listCategoryPricesAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<CategoryPriceResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/category-prices`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListCategoryPricesAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CategoryPriceResponse[]>;
+}
+
+export async function updateCategoryPriceAsSuperadministrator(clubId: string, disciplineId: string, categoryId: string, body: UpdateCategoryPriceRequest, baseUrl = '', init?: RequestInit): Promise<CategoryPriceResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/categories/${categoryId}/price`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateCategoryPriceAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<CategoryPriceResponse>;
+}
+
+export async function listFeesAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<FeeResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/fees`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListFeesAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FeeResponse[]>;
+}
+
+export async function listFeeGenerationRunsAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<FeeGenerationRunResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/billing/generation-runs`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListFeeGenerationRunsAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FeeGenerationRunResponse[]>;
 }
 
 export async function listClubs(baseUrl = '', init?: RequestInit): Promise<ClubResponse[]> {

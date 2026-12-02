@@ -516,6 +516,24 @@
           "OpenTelemetry.Api": "1.21.0"
         }
       },
+      "Quartz": {
+        "type": "Transitive",
+        "resolved": "3.22.10",
+        "contentHash": "MDe5dmnZtQQf6HCYqW6vGSRjdKKWLp8oq6Xw+5fZZDRp7Xgf7UGMzjCLzB5055BIwrIlj8rWp61A4JYSY9meIQ==",
+        "dependencies": {
+          "Microsoft.Extensions.Logging.Abstractions": "2.1.1"
+        }
+      },
+      "Quartz.Extensions.DependencyInjection": {
+        "type": "Transitive",
+        "resolved": "3.22.10",
+        "contentHash": "vsPyQSTlVIyOURE/bo3Rv8ekPyJZxJ8KSCsWfRVPdLlLSTJAZiE8tljWI6S2xPLJIgDH3cz/17qf3Wu3VuJ+RQ==",
+        "dependencies": {
+          "Microsoft.Extensions.Configuration.Abstractions": "10.0.0",
+          "Microsoft.Extensions.Options": "10.0.0",
+          "Quartz": "3.22.10"
+        }
+      },
       "SharpZipLib": {
         "type": "Transitive",
         "resolved": "1.4.2",
@@ -626,6 +644,7 @@
           "OpenTelemetry.Instrumentation.AspNetCore": "[1.21.0, )",
           "TuCuota.BuildingBlocks": "[1.0.0, )",
           "TuCuota.Modules.Access": "[1.0.0, )",
+          "TuCuota.Modules.Billing": "[1.0.0, )",
           "TuCuota.Modules.Sports": "[1.0.0, )"
         }
       },
@@ -647,12 +666,33 @@
           "TuCuota.BuildingBlocks": "[1.0.0, )"
         }
       },
+      "tucuota.modules.billing": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "TuCuota.BuildingBlocks": "[1.0.0, )"
+        }
+      },
       "tucuota.modules.sports": {
         "type": "Project",
         "dependencies": {
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "TuCuota.BuildingBlocks": "[1.0.0, )"
+        }
+      },
+      "tucuota.worker": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.Extensions.Hosting": "[10.0.15, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "Quartz.Extensions.Hosting": "[3.22.10, )",
+          "Quartz.Serialization.SystemTextJson": "[3.22.10, )",
+          "TuCuota.BuildingBlocks": "[1.0.0, )",
+          "TuCuota.Modules.Access": "[1.0.0, )",
+          "TuCuota.Modules.Billing": "[1.0.0, )",
+          "TuCuota.Modules.Sports": "[1.0.0, )"
         }
       },
       "Microsoft.AspNetCore.OpenApi": {
@@ -772,6 +812,25 @@
         "contentHash": "CpkfBbVIHR6Jn8QrGwt7RtOEDyKOHL2rs9HL+5ckzvlsvQiJ5lHD/qvB7NqJuFZIvXnACSYB7AD0ycXITPQFPg==",
         "dependencies": {
           "OpenTelemetry.Api": "[1.21.0, 2.0.0)"
+        }
+      },
+      "Quartz.Extensions.Hosting": {
+        "type": "CentralTransitive",
+        "requested": "[3.22.10, )",
+        "resolved": "3.22.10",
+        "contentHash": "Kgn2TuzvbvezEutCC9e4FUOXD0Qg8rc+++GbahJtOBPbbReGUGcIYFuV1rQVYqKYXp2ZwpfTF662mVOZV9bJdQ==",
+        "dependencies": {
+          "Microsoft.Extensions.Hosting.Abstractions": "10.0.0",
+          "Quartz.Extensions.DependencyInjection": "3.22.10"
+        }
+      },
+      "Quartz.Serialization.SystemTextJson": {
+        "type": "CentralTransitive",
+        "requested": "[3.22.10, )",
+        "resolved": "3.22.10",
+        "contentHash": "JZRrcZDzSvHfWcvJyuDoUpQ5nNYW9e6gYU4mUr+VT/dVTv2NfRta9+3tGW5ICF0VhoPIfRqCgwgRAjyVkednCA==",
+        "dependencies": {
+          "Quartz": "3.22.10"
         }
       }
     }
