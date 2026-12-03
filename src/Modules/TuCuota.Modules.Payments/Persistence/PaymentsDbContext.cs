@@ -16,6 +16,8 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
     public DbSet<GatewayCostRate> GatewayCostRates => Set<GatewayCostRate>();
     /// <summary>Global: las notificaciones llegan sin club y se enrutan después de la consulta autoritativa.</summary>
     public DbSet<GatewayInboxEvent> Inbox => Set<GatewayInboxEvent>();
+    public DbSet<GatewayConnection> Connections => Set<GatewayConnection>();
+    public DbSet<GatewayConnectionChallenge> ConnectionChallenges => Set<GatewayConnectionChallenge>();
     /// <summary>Global: el despachador recorre todos los clubes; cada mensaje conserva club y disciplina.</summary>
     public DbSet<PaymentsOutboxMessage> Outbox => Set<PaymentsOutboxMessage>();
 
@@ -90,6 +92,7 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
             entity.HasIndex(x => new { x.Provider, x.ProviderReference }).IsUnique().HasFilter("\"ProviderReference\" IS NOT NULL");
             entity.HasIndex(x => new { x.ClubId, x.DisciplineId, x.Status });
             entity.HasIndex(x => x.PaymentId).IsUnique().HasFilter("\"PaymentId\" IS NOT NULL");
+            entity.HasOne<GatewayConnection>().WithMany().HasForeignKey(x => x.ConnectionId).OnDelete(DeleteBehavior.Restrict);
             Scope(entity);
         });
         modelBuilder.Entity<OnlineCheckoutItem>(entity =>
@@ -116,6 +119,36 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
             entity.Property(x => x.Provider).HasMaxLength(30); entity.Property(x => x.Rate).HasPrecision(6, 4);
             entity.Property(x => x.SetBy).HasMaxLength(200); entity.Property(x => x.Notes).HasMaxLength(500);
             entity.HasIndex(x => new { x.Provider, x.EffectiveFrom }).IsUnique();
+        });
+        modelBuilder.Entity<GatewayConnection>(entity =>
+        {
+            entity.ToTable("connections", table =>
+            {
+                table.HasCheckConstraint("ck_connection_status", "\"Status\" IN ('Active', 'Replaced', 'Revoked', 'Expired')");
+                table.HasCheckConstraint("ck_connection_provider", "\"Provider\" IN ('Simulator', 'MercadoPago')");
+                table.HasCheckConstraint("ck_connection_end", "(\"Status\" = 'Active') = (\"EndedAt\" IS NULL)");
+            });
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Provider).HasMaxLength(30); entity.Property(x => x.Status).HasMaxLength(30);
+            entity.Property(x => x.SellerAccountId).HasMaxLength(100); entity.Property(x => x.SellerLabel).HasMaxLength(200);
+            entity.Property(x => x.EncryptedAccessToken).HasMaxLength(4000); entity.Property(x => x.EncryptedRefreshToken).HasMaxLength(4000);
+            entity.Property(x => x.ActivatedBy).HasMaxLength(200); entity.Property(x => x.EndedBy).HasMaxLength(200);
+            entity.Property(x => x.EndReason).HasMaxLength(500); entity.Property(x => x.Version).IsConcurrencyToken();
+            // SPEC-017: una única cuenta receptora vigente por disciplina.
+            entity.HasIndex(x => new { x.ClubId, x.DisciplineId }).IsUnique().HasFilter("\"Status\" = 'Active'").HasDatabaseName("ux_connections_active");
+            entity.HasIndex(x => new { x.Provider, x.SellerAccountId });
+            Scope(entity);
+        });
+        modelBuilder.Entity<GatewayConnectionChallenge>(entity =>
+        {
+            entity.ToTable("connection_challenges");
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.AdministratorId).HasMaxLength(200); entity.Property(x => x.Provider).HasMaxLength(30);
+            entity.Property(x => x.CodeHash).HasMaxLength(64); entity.Property(x => x.StateHash).HasMaxLength(64);
+            entity.Property(x => x.Result).HasMaxLength(100);
+            entity.HasIndex(x => x.StateHash).IsUnique().HasFilter("\"StateHash\" IS NOT NULL");
+            entity.HasIndex(x => new { x.ClubId, x.DisciplineId, x.AdministratorId, x.CreatedAt });
+            Scope(entity);
         });
         modelBuilder.Entity<GatewayInboxEvent>(entity =>
         {

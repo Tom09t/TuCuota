@@ -8,7 +8,7 @@ using TuCuota.Modules.Payments.Persistence;
 
 namespace TuCuota.Api.Payments;
 
-public sealed record GatewayProcessorRun(int InboxProcessed, int InboxIgnored, int InboxRetried, int Swept, int OutboxDispatched, int OutboxRetried);
+public sealed record GatewayProcessorRun(int InboxProcessed, int InboxIgnored, int InboxRetried, int Swept, int OutboxDispatched, int OutboxRetried, int TokensRenewed = 0);
 
 /// <summary>
 /// R6.2 — Procesa notificaciones del inbox, consulta checkouts abiertos que nadie consultó (barrido) y despacha el outbox.
@@ -26,7 +26,27 @@ public sealed partial class GatewayProcessor(IServiceScopeFactory scopes, IPayme
         var (processed, ignored, retried) = await ProcessInboxAsync(ct);
         var swept = await SweepAsync(ct);
         var (dispatched, outboxRetried) = await DispatchOutboxAsync(ct);
-        return new GatewayProcessorRun(processed, ignored, retried, swept, dispatched, outboxRetried);
+        var renewed = await RenewConnectionsAsync(ct);
+        return new GatewayProcessorRun(processed, ignored, retried, swept, dispatched, outboxRetried, renewed);
+    }
+
+    /// <summary>R6.3 (E6): renueva los tokens de cuentas receptoras que vencen dentro de 30 días.</summary>
+    private async Task<int> RenewConnectionsAsync(CancellationToken ct)
+    {
+        var renewed = 0;
+        foreach (var clubId in await ClubsAsync(ct))
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<TenantContext>().SetClub(clubId);
+            renewed += await scope.ServiceProvider.GetRequiredService<GatewayConnectionService>().RenewDueAsync(clubId, ct);
+        }
+        return renewed;
+    }
+
+    private async Task<List<Guid>> ClubsAsync(CancellationToken ct)
+    {
+        await using var discovery = scopes.CreateAsyncScope();
+        return await discovery.ServiceProvider.GetRequiredService<AccessDbContext>().Clubs.IgnoreQueryFilters().Select(x => x.Id).ToListAsync(ct);
     }
 
     private async Task<(int Processed, int Ignored, int Retried)> ProcessInboxAsync(CancellationToken ct)
@@ -88,12 +108,7 @@ public sealed partial class GatewayProcessor(IServiceScopeFactory scopes, IPayme
     /// <summary>Consulta los checkouts abiertos que llevan un tiempo sin consultarse: cubre webhooks perdidos y vencimientos.</summary>
     private async Task<int> SweepAsync(CancellationToken ct)
     {
-        List<Guid> clubs;
-        await using (var discovery = scopes.CreateAsyncScope())
-        {
-            var access = discovery.ServiceProvider.GetRequiredService<AccessDbContext>();
-            clubs = await access.Clubs.IgnoreQueryFilters().Select(x => x.Id).ToListAsync(ct);
-        }
+        var clubs = await ClubsAsync(ct);
         var threshold = clock.GetUtcNow().AddSeconds(-Options.SweepAfterSeconds);
         var swept = 0;
         foreach (var clubId in clubs)

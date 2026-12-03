@@ -265,7 +265,15 @@ public static class GuardianPortalEndpoints
         }).ToList();
         var singleDiscipline = view.Fees.Select(f => f.DisciplineId).Distinct().Count() == 1;
         var online = context.RequestServices.GetService<IPaymentGateway>() is not null;
-        var notice = !online ? Notice
+        var connected = true;
+        if (online && singleDiscipline && context.RequestServices.GetService<TuCuota.Api.Payments.GatewayConnectionService>() is { } connections)
+        {
+            // R6.3: sólo cobra online la disciplina con cuenta receptora operativa (SPEC-017).
+            context.RequestServices.GetRequiredService<TenantContext>().SetDiscipline(clubId, view.Fees[0].DisciplineId);
+            connected = await connections.GetActiveAsync(clubId, view.Fees[0].DisciplineId, ct) is not null;
+            online = connected;
+        }
+        var notice = !online ? (connected ? Notice : "Esta disciplina todavía no recibe pagos online. Podés abonar estas cuotas en el club.")
             : singleDiscipline ? OnlineNotice
             : "Para pagar online elegí cuotas de una sola disciplina. También podés abonarlas en el club.";
         var total = items.Sum(x => x.TotalDue); var serviceCharge = items.Sum(x => x.ServiceCharge);

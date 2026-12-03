@@ -90,6 +90,8 @@ if (string.Equals(gatewayProvider, TuCuota.Modules.Payments.Domain.GatewayProvid
         return simulator;
     });
     builder.Services.AddSingleton<TuCuota.Modules.Payments.Gateway.IPaymentGateway>(sp => sp.GetRequiredService<TuCuota.Modules.Payments.Gateway.SimulatedPaymentGateway>());
+    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayTokenProtector>();
+    builder.Services.AddScoped<TuCuota.Api.Payments.GatewayConnectionService>();
     builder.Services.AddScoped<TuCuota.Api.Payments.OnlineCheckoutService>();
     builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayProcessor>();
     builder.Services.AddHostedService<TuCuota.Api.Payments.GatewayProcessorService>();
@@ -217,6 +219,7 @@ app.MapSettlementEndpoints();
 app.MapRegularizationEndpoints();
 app.MapPaymentEndpoints();
 app.MapOnlineCheckoutEndpoints();
+app.MapGatewayConnectionEndpoints();
 app.MapGatewayWebhookEndpoints();
 app.MapReportingEndpoints();
 app.MapGuardianLinkEndpoints();

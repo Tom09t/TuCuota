@@ -32,9 +32,13 @@ public sealed class OnlineCheckoutOptions
     /// <summary>Antigüedad mínima de la última consulta para que el barrido vuelva a consultar un checkout abierto.</summary>
     public int SweepAfterSeconds { get; set; } = 120;
     public int MaxAttempts { get; set; } = 10;
+    /// <summary>R6.3: origen público para armar la URL de retorno OAuth. Si falta, se usa el de la solicitud.</summary>
+    public string? PublicBaseUrl { get; set; }
+    /// <summary>Pantalla de administración a la que vuelve el administrador tras vincular la cuenta.</summary>
+    public string ConnectionReturnPath { get; set; } = "/cobros-online";
 }
 
-public enum CheckoutCreationFailure { None, FeeNotAvailable, MixedDisciplines, MixedCurrencies, FeeInCheckout, IdempotencyKeyReused, GatewayUnavailable }
+public enum CheckoutCreationFailure { None, FeeNotAvailable, MixedDisciplines, MixedCurrencies, FeeInCheckout, IdempotencyKeyReused, GatewayUnavailable, ConnectionUnavailable }
 
 public sealed record CheckoutCreationResult(CheckoutCreationFailure Failure, OnlineCheckout? Checkout, IReadOnlyList<OnlineCheckoutItem> Items, bool Replayed);
 
@@ -42,8 +46,8 @@ public sealed record CheckoutCreationResult(CheckoutCreationFailure Failure, Onl
 /// R6.1 — Checkout online y máquina de estados (SPEC-004, SPEC-017, SPEC-019; E1–E3). Coordina Payments, Billing y Commercial en una única
 /// transacción por cambio de estado (ADR-0010). La pasarela nunca se invoca con transacciones abiertas ni cuotas bloqueadas.
 /// </summary>
-public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, BillingDbContext billing, PaymentsDbContext payments, CommercialDbContext commercial,
-    TenantContext tenant, TimeProvider clock, Microsoft.Extensions.Options.IOptions<OnlineCheckoutOptions> options, ILogger<OnlineCheckoutService> logger)
+public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, GatewayConnectionService connections, BillingDbContext billing,
+    PaymentsDbContext payments, CommercialDbContext commercial, TenantContext tenant, TimeProvider clock, Microsoft.Extensions.Options.IOptions<OnlineCheckoutOptions> options, ILogger<OnlineCheckoutService> logger)
 {
     public const int MaxFees = 60;
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Argentina/Buenos_Aires");
@@ -65,6 +69,8 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Billi
         tenant.SetDiscipline(clubId, disciplineId);
         var now = clock.GetUtcNow();
         var today = Today(now);
+        // R6.3: sin cuenta receptora operativa la disciplina no inicia cobros online (SPEC-017). El reintento idempotente sí responde.
+        var active = await connections.GetActiveAsync(clubId, disciplineId, ct);
 
         OnlineCheckout checkout; List<OnlineCheckoutItem> items;
         var connection = billing.Database.GetDbConnection();
@@ -84,6 +90,7 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Billi
                 if (!string.Equals(replay.RequestHash, hash, StringComparison.Ordinal)) return Fail(CheckoutCreationFailure.IdempotencyKeyReused);
                 return new(CheckoutCreationFailure.None, replay, replayItems, true);
             }
+            if (active is null) { await transaction.RollbackAsync(ct); return Fail(CheckoutCreationFailure.ConnectionUnavailable); }
 
             var locked = await new FeeSettlementService(billing).LockPendingAsync(feeIds, today, ct);
             if (!locked.Succeeded) { await transaction.RollbackAsync(ct); return Fail(CheckoutCreationFailure.FeeNotAvailable); }
@@ -105,6 +112,7 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Billi
                 Status = CheckoutStatuses.Created, Currency = locked.Fees[0].Currency, FeesTotal = feesTotal, ServiceCharge = serviceCharge,
                 ServiceChargeRate = ServiceChargePolicy.Rate, Total = feesTotal + serviceCharge, PricedOn = today, CreatedAt = now,
                 ExpiresAt = now.AddMinutes(Math.Clamp(Options.CheckoutLifetimeMinutes, 5, 24 * 60)), IdempotencyKey = idempotencyKey, RequestHash = hash,
+                ConnectionId = active.Id,
             };
             payments.Checkouts.Add(checkout); payments.CheckoutItems.AddRange(items);
             payments.AuditEvents.Add(Audit(checkout, $"guardian:{guardianId}", "guardian", actorSessionId, correlationId, "payment.checkout.created", null,
@@ -127,18 +135,27 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Billi
             await DetachAsync(ct);
         }
 
-        await OpenSessionAsync(checkout, items, correlationId, ct);
+        await OpenSessionAsync(checkout, items, active!.AccessToken, correlationId, ct);
         return new(checkout.Status == CheckoutStatuses.Failed ? CheckoutCreationFailure.GatewayUnavailable : CheckoutCreationFailure.None, checkout, items, false);
     }
 
-    private async Task OpenSessionAsync(OnlineCheckout checkout, IReadOnlyList<OnlineCheckoutItem> items, string correlationId, CancellationToken ct)
+    private async Task OpenSessionAsync(OnlineCheckout checkout, IReadOnlyList<OnlineCheckoutItem> items, string sellerAccessToken, string correlationId,
+        CancellationToken ct)
     {
-        GatewayCheckoutSession? session = null; string? error = null;
+        GatewayCheckoutSession? session = null; string? error = null; var detail = "gateway_session_unavailable";
         try
         {
             session = await gateway.CreateCheckoutAsync(new GatewayCheckoutRequest(checkout.Id, checkout.ClubId, checkout.DisciplineId, CheckoutReference.Format(checkout.ClubId, checkout.DisciplineId, checkout.Id),
                 checkout.Currency, items.Select(x => new GatewayCheckoutItem(x.FeeId, $"Cuota {x.Period:yyyy-MM}", x.Amount + x.ServiceCharge)).ToList(),
-                checkout.Total, checkout.ServiceCharge, checkout.ExpiresAt, $"checkout-{checkout.Id:N}", Options.ReturnUrl), ct);
+                checkout.Total, checkout.ServiceCharge, checkout.ExpiresAt, $"checkout-{checkout.Id:N}", Options.ReturnUrl, sellerAccessToken), ct);
+        }
+        catch (GatewayAuthorizationException exception)
+        {
+            // E6: la cuenta receptora dejó de autorizar a TuCuota; se bloquea hasta una nueva vinculación.
+            error = exception.Message; detail = "gateway_connection_unauthorized";
+            LogSessionFailed(logger, checkout.Id, error);
+            await connections.BlockAsync(checkout.ClubId, checkout.DisciplineId, checkout.ConnectionId!.Value, "provider_authorization_rejected", correlationId, ct);
+            tenant.SetDiscipline(checkout.ClubId, checkout.DisciplineId);
         }
         catch (Exception exception) when (exception is GatewayUnavailableException or HttpRequestException or TaskCanceledException)
         {
@@ -149,7 +166,7 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Billi
             correlationId, c =>
             {
                 c.ProviderReference = session?.ProviderReference; c.RedirectUrl = session?.RedirectUrl;
-                c.StatusDetail = session is null ? "gateway_session_unavailable" : null; c.LastSyncError = error;
+                c.StatusDetail = session is null ? detail : null; c.LastSyncError = error;
             }, ct);
         var current = await LoadAsync(checkout.ClubId, checkout.DisciplineId, checkout.Id, ct);
         if (current is not null)
@@ -179,7 +196,22 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Billi
         if (checkout.Status != CheckoutStatuses.Pending || checkout.ProviderReference is null) return checkout;
 
         GatewayCheckoutStatus status;
-        try { status = await gateway.GetCheckoutStatusAsync(checkout.ProviderReference, ct); }
+        // SPEC-017: un pago iniciado se consulta con la cuenta con la que se creó, aunque después se haya cambiado.
+        var token = checkout.ConnectionId is { } connectionId ? await connections.GetTokenAsync(clubId, disciplineId, connectionId, ct) : null;
+        if (token is null)
+        {
+            await RecordSyncErrorAsync(checkout.Id, "gateway_connection_missing", ct);
+            return await LoadAsync(clubId, disciplineId, checkoutId, ct);
+        }
+        try { status = await gateway.GetCheckoutStatusAsync(checkout.ProviderReference, token, ct); }
+        catch (GatewayAuthorizationException)
+        {
+            // Sin autorización no se puede concluir: el checkout sigue abierto y la conexión vigente, si es ésta, se bloquea (E6).
+            await RecordSyncErrorAsync(checkout.Id, "gateway_authorization_rejected", ct);
+            await connections.BlockAsync(clubId, disciplineId, checkout.ConnectionId!.Value, "provider_authorization_rejected", correlationId, ct);
+            tenant.SetDiscipline(clubId, disciplineId);
+            return await LoadAsync(clubId, disciplineId, checkoutId, ct);
+        }
         catch (Exception exception) when (exception is GatewayUnavailableException or HttpRequestException or TaskCanceledException)
         {
             // Una falla externa nunca convierte el estado en definitivo (SPEC-010, SPEC-019).

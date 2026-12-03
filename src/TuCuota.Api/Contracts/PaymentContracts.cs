@@ -28,3 +28,23 @@ public sealed record SetGatewayCostRateRequest(string Provider, decimal Rate, st
 public sealed record GatewayCostRateResponse(Guid Id, string Provider, decimal Rate, DateTimeOffset EffectiveFrom, string SetBy, string? Notes);
 public sealed record OnlineNetEstimateResponse(string Provider, bool OnlinePaymentAvailable, decimal Amount, decimal ServiceChargeRate,
     decimal ServiceCharge, decimal PayerTotal, decimal? GatewayRate, decimal? EstimatedGatewayCost, decimal? EstimatedNet);
+
+/// <summary>R6.3 — Cuenta receptora de la disciplina, sin tokens.</summary>
+public sealed record GatewayConnectionResponse(Guid Id, string Provider, string Status, string SellerAccountId, string SellerLabel, DateTimeOffset TokenExpiresAt,
+    DateTimeOffset? LastRefreshedAt, DateTimeOffset ActivatedAt, string ActivatedBy, DateTimeOffset? EndedAt, string? EndReason);
+
+public sealed record GatewayConnectionStatusResponse(bool GatewayConfigured, string? Provider, bool Operational, bool CanManage,
+    GatewayConnectionResponse? Active, List<GatewayConnectionResponse> History);
+
+public sealed record StartGatewayConnectionResponse(Guid ChallengeId, int ExpiresInSeconds, int ResendAfterSeconds, string MaskedEmail);
+
+public sealed record VerifyGatewayConnectionRequest(Guid ChallengeId, string? Code);
+
+public sealed record VerifyGatewayConnectionResponse(string AuthorizationUrl);
+
+public sealed record RevokeGatewayConnectionRequest(string? Reason);
+
+/// <summary>Sólo simulador: la persona inicia sesión en la pasarela con una cuenta y autoriza (o rechaza) a TuCuota.</summary>
+public sealed record SimulatedAuthorizeRequest(string? State, string? RedirectUri, string? SellerAccountId, string? SellerLabel, bool Deny = false);
+
+public sealed record SimulatedAuthorizeResponse(string RedirectUrl);

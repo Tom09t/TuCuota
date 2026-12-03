@@ -85,6 +85,8 @@ public sealed class OnlineCheckout
     public string? StatusDetail { get; set; }
     public required string IdempotencyKey { get; init; }
     public required string RequestHash { get; init; }
+    /// <summary>Cuenta receptora con la que se creó: un pago iniciado conserva su configuración (SPEC-017).</summary>
+    public Guid? ConnectionId { get; init; }
     public long Version { get; set; }
 }
 
@@ -220,4 +222,65 @@ public sealed class PaymentsOutboxMessage
     public DateTimeOffset NextAttemptAt { get; set; }
     public DateTimeOffset? DispatchedAt { get; set; }
     public string? LastError { get; set; }
+}
+
+public static class ConnectionStatuses
+{
+    /// <summary>Cuenta receptora vigente: la única que inicia nuevos cobros de la disciplina.</summary>
+    public const string Active = "Active";
+    /// <summary>Reemplazada por una nueva cuenta validada; conserva su historia.</summary>
+    public const string Replaced = "Replaced";
+    /// <summary>Desvinculada por el administrador, por el proveedor o por autorización inválida.</summary>
+    public const string Revoked = "Revoked";
+    /// <summary>Venció sin poder renovarse.</summary>
+    public const string Expired = "Expired";
+}
+
+/// <summary>
+/// Conexión de una disciplina con su cuenta receptora en la pasarela (SPEC-017, E4–E6). Una sola activa por disciplina; los cambios
+/// generan una conexión nueva y la anterior queda como historia. Los tokens se guardan cifrados y nunca salen del backend.
+/// </summary>
+public sealed class GatewayConnection
+{
+    public required Guid Id { get; init; }
+    public required Guid ClubId { get; init; }
+    public required Guid DisciplineId { get; init; }
+    public required string Provider { get; init; }
+    public required string Status { get; set; }
+    /// <summary>Identificador de la cuenta del vendedor en el proveedor (en Mercado Pago, <c>user_id</c> = <c>collector_id</c>).</summary>
+    public required string SellerAccountId { get; init; }
+    /// <summary>Descripción enmascarada para mostrar (alias o correo), sin datos sensibles.</summary>
+    public required string SellerLabel { get; init; }
+    public required string EncryptedAccessToken { get; set; }
+    public string? EncryptedRefreshToken { get; set; }
+    public required DateTimeOffset TokenExpiresAt { get; set; }
+    public DateTimeOffset? LastRefreshedAt { get; set; }
+    public required DateTimeOffset ActivatedAt { get; init; }
+    public required string ActivatedBy { get; init; }
+    public DateTimeOffset? EndedAt { get; set; }
+    public string? EndedBy { get; set; }
+    public string? EndReason { get; set; }
+    public long Version { get; set; }
+}
+
+/// <summary>
+/// Desafío de activación de cuenta receptora: OTP al correo del administrador (E4) y luego estado OAuth de un solo uso.
+/// Sólo guarda hashes.
+/// </summary>
+public sealed class GatewayConnectionChallenge
+{
+    public required Guid Id { get; init; }
+    public required Guid ClubId { get; init; }
+    public required Guid DisciplineId { get; init; }
+    public required string AdministratorId { get; init; }
+    public required string Provider { get; init; }
+    public required string CodeHash { get; init; }
+    public required DateTimeOffset CreatedAt { get; init; }
+    public required DateTimeOffset ExpiresAt { get; init; }
+    public int Attempts { get; set; }
+    public DateTimeOffset? VerifiedAt { get; set; }
+    public string? StateHash { get; set; }
+    public DateTimeOffset? StateExpiresAt { get; set; }
+    public DateTimeOffset? ConsumedAt { get; set; }
+    public string? Result { get; set; }
 }

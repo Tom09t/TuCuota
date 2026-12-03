@@ -220,6 +220,116 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         Assert.Equal(2, mailbox.Messages.Count(x => x.Type == "payment.online.approved"));
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-017;SPEC-019")]
+    [Trait("AC", "AC-004-01;AC-004-03")]
+    public async Task EachDisciplineLinksItsReceivingAccountWithOtpAndOAuthAndStopsChargingWhenUnauthorized()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory();
+        var simulator = factory.Services.GetRequiredService<SimulatedPaymentGateway>();
+        var processor = factory.Services.GetRequiredService<TuCuota.Api.Payments.GatewayProcessor>();
+        var mailbox = (TuCuota.Api.Portal.TestEmailMailbox)factory.Services.GetRequiredService<TuCuota.Api.Portal.IEmailDelivery>();
+        var s = await SetUpAsync(factory, ct);
+
+        // Cuenta vigente visible para la disciplina, sin tokens; los tokens quedan cifrados en la base (E6).
+        var futsal = (await s.FutsalAdmin.GetFromJsonAsync<GatewayConnectionStatusResponse>("/api/payments/connection", ct))!;
+        Assert.True(futsal.Operational); Assert.True(futsal.CanManage); Assert.Equal("seller-futsal", futsal.Active!.SellerAccountId);
+        Assert.Equal("s***@example.test", futsal.Active.SellerLabel);
+        Assert.True((futsal.Active.TokenExpiresAt - _time.GetUtcNow().AddDays(180)).Duration() < TimeSpan.FromMilliseconds(1));
+        Assert.Equal(0L, await ScalarAsync("""SELECT count(*) FROM payments.connections WHERE "EncryptedAccessToken" LIKE 'simtoken-%' OR "EncryptedRefreshToken" LIKE 'simrefresh-%'""", ct));
+        Assert.Contains(mailbox.Messages, x => x.Type == "payment.connection.security" && x.To == "futsal-online@example.test");
+        Assert.Contains(mailbox.Messages, x => x.Type == "payment.connection.security" && x.To == "admin@example.test");
+        // El delegado del club no administra la cuenta de una disciplina.
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.Delegate.GetAsync("/api/payments/connection", ct)).StatusCode);
+
+        // E4: OTP de 6 dígitos, un solo uso, 5 intentos.
+        _time.Advance(TimeSpan.FromSeconds(61));
+        var started = await PostAsync<StartGatewayConnectionResponse>(s.FutsalAdmin, "/api/payments/connection/challenges", new { }, HttpStatusCode.Accepted);
+        Assert.Equal("f***@example.test", started.MaskedEmail);
+        var code = mailbox.Messages.First(x => x.Type == "payment.connection.code" && x.To == "futsal-online@example.test").Code!;
+        var wrong = code == "000000" ? "111111" : "000000";
+        for (var i = 0; i < 5; i++)
+            await SendAsync(s.FutsalAdmin, HttpMethod.Post, "/api/payments/connection/verify", new VerifyGatewayConnectionRequest(started.ChallengeId, wrong), HttpStatusCode.BadRequest);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, "/api/payments/connection/verify", new VerifyGatewayConnectionRequest(started.ChallengeId, code), HttpStatusCode.BadRequest);
+        // Otro administrador no puede usar el desafío ajeno.
+        await SendAsync(s.HockeyAdmin, HttpMethod.Post, "/api/payments/connection/verify", new VerifyGatewayConnectionRequest(started.ChallengeId, code), HttpStatusCode.BadRequest);
+
+        // Retornos OAuth inválidos: rechazo en la pasarela, estado adulterado o de otro administrador, retorno repetido. Nada cambia.
+        _time.Advance(TimeSpan.FromSeconds(61));
+        Assert.Equal("connection_error=authorization_denied", await LinkAsync(factory, s.FutsalAdmin, "futsal-online@example.test", "seller-x", deny: true));
+        _time.Advance(TimeSpan.FromSeconds(61));
+        var authorization = System.Web.HttpUtility.ParseQueryString((await AuthorizationUrlAsync(factory, s.FutsalAdmin, "futsal-online@example.test")).Query);
+        var callback = new Uri((await PostAsync<SimulatedAuthorizeResponse>(s.FutsalAdmin, "/api/dev/gateway-simulator/oauth/authorize",
+            new SimulatedAuthorizeRequest(authorization["state"], authorization["redirect_uri"], "seller-futsal", "seller-futsal@example.test"), HttpStatusCode.OK)).RedirectUrl);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, "/api/dev/gateway-simulator/oauth/authorize",
+            new SimulatedAuthorizeRequest(authorization["state"], "https://attacker.example/cb", "seller-futsal", null), HttpStatusCode.BadRequest);
+        Assert.Equal("connection_error=invalid_state", await CallbackAsync(s.HockeyAdmin, callback));
+        Assert.Equal("connection_error=invalid_state", await CallbackAsync(s.FutsalAdmin, new Uri(callback.ToString().Replace("state=", "state=x", StringComparison.Ordinal))));
+        Assert.Equal("connection=linked", await CallbackAsync(s.FutsalAdmin, callback));
+        Assert.Equal("connection_error=invalid_state", await CallbackAsync(s.FutsalAdmin, callback));
+
+        // Un checkout iniciado conserva su cuenta aunque la disciplina la cambie (SPEC-017).
+        var before = (await CheckoutAsync(s.Guardian, "connection-key-01", [s.SofiaFutsalFee], HttpStatusCode.Created))!;
+        _time.Advance(TimeSpan.FromSeconds(61));
+        Assert.Equal("connection=linked", await LinkAsync(factory, s.FutsalAdmin, "futsal-online@example.test", "seller-futsal-2"));
+        futsal = (await s.FutsalAdmin.GetFromJsonAsync<GatewayConnectionStatusResponse>("/api/payments/connection", ct))!;
+        Assert.Equal("seller-futsal-2", futsal.Active!.SellerAccountId);
+        Assert.Equal(3, futsal.History.Count); Assert.Equal(2, futsal.History.Count(x => x.Status == "Replaced"));
+        Assert.Contains(mailbox.Messages, x => x.Type == "payment.connection.security" && x.Body.Contains("ahora s***@example.test", StringComparison.Ordinal));
+        Resolve(simulator, before, GatewayPaymentState.Approved);
+        Assert.Equal("Approved", (await GetAsync(s.Guardian, before.Id)).Status);
+        var after = (await CheckoutAsync(s.Guardian, "connection-key-02", [s.TomasFutsalFee], HttpStatusCode.Created))!;
+        Assert.Equal(futsal.Active.Id, await ScalarAsync($"""SELECT "ConnectionId" FROM payments.checkouts WHERE "Id" = '{after.Id}'""", ct));
+        Assert.NotEqual(futsal.Active.Id, await ScalarAsync($"""SELECT "ConnectionId" FROM payments.checkouts WHERE "Id" = '{before.Id}'""", ct));
+
+        // Desvinculación por el administrador: la disciplina deja de iniciar cobros; el pago en curso sigue y se resuelve.
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, "/api/payments/connection/revoke", new RevokeGatewayConnectionRequest("x"), HttpStatusCode.BadRequest);
+        var revoked = await PostAsync<GatewayConnectionStatusResponse>(s.FutsalAdmin, "/api/payments/connection/revoke",
+            new RevokeGatewayConnectionRequest("Cambio de tesorería"), HttpStatusCode.OK);
+        Assert.False(revoked.Operational); Assert.Null(revoked.Active);
+        var preview = await PostAsync<PortalPaymentPreviewResponse>(s.Guardian, "/api/portal/payment-preview",
+            new PortalPaymentPreviewRequest([s.LucasFutsalFee]), HttpStatusCode.OK, portal: true);
+        Assert.False(preview.OnlinePaymentAvailable);
+        await CheckoutAsync(s.Guardian, "connection-key-03", [s.LucasFutsalFee], HttpStatusCode.UnprocessableEntity);
+        Resolve(simulator, after, GatewayPaymentState.Approved);
+        Assert.Equal("Approved", (await GetAsync(s.Guardian, after.Id)).Status);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, "/api/payments/connection/revoke", new RevokeGatewayConnectionRequest("Otra vez"), HttpStatusCode.NotFound);
+
+        // La cuenta de hockey desvincula a TuCuota desde la pasarela: el intento falla sin cobrar y la conexión se bloquea (E6).
+        await SendAsync(s.HockeyAdmin, HttpMethod.Post, "/api/dev/gateway-simulator/oauth/sellers/seller-hockey/revoke", null, HttpStatusCode.NoContent);
+        var blocked = await SendAsync(s.Guardian, HttpMethod.Post, "/api/portal/checkouts", new CreatePortalCheckoutRequest([s.SofiaHockeyFee]),
+            HttpStatusCode.ServiceUnavailable, portal: true, idempotencyKey: "connection-key-04");
+        var blockedId = (await blocked.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct)).GetProperty("checkoutId").GetGuid();
+        var failed = await GetAsync(s.Guardian, blockedId);
+        Assert.Equal("Failed", failed.Status); Assert.Equal("gateway_connection_unauthorized", failed.StatusDetail);
+        Assert.Equal("Pending", await FeeStatusAsync(s.SofiaHockeyFee, ct));
+        var hockey = (await s.HockeyAdmin.GetFromJsonAsync<GatewayConnectionStatusResponse>("/api/payments/connection", ct))!;
+        Assert.False(hockey.Operational); Assert.Equal("provider_authorization_rejected", hockey.History[0].EndReason);
+        Assert.Contains(mailbox.Messages, x => x.Type == "payment.connection.security" && x.To == "hockey-online@example.test" && x.Body.Contains("dejó de autorizar", StringComparison.Ordinal));
+        await CheckoutAsync(s.Guardian, "connection-key-05", [s.SofiaHockeyFee], HttpStatusCode.UnprocessableEntity);
+
+        // E6: renovación automática 30 días antes del vencimiento; con la autorización retirada, la conexión se bloquea.
+        _time.Advance(TimeSpan.FromMinutes(61));
+        Assert.Equal("connection=linked", await LinkAsync(factory, s.FutsalAdmin, "futsal-online@example.test", "seller-futsal-3"));
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).TokensRenewed);
+        var renewalSql = """SELECT "TokenExpiresAt" FROM payments.connections WHERE "SellerAccountId" = 'seller-futsal-3' AND "Status" = 'Active' AND "LastRefreshedAt" IS NOT NULL""";
+        _time.Advance(TimeSpan.FromDays(151));
+        Assert.Equal(1, (await processor.RunOnceAsync(ct)).TokensRenewed);
+        Assert.True((new DateTimeOffset((DateTime)(await ScalarAsync(renewalSql, ct))!, TimeSpan.Zero) - _time.GetUtcNow().AddDays(180)).Duration() < TimeSpan.FromMilliseconds(1));
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).TokensRenewed);
+        simulator.RevokeSeller("seller-futsal-3");
+        _time.Advance(TimeSpan.FromDays(151));
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).TokensRenewed);
+        Assert.Equal("provider_authorization_revoked", await ScalarAsync(
+            """SELECT "EndReason" FROM payments.connections WHERE "SellerAccountId" = 'seller-futsal-3' AND "Status" = 'Revoked'""", ct));
+        Assert.Equal(0L, await ScalarAsync("""SELECT count(*) FROM payments.connections WHERE "Status" = 'Active'""", ct));
+
+        // Las conexiones terminadas son historia inmutable.
+        await Assert.ThrowsAsync<PostgresException>(async () => await ScalarAsync(
+            """UPDATE payments.connections SET "Status" = 'Active', "EndedAt" = NULL WHERE "SellerAccountId" = 'seller-futsal'""", ct));
+    }
+
     private static async Task<HttpResponseMessage> DeliverAsync(HttpClient client, string provider, GatewayNotification notification, string? bodyDataId = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/payments/webhooks/{provider}?data.id={Uri.EscapeDataString(notification.DataId)}&type={notification.Type}")
@@ -274,6 +384,9 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         var hockeyFees = (await hockeyAdmin.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", ct))!;
         Guid FeeOf(List<FeeResponse> fees, PlayerEnrollmentResponse e) => fees.Single(x => x.EnrollmentId == e.EnrollmentId).Id;
 
+        // R6.3: cada disciplina vincula su cuenta receptora (OTP + OAuth) antes de cobrar online.
+        await LinkAsync(factory, futsalAdmin, "futsal-online@example.test", "seller-futsal");
+        await LinkAsync(factory, hockeyAdmin, "hockey-online@example.test", "seller-hockey");
         foreach (var e in new[] { sofiaFutsal, tomasFutsal, lucasFutsal })
             await PostAsync<GuardianLinkResponse>(futsalAdmin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(e.EnrollmentId, "Ana Pérez", "ana@example.test"));
         foreach (var e in new[] { sofiaHockey, lucasHockey })
@@ -284,6 +397,36 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         await PostAsync<PortalMeResponse>(guardian, "/api/portal/access/verify", new PortalVerifyRequest("club-online", challenge.ChallengeId, mailbox.Messages[0].Code!), HttpStatusCode.OK);
         return new Scenario(super, clubDelegate, futsalAdmin, hockeyAdmin, guardian, FeeOf(futsalFees, sofiaFutsal), FeeOf(futsalFees, tomasFutsal),
             FeeOf(hockeyFees, sofiaHockey), FeeOf(futsalFees, lucasFutsal), FeeOf(hockeyFees, lucasHockey), FeeOf(futsalFees, otherFutsal));
+    }
+
+    /// <summary>Vinculación completa: OTP al correo del administrador, autorización en el simulador y retorno OAuth.</summary>
+    private static async Task<string> LinkAsync(WebApplicationFactory<Program> factory, HttpClient admin, string email, string seller, bool deny = false,
+        Func<Uri, Uri>? tamper = null, HttpClient? callbackClient = null)
+    {
+        var authorization = await AuthorizationUrlAsync(factory, admin, email);
+        var query = System.Web.HttpUtility.ParseQueryString(authorization.Query);
+        var redirect = await PostAsync<SimulatedAuthorizeResponse>(admin, "/api/dev/gateway-simulator/oauth/authorize",
+            new SimulatedAuthorizeRequest(query["state"], query["redirect_uri"], seller, $"{seller}@example.test", deny), HttpStatusCode.OK);
+        var callback = new Uri(redirect.RedirectUrl);
+        if (tamper is not null) callback = tamper(callback);
+        return await CallbackAsync(callbackClient ?? admin, callback);
+    }
+
+    private static async Task<Uri> AuthorizationUrlAsync(WebApplicationFactory<Program> factory, HttpClient admin, string email)
+    {
+        var mailbox = (TuCuota.Api.Portal.TestEmailMailbox)factory.Services.GetRequiredService<TuCuota.Api.Portal.IEmailDelivery>();
+        var started = await PostAsync<StartGatewayConnectionResponse>(admin, "/api/payments/connection/challenges", new { }, HttpStatusCode.Accepted);
+        var code = mailbox.Messages.First(x => x.Type == "payment.connection.code" && x.To == email).Code!;
+        var verified = await PostAsync<VerifyGatewayConnectionResponse>(admin, "/api/payments/connection/verify",
+            new VerifyGatewayConnectionRequest(started.ChallengeId, code), HttpStatusCode.OK);
+        return new Uri(new Uri("https://localhost"), verified.AuthorizationUrl);
+    }
+
+    /// <summary>Sigue el retorno OAuth y devuelve el resultado que ve el administrador (<c>connection=linked</c> o <c>connection_error=…</c>).</summary>
+    private static async Task<string> CallbackAsync(HttpClient admin, Uri callback)
+    {
+        var response = await admin.GetAsync(callback.PathAndQuery, TestContext.Current.CancellationToken);
+        return response.RequestMessage!.RequestUri!.Query.TrimStart('?');
     }
 
     private static string Reference(OnlineCheckoutResponse checkout) => checkout.RedirectUrl!.Split('/').Last();

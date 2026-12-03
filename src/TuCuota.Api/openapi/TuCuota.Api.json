@@ -4564,6 +4564,181 @@
         }
       }
     },
+    "/api/payments/connection": {
+      "get": {
+        "tags": [
+          "GatewayConnectionEndpoints"
+        ],
+        "operationId": "GetGatewayConnection",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayConnectionStatusResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/payments/connection/challenges": {
+      "post": {
+        "tags": [
+          "GatewayConnectionEndpoints"
+        ],
+        "operationId": "StartGatewayConnection",
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartGatewayConnectionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "429": {
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/payments/connection/verify": {
+      "post": {
+        "tags": [
+          "GatewayConnectionEndpoints"
+        ],
+        "operationId": "VerifyGatewayConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyGatewayConnectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyGatewayConnectionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/payments/connection/callback": {
+      "get": {
+        "tags": [
+          "GatewayConnectionEndpoints"
+        ],
+        "operationId": "CompleteGatewayConnection",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Found"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/payments/connection/revoke": {
+      "post": {
+        "tags": [
+          "GatewayConnectionEndpoints"
+        ],
+        "operationId": "RevokeGatewayConnection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeGatewayConnectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayConnectionStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
     "/api/reporting/dashboard": {
       "get": {
         "tags": [
@@ -8639,6 +8814,115 @@
           }
         }
       },
+      "GatewayConnectionResponse": {
+        "required": [
+          "id",
+          "provider",
+          "status",
+          "sellerAccountId",
+          "sellerLabel",
+          "tokenExpiresAt",
+          "lastRefreshedAt",
+          "activatedAt",
+          "activatedBy",
+          "endedAt",
+          "endReason"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "sellerAccountId": {
+            "type": "string"
+          },
+          "sellerLabel": {
+            "type": "string"
+          },
+          "tokenExpiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastRefreshedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "activatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "activatedBy": {
+            "type": "string"
+          },
+          "endedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "endReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "GatewayConnectionStatusResponse": {
+        "required": [
+          "gatewayConfigured",
+          "provider",
+          "operational",
+          "canManage",
+          "active",
+          "history"
+        ],
+        "type": "object",
+        "properties": {
+          "gatewayConfigured": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "operational": {
+            "type": "boolean"
+          },
+          "canManage": {
+            "type": "boolean"
+          },
+          "active": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/GatewayConnectionResponse"
+              }
+            ]
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GatewayConnectionResponse"
+            }
+          }
+        }
+      },
       "GatewayCostRateResponse": {
         "required": [
           "id",
@@ -10352,6 +10636,20 @@
           }
         }
       },
+      "RevokeGatewayConnectionRequest": {
+        "required": [
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "RevokeGuardianLinkRequest": {
         "required": [
           "reason"
@@ -10849,6 +11147,40 @@
           }
         }
       },
+      "StartGatewayConnectionResponse": {
+        "required": [
+          "challengeId",
+          "expiresInSeconds",
+          "resendAfterSeconds",
+          "maskedEmail"
+        ],
+        "type": "object",
+        "properties": {
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expiresInSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "resendAfterSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "maskedEmail": {
+            "type": "string"
+          }
+        }
+      },
       "SuspendResponsibleRequest": {
         "required": [
           "reason"
@@ -11194,6 +11526,36 @@
             "type": "boolean"
           }
         }
+      },
+      "VerifyGatewayConnectionRequest": {
+        "required": [
+          "challengeId",
+          "code"
+        ],
+        "type": "object",
+        "properties": {
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "VerifyGatewayConnectionResponse": {
+        "required": [
+          "authorizationUrl"
+        ],
+        "type": "object",
+        "properties": {
+          "authorizationUrl": {
+            "type": "string"
+          }
+        }
       }
     }
   },
@@ -11224,6 +11586,9 @@
     },
     {
       "name": "PaymentEndpoints"
+    },
+    {
+      "name": "GatewayConnectionEndpoints"
     },
     {
       "name": "ReportingEndpoints"

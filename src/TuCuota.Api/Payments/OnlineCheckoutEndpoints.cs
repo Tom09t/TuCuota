@@ -90,6 +90,7 @@ public static class OnlineCheckoutEndpoints
             CheckoutCreationFailure.FeeNotAvailable => Results.UnprocessableEntity(new { code = "fee_not_available" }),
             CheckoutCreationFailure.FeeInCheckout => Results.Conflict(new { code = "fee_in_checkout" }),
             CheckoutCreationFailure.IdempotencyKeyReused => Results.Conflict(new { code = "idempotency_key_reused" }),
+            CheckoutCreationFailure.ConnectionUnavailable => Results.UnprocessableEntity(new { code = "gateway_connection_unavailable" }),
             CheckoutCreationFailure.GatewayUnavailable => Results.Json(new { code = "gateway_unavailable", checkoutId = result.Checkout!.Id },
                 statusCode: StatusCodes.Status503ServiceUnavailable),
             _ => Results.StatusCode(500),

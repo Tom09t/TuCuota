@@ -11,6 +11,8 @@ import { createGuardianLink, endGuardianPortalSession, listGuardianNotificationP
 import type { PortalAccessStartResponse, PortalCodeResponse, PortalPaymentPreviewResponse } from './api/generated';
 import { createGuardianPortalCheckout, getGuardianPortalCheckout, listGuardianPortalCheckouts } from './api/generated';
 import type { OnlineCheckoutResponse, OnlineNetEstimateResponse } from './api/generated';
+import { getGatewayConnection, revokeGatewayConnection, startGatewayConnection, verifyGatewayConnection } from './api/generated';
+import type { GatewayConnectionResponse } from './api/generated';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -382,6 +384,78 @@ const checkoutMessages: Record<string, string> = {
 };
 
 /** Contrato del simulador: sólo existe en Desarrollo, por eso no forma parte del OpenAPI publicado. */
+const connectionStatusLabels: Record<string, string> = { Active: 'Vigente', Replaced: 'Reemplazada', Revoked: 'Desvinculada', Expired: 'Vencida' };
+const connectionErrors: Record<string, string> = {
+  authorization_denied: 'La autorización fue rechazada en Mercado Pago. La cuenta anterior, si había, sigue vigente.',
+  invalid_state: 'El enlace de autorización venció o ya se usó. Volvé a pedir el código.',
+  authorization_failed: 'Mercado Pago no confirmó la autorización. Probá de nuevo.',
+  seller_mismatch: 'La cuenta autorizada no coincide con la verificada. No se hizo ningún cambio.',
+  gateway_unavailable: 'Mercado Pago no respondió. No se hizo ningún cambio; probá en unos minutos.',
+  concurrent_activation: 'Otra vinculación terminó al mismo tiempo. Revisá la cuenta vigente.',
+};
+
+/** R6.3 — Cuenta que recibe los pagos online de la disciplina: OTP al correo del administrador + autorización en la pasarela (E4–E6). */
+function OnlineCollectionAccount() {
+  const params = new URLSearchParams(location.search);
+  const [challengeId, setChallengeId] = useState(''); const [maskedEmail, setMaskedEmail] = useState(''); const [code, setCode] = useState('');
+  const [reason, setReason] = useState('');
+  const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
+  const status = useQuery({ queryKey: ['gateway-connection'], queryFn: () => getGatewayConnection('', credentials) });
+  const start = useMutation({ mutationFn: async () => startGatewayConnection('', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: data => { setChallengeId(data.challengeId); setMaskedEmail(data.maskedEmail); setCode(''); } });
+  const verify = useMutation({ mutationFn: async () => verifyGatewayConnection({ challengeId, code }, '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: data => location.assign(data.authorizationUrl) });
+  const revoke = useMutation({ mutationFn: async () => revokeGatewayConnection({ reason }, '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: () => { setReason(''); queryClient.invalidateQueries({ queryKey: ['gateway-connection'] }); } });
+  const data = status.data;
+  const error = params.get('connection_error');
+  return <section aria-labelledby="collection-account-title"><h2 id="collection-account-title">Cuenta de cobro online</h2>
+    {params.get('connection') === 'linked' && <p role="status">Cuenta vinculada. Desde ahora los pagos online de la disciplina se acreditan en ella.</p>}
+    {error && <p role="alert">{connectionErrors[error] ?? 'No fue posible vincular la cuenta.'}</p>}
+    {status.isError && <p role="alert">No fue posible consultar la cuenta de cobro.</p>}
+    {data && !data.gatewayConfigured && <p>El cobro online no está habilitado en este entorno.</p>}
+    {data?.gatewayConfigured && <>
+      {data.active ? <p><strong>{data.active.sellerLabel}</strong> · cuenta {data.active.sellerAccountId} · autorización vigente hasta {new Date(data.active.tokenExpiresAt).toLocaleDateString('es-AR')}</p>
+        : <p>La disciplina todavía no tiene una cuenta para recibir pagos online. Los responsables pueden pagar en el club.</p>}
+      {data.canManage && <>
+        <h3>{data.active ? 'Cambiar la cuenta' : 'Vincular una cuenta'}</h3>
+        <p>Te enviamos un código a tu correo; después autorizás a TuCuota desde tu cuenta de Mercado Pago. Los pagos ya iniciados siguen con la cuenta anterior.</p>
+        {!challengeId ? <button disabled={start.isPending} onClick={() => start.mutate()}>Enviar código</button>
+          : <form onSubmit={submit(() => verify.mutate())}><p>Enviamos un código de 6 dígitos a {maskedEmail}.</p>
+            <label>Código<input inputMode="numeric" pattern="[0-9]{6}" required value={code} onChange={event => setCode(event.target.value.trim())} /></label>
+            <button disabled={verify.isPending}>Continuar a Mercado Pago</button></form>}
+        {start.isError && <p role="alert">Pediste demasiados códigos. Esperá unos minutos.</p>}
+        {verify.isError && <p role="alert">El código es incorrecto o venció.</p>}
+        {data.active && <><h3>Desvincular</h3><label>Motivo<input minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
+          <button className="danger" disabled={revoke.isPending || reason.trim().length < 3} onClick={() => revoke.mutate()}>Desvincular cuenta</button>
+          {revoke.isError && <p role="alert">No fue posible desvincular la cuenta.</p>}</>}
+      </>}
+      {data.history.length > 0 && <><h3>Historial</h3><ul>{data.history.map((item: GatewayConnectionResponse) => <li key={item.id}><span>{item.sellerLabel} · desde {new Date(item.activatedAt).toLocaleDateString('es-AR')}{item.endedAt ? ` hasta ${new Date(item.endedAt).toLocaleDateString('es-AR')}` : ''}</span><strong>{connectionStatusLabels[item.status] ?? item.status}</strong></li>)}</ul></>}
+    </>}
+  </section>;
+}
+
+/** R6.3 — Pantalla simulada de autorización OAuth (sólo Desarrollo): reemplaza al inicio de sesión en Mercado Pago hasta R6.4. */
+function GatewayAuthorizationSimulator() {
+  const params = new URLSearchParams(location.search);
+  const [seller, setSeller] = useState('cuenta-prueba'); const [label, setLabel] = useState('tesoreria@example.test');
+  const authorize = useMutation({ mutationFn: async (deny: boolean) => {
+    const response = await fetch('/api/dev/gateway-simulator/oauth/authorize', { ...credentials, method: 'POST',
+      body: JSON.stringify({ state: params.get('state'), redirectUri: params.get('redirect_uri'), sellerAccountId: seller, sellerLabel: label, deny }),
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...await csrfHeaders() } });
+    if (!response.ok) throw new Error(`Simulator failed with HTTP ${response.status}.`);
+    return response.json() as Promise<{ redirectUrl: string }>;
+  }, onSuccess: data => location.assign(data.redirectUrl) });
+  return <main><header><p className="eyebrow">Pasarela simulada · sin dinero real</p><h1>Autorizar a TuCuota</h1><p>Esta página reemplaza al inicio de sesión en Mercado Pago en Desarrollo.</p></header>
+    <section aria-labelledby="authorize-title"><h2 id="authorize-title">Cuenta que recibe los cobros</h2>
+      <label>Identificador de la cuenta<input required pattern="[A-Za-z0-9_-]+" value={seller} onChange={event => setSeller(event.target.value)} /></label>
+      <label>Correo de la cuenta<input value={label} onChange={event => setLabel(event.target.value)} /></label>
+      <button disabled={authorize.isPending || seller.length === 0} onClick={() => authorize.mutate(false)}>Autorizar</button>
+      <button className="secondary" disabled={authorize.isPending} onClick={() => authorize.mutate(true)}>Rechazar</button>
+      {authorize.isError && <p role="alert">No fue posible completar la autorización simulada.</p>}
+    </section></main>;
+}
+
 type SimulatedCheckoutResponse = { providerReference: string; status: string; currency: string; total: number; marketplaceFee: number; expiresAt: string; returnUrl: string; items: { title: string; amount: number }[] };
 
 /** R6.1 — Página de la pasarela simulada (sólo Desarrollo): reemplaza a Checkout Pro hasta R6.4. */
@@ -535,6 +609,7 @@ function App() {
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <BillingBenefits canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <TenantCommercial canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <ExternalPayments canWrite={session.data.role === 'DisciplineAdministrator'} />}
+      {session.data.role === 'DisciplineAdministrator' && <OnlineCollectionAccount />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <FinancialDashboard isDelegate={isDelegate} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <GuardianLinks canWrite={session.data.role === 'DisciplineAdministrator'} />}
       <TestMailbox />
@@ -556,4 +631,4 @@ function App() {
         : <section aria-labelledby="discipline-scope-title"><h2 id="discipline-scope-title">Ámbito de disciplina</h2>{currentDiscipline.data && <p><strong>{currentDiscipline.data.name}</strong> · /{currentDiscipline.data.slug}</p>}<h3>Agregar administrador</h3><form onSubmit={submit(() => addDisciplineAdministrator.mutate())}><label>Correo<input type="email" required value={disciplineAdminEmail} onChange={event => setDisciplineAdminEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={disciplineAdminPassword} onChange={event => setDisciplineAdminPassword(event.target.value)} /></label><button disabled={addDisciplineAdministrator.isPending}>Agregar administrador</button></form><h3>Administradores</h3><label>Motivo para la baja<input minLength={3} maxLength={500} value={disciplineAdminReason} onChange={event => setDisciplineAdminReason(event.target.value)} /></label><ul>{disciplineAdministrators.data?.map(item => <li key={item.id}><div><strong>{item.email}</strong><span>{item.isActive ? 'Activo' : 'Inactivo'}</span></div>{item.isActive && <button className="danger" disabled={deactivateDisciplineAdministrator.isPending || disciplineAdminReason.length < 3} onClick={() => deactivateDisciplineAdministrator.mutate(item.id)}>Desactivar</button>}</li>)}</ul>{deactivateDisciplineAdministrator.isError && <p role="alert">No se puede desactivar al último administrador activo.</p>}{addDisciplineAdministrator.isError && <p role="alert">No fue posible agregar el administrador.</p>}{(currentDiscipline.isError || disciplineAdministrators.isError) && <p role="alert">No fue posible consultar el ámbito asignado.</p>}</section>}
     </>}<p className="scope">Sin datos reales, Producción ni operaciones financieras.</p></main>;
 }
-createRoot(document.getElementById('root')!).render(<StrictMode><QueryClientProvider client={queryClient}>{location.pathname.startsWith('/portal') ? <GuardianPortal /> : location.pathname.startsWith('/simulador-pago/') ? <GatewaySimulator /> : <App />}</QueryClientProvider></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode><QueryClientProvider client={queryClient}>{location.pathname.startsWith('/portal') ? <GuardianPortal /> : location.pathname.startsWith('/simulador-pago/autorizar') ? <GatewayAuthorizationSimulator /> : location.pathname.startsWith('/simulador-pago/') ? <GatewaySimulator /> : <App />}</QueryClientProvider></StrictMode>);

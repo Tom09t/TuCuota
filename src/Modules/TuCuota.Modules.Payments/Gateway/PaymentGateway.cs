@@ -9,8 +9,20 @@ namespace TuCuota.Modules.Payments.Gateway;
 public sealed record GatewayCheckoutItem(Guid FeeId, string Title, decimal Amount);
 
 /// <summary>Pedido de sesión de pago. <c>ExternalReference</c> es el identificador del checkout y vuelve en cada consulta.</summary>
+/// <remarks><c>SellerAccessToken</c> es el token de la cuenta receptora de la disciplina (R6.3): el cobro se acredita en esa cuenta y el
+/// cargo de servicio (<c>MarketplaceFee</c>) en la de TuCuota.</remarks>
 public sealed record GatewayCheckoutRequest(Guid CheckoutId, Guid ClubId, Guid DisciplineId, string ExternalReference, string Currency,
-    IReadOnlyList<GatewayCheckoutItem> Items, decimal Total, decimal MarketplaceFee, DateTimeOffset ExpiresAt, string IdempotencyKey, string ReturnUrl);
+    IReadOnlyList<GatewayCheckoutItem> Items, decimal Total, decimal MarketplaceFee, DateTimeOffset ExpiresAt, string IdempotencyKey, string ReturnUrl,
+    string SellerAccessToken);
+
+/// <summary>Credenciales de la cuenta receptora obtenidas por OAuth. Nunca salen del backend ni se guardan sin cifrar.</summary>
+public sealed record GatewaySellerCredentials(string AccessToken, string? RefreshToken, DateTimeOffset ExpiresAt, string SellerAccountId)
+{
+    public override string ToString() => $"GatewaySellerCredentials {{ SellerAccountId = {SellerAccountId}, ExpiresAt = {ExpiresAt:O} }}";
+}
+
+/// <summary>Datos de la cuenta que devuelve la consulta de verificación de titularidad (E5).</summary>
+public sealed record GatewaySellerAccount(string SellerAccountId, string Label);
 
 public sealed record GatewayCheckoutSession(string ProviderReference, string RedirectUrl, DateTimeOffset ExpiresAt);
 
@@ -35,6 +47,12 @@ public sealed record GatewayCheckoutStatus(GatewayPaymentState State, string? Pr
 public sealed class GatewayUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>
+/// La pasarela rechazó la autorización de la cuenta receptora (token inválido, revocado o código OAuth inválido). La conexión deja de
+/// estar operativa hasta una nueva vinculación (E6).
+/// </summary>
+public sealed class GatewayAuthorizationException(string message) : Exception(message);
+
+/// <summary>
 /// Puerto propio hacia la pasarela (ADR-0002, R6). Ninguna regla de negocio depende del proveedor concreto: Checkout Pro de Mercado Pago
 /// (E1) se implementa como adaptador en R6.4.
 /// </summary>
@@ -42,7 +60,19 @@ public interface IPaymentGateway
 {
     string Provider { get; }
     Task<GatewayCheckoutSession> CreateCheckoutAsync(GatewayCheckoutRequest request, CancellationToken cancellationToken);
-    Task<GatewayCheckoutStatus> GetCheckoutStatusAsync(string providerReference, CancellationToken cancellationToken);
+    Task<GatewayCheckoutStatus> GetCheckoutStatusAsync(string providerReference, string sellerAccessToken, CancellationToken cancellationToken);
+
+    /// <summary>URL de autorización OAuth de la cuenta receptora (R6.3). <paramref name="state"/> es de un solo uso.</summary>
+    string BuildAuthorizationUrl(string state, string redirectUri);
+
+    /// <summary>Canjea el código OAuth. <see cref="GatewayAuthorizationException"/> si el código es inválido, ya usado o de otra redirección.</summary>
+    Task<GatewaySellerCredentials> ExchangeAuthorizationCodeAsync(string code, string redirectUri, CancellationToken cancellationToken);
+
+    /// <summary>Renueva el token antes de su vencimiento (E6). <see cref="GatewayAuthorizationException"/> si la cuenta desvinculó la aplicación.</summary>
+    Task<GatewaySellerCredentials> RefreshCredentialsAsync(string refreshToken, CancellationToken cancellationToken);
+
+    /// <summary>Consulta de verificación de titularidad (E5): qué cuenta corresponde al token.</summary>
+    Task<GatewaySellerAccount> GetSellerAccountAsync(string accessToken, CancellationToken cancellationToken);
 
     /// <summary>
     /// Consulta autoritativa de un pago notificado por webhook: devuelve la referencia externa con la que se creó la sesión, o
@@ -92,6 +122,14 @@ public sealed class SimulatedPaymentGateway(TimeProvider clock) : IPaymentGatewa
 {
     private readonly ConcurrentDictionary<string, SimulatedCheckout> _sessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, GatewayCheckoutSession> _byIdempotencyKey = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SimulatedSeller> _sellers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (string Seller, string RedirectUri, DateTimeOffset ExpiresAt)> _codes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (string Seller, DateTimeOffset ExpiresAt)> _accessTokens = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _refreshTokens = new(StringComparer.Ordinal);
+
+    /// <summary>Vigencia de los tokens simulados; en Mercado Pago es de 180 días.</summary>
+    public TimeSpan TokenLifetime { get; set; } = TimeSpan.FromDays(180);
+    public string AuthorizeUrl { get; set; } = "/simulador-pago/autorizar";
 
     public string Provider => GatewayProviders.Simulator;
     public string BaseUrl { get; set; } = "/simulador-pago";
@@ -102,19 +140,23 @@ public sealed class SimulatedPaymentGateway(TimeProvider clock) : IPaymentGatewa
     public Task<GatewayCheckoutSession> CreateCheckoutAsync(GatewayCheckoutRequest request, CancellationToken cancellationToken)
     {
         if (Unavailable) throw new GatewayUnavailableException("simulated gateway unavailable");
+        var seller = SellerFor(request.SellerAccessToken);
         var session = _byIdempotencyKey.GetOrAdd(request.IdempotencyKey, _ =>
         {
             var reference = "sim-" + Guid.NewGuid().ToString("N");
-            _sessions[reference] = new SimulatedCheckout(request);
+            _sessions[reference] = new SimulatedCheckout(request, seller);
             return new GatewayCheckoutSession(reference, $"{BaseUrl}/{reference}", request.ExpiresAt);
         });
         return Task.FromResult(session);
     }
 
-    public Task<GatewayCheckoutStatus> GetCheckoutStatusAsync(string providerReference, CancellationToken cancellationToken)
+    public Task<GatewayCheckoutStatus> GetCheckoutStatusAsync(string providerReference, string sellerAccessToken, CancellationToken cancellationToken)
     {
         if (Unavailable) throw new GatewayUnavailableException("simulated gateway unavailable");
+        var seller = SellerFor(sellerAccessToken);
         if (!_sessions.TryGetValue(providerReference, out var session)) throw new GatewayUnavailableException("unknown simulated session");
+        // Como en el proveedor real, una sesión sólo se consulta con el token de la cuenta que cobra.
+        if (session.Seller != seller) throw new GatewayAuthorizationException("session belongs to another seller");
         lock (session)
         {
             if (session.State is GatewayPaymentState.Open && clock.GetUtcNow() >= session.Request.ExpiresAt)
@@ -168,9 +210,81 @@ public sealed class SimulatedPaymentGateway(TimeProvider clock) : IPaymentGatewa
         }
     }
 
-    private sealed class SimulatedCheckout(GatewayCheckoutRequest request)
+    public string BuildAuthorizationUrl(string state, string redirectUri) =>
+        $"{AuthorizeUrl}?state={Uri.EscapeDataString(state)}&redirect_uri={Uri.EscapeDataString(redirectUri)}";
+
+    /// <summary>
+    /// Simula que la persona inicia sesión en la pasarela con <paramref name="sellerAccountId"/> y autoriza a TuCuota. Devuelve la URL de
+    /// retorno con el código OAuth (o con <c>error=access_denied</c> si rechaza).
+    /// </summary>
+    public string Authorize(string state, string redirectUri, string sellerAccountId, string? label = null, bool deny = false)
+    {
+        var separator = redirectUri.Contains('?', StringComparison.Ordinal) ? '&' : '?';
+        if (deny) return $"{redirectUri}{separator}error=access_denied&state={Uri.EscapeDataString(state)}";
+        var seller = _sellers.GetOrAdd(sellerAccountId, id => new SimulatedSeller(id, label ?? $"Cuenta simulada {id}"));
+        seller.Revoked = false;
+        var code = "simcode-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+        _codes[code] = (sellerAccountId, redirectUri, clock.GetUtcNow().AddMinutes(10));
+        return $"{redirectUri}{separator}code={code}&state={Uri.EscapeDataString(state)}";
+    }
+
+    public Task<GatewaySellerCredentials> ExchangeAuthorizationCodeAsync(string code, string redirectUri, CancellationToken cancellationToken)
+    {
+        if (Unavailable) throw new GatewayUnavailableException("simulated gateway unavailable");
+        if (!_codes.TryRemove(code, out var grant) || grant.RedirectUri != redirectUri || grant.ExpiresAt <= clock.GetUtcNow())
+            throw new GatewayAuthorizationException("invalid_grant");
+        return Task.FromResult(Issue(grant.Seller));
+    }
+
+    public Task<GatewaySellerCredentials> RefreshCredentialsAsync(string refreshToken, CancellationToken cancellationToken)
+    {
+        if (Unavailable) throw new GatewayUnavailableException("simulated gateway unavailable");
+        if (!_refreshTokens.TryRemove(refreshToken, out var seller) || _sellers[seller].Revoked) throw new GatewayAuthorizationException("invalid_grant");
+        return Task.FromResult(Issue(seller));
+    }
+
+    public Task<GatewaySellerAccount> GetSellerAccountAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        if (Unavailable) throw new GatewayUnavailableException("simulated gateway unavailable");
+        var seller = _sellers[SellerFor(accessToken)];
+        return Task.FromResult(new GatewaySellerAccount(seller.Id, seller.Label));
+    }
+
+    /// <summary>Simula que la cuenta receptora desvincula a TuCuota desde la pasarela: todos sus tokens dejan de valer.</summary>
+    public void RevokeSeller(string sellerAccountId)
+    {
+        if (_sellers.TryGetValue(sellerAccountId, out var seller)) seller.Revoked = true;
+    }
+
+    private GatewaySellerCredentials Issue(string seller)
+    {
+        var access = "simtoken-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        var refresh = "simrefresh-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        var expiresAt = clock.GetUtcNow() + TokenLifetime;
+        _accessTokens[access] = (seller, expiresAt);
+        _refreshTokens[refresh] = seller;
+        return new GatewaySellerCredentials(access, refresh, expiresAt, seller);
+    }
+
+    private string SellerFor(string accessToken)
+    {
+        if (string.IsNullOrEmpty(accessToken) || !_accessTokens.TryGetValue(accessToken, out var token) || token.ExpiresAt <= clock.GetUtcNow()
+            || _sellers[token.Seller].Revoked)
+            throw new GatewayAuthorizationException("invalid_token");
+        return token.Seller;
+    }
+
+    private sealed class SimulatedSeller(string id, string label)
+    {
+        public string Id { get; } = id;
+        public string Label { get; } = label;
+        public bool Revoked { get; set; }
+    }
+
+    private sealed class SimulatedCheckout(GatewayCheckoutRequest request, string seller)
     {
         public GatewayCheckoutRequest Request { get; } = request;
+        public string Seller { get; } = seller;
         public GatewayPaymentState State { get; set; } = GatewayPaymentState.Open;
         public string? PaymentId { get; set; }
         public decimal? PaidAmount { get; set; }

@@ -450,6 +450,29 @@ export interface FinancialDashboardResponse {
   disciplines: DisciplineDashboardResponse[];
 }
 
+export interface GatewayConnectionResponse {
+  id: string;
+  provider: string;
+  status: string;
+  sellerAccountId: string;
+  sellerLabel: string;
+  tokenExpiresAt: string;
+  lastRefreshedAt: string | null;
+  activatedAt: string;
+  activatedBy: string;
+  endedAt: string | null;
+  endReason: string | null;
+}
+
+export interface GatewayConnectionStatusResponse {
+  gatewayConfigured: boolean;
+  provider: string | null;
+  operational: boolean;
+  canManage: boolean;
+  active: null | GatewayConnectionResponse;
+  history: GatewayConnectionResponse[];
+}
+
 export interface GatewayCostRateResponse {
   id: string;
   provider: string;
@@ -809,6 +832,10 @@ export interface ReviewRegularizationItemRequest {
   expectedVersion: number;
 }
 
+export interface RevokeGatewayConnectionRequest {
+  reason: string | null;
+}
+
 export interface RevokeGuardianLinkRequest {
   reason: string;
 }
@@ -902,6 +929,13 @@ export interface SportsImportRowResponse {
   excludedAt: string | null;
 }
 
+export interface StartGatewayConnectionResponse {
+  challengeId: string;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+  maskedEmail: string;
+}
+
 export interface SuspendResponsibleRequest {
   reason: string;
 }
@@ -981,6 +1015,15 @@ export interface UpdateSportsCategoryStatusRequest {
 
 export interface UpdateSportsImportRowExclusionRequest {
   isExcluded: boolean;
+}
+
+export interface VerifyGatewayConnectionRequest {
+  challengeId: string;
+  code: string | null;
+}
+
+export interface VerifyGatewayConnectionResponse {
+  authorizationUrl: string;
 }
 
 export async function updateSportsCategory(categoryId: string, body: UpdateSportsCategoryRequest, baseUrl = '', init?: RequestInit): Promise<void> {
@@ -1601,6 +1644,36 @@ export async function setGatewayCostRate(body: SetGatewayCostRateRequest, baseUr
   const response = await fetch(`${baseUrl}/api/payments/gateway-cost-rates`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`SetGatewayCostRate failed with HTTP ${response.status}.`);
   return response.json() as Promise<GatewayCostRateResponse>;
+}
+
+export async function getGatewayConnection(baseUrl = '', init?: RequestInit): Promise<GatewayConnectionStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/connection`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetGatewayConnection failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayConnectionStatusResponse>;
+}
+
+export async function startGatewayConnection(baseUrl = '', init?: RequestInit): Promise<StartGatewayConnectionResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/connection/challenges`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`StartGatewayConnection failed with HTTP ${response.status}.`);
+  return response.json() as Promise<StartGatewayConnectionResponse>;
+}
+
+export async function verifyGatewayConnection(body: VerifyGatewayConnectionRequest, baseUrl = '', init?: RequestInit): Promise<VerifyGatewayConnectionResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/connection/verify`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`VerifyGatewayConnection failed with HTTP ${response.status}.`);
+  return response.json() as Promise<VerifyGatewayConnectionResponse>;
+}
+
+export async function completeGatewayConnection(baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/payments/connection/callback`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CompleteGatewayConnection failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function revokeGatewayConnection(body: RevokeGatewayConnectionRequest, baseUrl = '', init?: RequestInit): Promise<GatewayConnectionStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/connection/revoke`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RevokeGatewayConnection failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayConnectionStatusResponse>;
 }
 
 export async function getFinancialDashboard(baseUrl = '', init?: RequestInit): Promise<FinancialDashboardResponse> {
