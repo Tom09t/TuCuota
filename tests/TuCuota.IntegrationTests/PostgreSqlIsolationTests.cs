@@ -8,6 +8,7 @@ using TuCuota.Api.Contracts;
 using TuCuota.BuildingBlocks.Tenancy;
 using TuCuota.Modules.Access.Guardians;
 using TuCuota.Modules.Access.Persistence;
+using TuCuota.Modules.Notifications.Persistence;
 using TuCuota.Modules.Access.Reliability;
 using TuCuota.Modules.Access.Identity;
 using TuCuota.Modules.Access.Clubs;
@@ -438,6 +439,45 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
         insert.Parameters.AddWithValue(Guid.NewGuid()); insert.Parameters.AddWithValue(ClubB);
         var exception = await Assert.ThrowsAsync<PostgresException>(() => insert.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, exception.SqlState);
+    }
+
+    [Fact]
+    [Trait("SPEC", "SPEC-013")]
+    public async Task NotificationDeliveriesAndPreferencesAreIsolatedByPostgreSqlRls()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using (var notifications = new NotificationsDbContext(new DbContextOptionsBuilder<NotificationsDbContext>().UseNpgsql(_postgres.GetConnectionString(),
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", "notifications")).Options, TenantContext.Global()))
+        {
+            await notifications.Database.MigrateAsync(ct);
+            await notifications.Database.ExecuteSqlRawAsync($$"""
+                GRANT USAGE ON SCHEMA notifications TO {{ApplicationRole}};
+                GRANT SELECT, INSERT ON notifications.deliveries TO {{ApplicationRole}};
+                GRANT SELECT, INSERT, UPDATE ON notifications.preferences TO {{ApplicationRole}};
+                """, ct);
+        }
+        await using (var owner = new NpgsqlConnection(_postgres.GetConnectionString()))
+        {
+            await owner.OpenAsync(ct);
+            await using var insert = new NpgsqlCommand("""
+                INSERT INTO notifications.deliveries ("Id", "ClubId", "Type", "RecipientId", "RecipientMasked", "Channel", "Status", "CreatedAt")
+                VALUES (gen_random_uuid(), $1, 'payment.external.registered', gen_random_uuid(), 'a***@x.test', 'test-mailbox', 'Delivered', now()),
+                       (gen_random_uuid(), $2, 'payment.external.registered', gen_random_uuid(), 'b***@x.test', 'test-mailbox', 'Delivered', now())
+                """, owner);
+            insert.Parameters.AddWithValue(ClubA); insert.Parameters.AddWithValue(ClubB);
+            await insert.ExecuteNonQueryAsync(ct);
+        }
+        foreach (var club in new[] { ClubA, ClubB })
+        {
+            await using var connection = new NpgsqlConnection(ApplicationConnectionString());
+            await connection.OpenAsync(ct);
+            await using var transaction = await connection.BeginTransactionAsync(ct);
+            await SetTenantAsync(connection, transaction, club);
+            await using var count = new NpgsqlCommand("SELECT COUNT(*) FROM notifications.deliveries", connection, transaction);
+            Assert.Equal(1L, await count.ExecuteScalarAsync(ct));
+            await using var update = new NpgsqlCommand("UPDATE notifications.deliveries SET \"Status\" = 'NotDelivered'", connection, transaction);
+            await Assert.ThrowsAsync<PostgresException>(() => update.ExecuteNonQueryAsync(ct));
+        }
     }
 
     private async Task<long> CountVisibleGuardianRowsAsync(Guid sessionClubId, string table)

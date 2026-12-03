@@ -72,6 +72,8 @@ public static class ReportingEndpoints
             var fees = await billing.Fees.AsNoTracking().Where(x => ids.Contains(x.DisciplineId) && x.Period >= start && x.Period <= end).ToListAsync(ct);
             var paymentRows = await payments.Payments.AsNoTracking()
                 .Where(x => ids.Contains(x.DisciplineId) && x.PaidOn >= start && x.PaidOn <= lastDay)
+                // D4: un pago revertido deja de contar como recaudación; su historia se conserva en Payments.
+                .Where(x => !payments.Reversals.Any(r => r.PaymentId == x.Id))
                 .Select(x => new { x.Id, x.Origin, x.PaidOn }).ToListAsync(ct);
             var paymentIds = paymentRows.Select(x => x.Id).ToArray();
             var allocations = await payments.Allocations.AsNoTracking().Where(x => paymentIds.Contains(x.PaymentId)).ToListAsync(ct);

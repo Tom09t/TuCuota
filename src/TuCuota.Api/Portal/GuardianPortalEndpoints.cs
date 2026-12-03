@@ -14,6 +14,8 @@ using TuCuota.Modules.Access.Persistence;
 using TuCuota.Modules.Billing.Domain;
 using TuCuota.Modules.Billing.Persistence;
 using TuCuota.Modules.Billing.Services;
+using TuCuota.Modules.Notifications.Domain;
+using TuCuota.Modules.Notifications.Persistence;
 using TuCuota.Modules.Sports.Persistence;
 
 namespace TuCuota.Api.Portal;
@@ -49,10 +51,14 @@ public static class GuardianPortalEndpoints
         portal.MapGet("/fees", FeesAsync).WithName("ListGuardianPortalFees").Produces<PortalFeesResponse>().Produces(401);
         portal.MapPost("/payment-preview", PreviewAsync).WithName("PreviewGuardianPortalPayment").Produces<PortalPaymentPreviewResponse>()
             .ProducesValidationProblem().Produces(400).Produces(401).Produces(422);
+        portal.MapGet("/notification-preferences", ListPreferencesAsync).WithName("ListGuardianNotificationPreferences")
+            .Produces<List<PortalNotificationPreferenceResponse>>().Produces(401);
+        portal.MapPut("/notification-preferences", UpdatePreferenceAsync).WithName("UpdateGuardianNotificationPreference")
+            .Produces<List<PortalNotificationPreferenceResponse>>().Produces(400).Produces(401).Produces(404).Produces(422);
         portal.MapDelete("/session", SignOutAsync).WithName("EndGuardianPortalSession").Produces(204).Produces(400).Produces(401);
 
-        var mailbox = app.Services.GetRequiredService<IGuardianCodeDelivery>();
-        if (mailbox is TestGuardianMailbox testMailbox)
+        var mailbox = app.Services.GetRequiredService<IEmailDelivery>();
+        if (mailbox is TestEmailMailbox testMailbox)
         {
             // D3: buzón de prueba visible para el piloto. Sólo existe cuando el proceso lo habilita y sólo lo leen administradores.
             app.MapGet("/api/dev/guardian-mailbox", (HttpContext context, TenantContext tenant) =>
@@ -61,7 +67,7 @@ public static class GuardianPortalEndpoints
                 var isClubAdmin = context.User.FindFirstValue("identity_type") == "tenant" && tenant.HasTenant;
                 if (!isSuperadmin && !isClubAdmin) return Results.Forbid();
                 return Results.Ok(testMailbox.Messages.Where(x => isSuperadmin || x.ClubId == tenant.ClubId).Take(50)
-                    .Select(x => new GuardianMailboxMessageResponse(x.SentAt, x.To, x.ClubName, x.Code, x.ExpiresAt)).ToList());
+                    .Select(x => new GuardianMailboxMessageResponse(x.SentAt, x.Type, x.To, x.ClubName, x.Subject, x.Body, x.Code)).ToList());
             }).WithName("ListGuardianTestMailbox").Produces<List<GuardianMailboxMessageResponse>>().Produces(403);
         }
     }
@@ -90,7 +96,7 @@ public static class GuardianPortalEndpoints
     }
 
     private static async Task<IResult> RequestCodeAsync(PortalCodeRequest request, HttpContext context, IAntiforgery antiforgery,
-        AccessDbContext access, SportsDbContext sports, TenantContext tenant, GuardianPortalSecurity security, IGuardianCodeDelivery delivery,
+        AccessDbContext access, SportsDbContext sports, TenantContext tenant, GuardianPortalSecurity security, GuardianNotifier notifier, IEmailDelivery delivery,
         TimeProvider clock, CancellationToken ct)
     {
         if (!await HasValidAntiforgeryAsync(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
@@ -140,11 +146,14 @@ public static class GuardianPortalEndpoints
         };
         access.GuardianOtpChallenges.Add(stored);
         access.FunctionalAuditEvents.Add(PortalAudit(context, club.Id, guardian.Id.ToString(), null, "guardian.otp.requested", "GuardianOtpChallenge",
-            stored.Id.ToString(), new { MaskedEmail = GuardianPortalSecurity.Mask(guardian.Email), Channel = delivery.IsTestMailbox ? "test-mailbox" : "email" }));
+            stored.Id.ToString(), new { MaskedEmail = GuardianPortalSecurity.Mask(guardian.Email), delivery.Channel }));
         await access.SaveChangesAsync(ct);
         await access.Database.CommitTransactionAsync(ct);
         // ADR-0010: la entrega ocurre después del commit, fuera de la transacción.
-        await delivery.DeliverAsync(new GuardianCodeMessage(now, club.Id, guardian.Email, club.Name, code, stored.ExpiresAt), ct);
+        await notifier.NotifyAsync(club.Id, club.Name, NotificationCatalog.GuardianAccessCode, [new GuardianRecipient(guardian.Id, guardian.Email)],
+            $"Tu código de acceso a {club.Name}",
+            $"Tu código para ingresar al portal de {club.Name} es {code}. Vence en {(int)GuardianPortalPolicy.CodeLifetime.TotalMinutes} minutos. Si no lo pediste, ignorá este correo.",
+            stored.Id.ToString(), ct, code);
         return Results.Accepted(value: new PortalCodeResponse(stored.Id, (int)GuardianPortalPolicy.CodeLifetime.TotalSeconds,
             (int)GuardianPortalPolicy.ResendCooldown.TotalSeconds));
     }
@@ -265,6 +274,51 @@ public static class GuardianPortalEndpoints
         await access.SaveChangesAsync(ct);
         await context.SignOutAsync(GuardianAuthentication.Scheme);
         return Results.NoContent();
+    }
+
+    private static async Task<IResult> ListPreferencesAsync(HttpContext context, NotificationsDbContext notifications, CancellationToken ct)
+    {
+        var (clubId, guardianId, _) = Identity(context);
+        return Results.Ok(await PreferencesAsync(notifications, clubId, guardianId, ct));
+    }
+
+    /// <summary>D7: sólo los tipos informativos se pueden desactivar; el código de acceso es crítico.</summary>
+    private static async Task<IResult> UpdatePreferenceAsync(UpdatePortalNotificationPreferenceRequest request, HttpContext context, IAntiforgery antiforgery,
+        NotificationsDbContext notifications, AccessDbContext access, TimeProvider clock, CancellationToken ct)
+    {
+        if (!await HasValidAntiforgeryAsync(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
+        var type = NotificationCatalog.Find(request.Type ?? string.Empty);
+        if (type is null) return Results.NotFound();
+        if (!type.CanBeDisabled) return Results.UnprocessableEntity(new { code = "critical_notification" });
+        var (clubId, guardianId, sessionId) = Identity(context);
+        await BeginNotificationsAsync(notifications, clubId, ct);
+        var now = clock.GetUtcNow();
+        var preference = await notifications.Preferences.SingleOrDefaultAsync(x => x.RecipientId == guardianId && x.Type == type.Code, ct);
+        if (preference is null)
+            notifications.Preferences.Add(new NotificationPreference { ClubId = clubId, RecipientId = guardianId, Type = type.Code, Enabled = request.Enabled, UpdatedAt = now });
+        else { preference.Enabled = request.Enabled; preference.UpdatedAt = now; }
+        await notifications.SaveChangesAsync(ct);
+        await notifications.Database.CommitTransactionAsync(ct);
+        access.FunctionalAuditEvents.Add(PortalAudit(context, clubId, guardianId.ToString(), sessionId.ToString(), "guardian.notification-preference.updated",
+            "NotificationPreference", type.Code, new { request.Enabled }));
+        await access.SaveChangesAsync(ct);
+        return Results.Ok(await PreferencesAsync(notifications, clubId, guardianId, ct));
+    }
+
+    private static async Task<List<PortalNotificationPreferenceResponse>> PreferencesAsync(NotificationsDbContext notifications, Guid clubId, Guid guardianId,
+        CancellationToken ct)
+    {
+        await BeginNotificationsAsync(notifications, clubId, ct);
+        var stored = await notifications.Preferences.AsNoTracking().Where(x => x.RecipientId == guardianId).ToDictionaryAsync(x => x.Type, x => x.Enabled, ct);
+        await notifications.Database.CommitTransactionAsync(ct);
+        return NotificationCatalog.All.Select(x => new PortalNotificationPreferenceResponse(x.Code, x.Label, !x.CanBeDisabled,
+            !x.CanBeDisabled || stored.GetValueOrDefault(x.Code, true))).ToList();
+    }
+
+    private static async Task BeginNotificationsAsync(NotificationsDbContext notifications, Guid clubId, CancellationToken ct)
+    {
+        await notifications.Database.BeginTransactionAsync(ct);
+        await notifications.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.club_id', {clubId.ToString()}, true)", ct);
     }
 
     private sealed record LinkedEnrollment(Guid EnrollmentId, Guid DisciplineId, string PlayerName, string CategoryName);

@@ -36,6 +36,7 @@ using TuCuota.Api.Payments;
 using TuCuota.Api.Reporting;
 using TuCuota.Modules.Payments.Persistence;
 using TuCuota.Api.Portal;
+using TuCuota.Modules.Notifications.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -64,9 +65,11 @@ builder.Services.AddScoped<AdministrativeCookieEvents>();
 builder.Services.AddScoped<GuardianCookieEvents>();
 builder.Services.AddSingleton<GuardianPortalSecurity>();
 if (builder.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("TuCuota:Portal:UseTestMailbox"))
-    builder.Services.AddSingleton<IGuardianCodeDelivery, TestGuardianMailbox>();
+    builder.Services.AddSingleton<IEmailDelivery, TestEmailMailbox>();
 else
-    builder.Services.AddSingleton<IGuardianCodeDelivery, UnconfiguredGuardianCodeDelivery>();
+    builder.Services.AddSingleton<IEmailDelivery, UnconfiguredEmailDelivery>();
+builder.Services.AddSingleton<GuardianNotifier>();
+builder.Services.AddSingleton<TuCuota.Api.Payments.ExternalPaymentNotifications>();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
@@ -128,6 +131,9 @@ builder.Services.AddDbContext<CommercialDbContext>(options =>
     options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
         npgsql.MigrationsHistoryTable("__ef_migrations_history", "commercial")));
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddDbContext<NotificationsDbContext>(options =>
+    options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
+        npgsql.MigrationsHistoryTable("__ef_migrations_history", "notifications")));
 builder.Services.AddDbContext<PaymentsDbContext>(options =>
     options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
         npgsql.MigrationsHistoryTable("__ef_migrations_history", "payments")));
@@ -153,6 +159,8 @@ if (builder.Environment.IsDevelopment()
     await commercialDb.Database.MigrateAsync();
     var paymentsDb = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
     await paymentsDb.Database.MigrateAsync();
+    var notificationsDb = scope.ServiceProvider.GetRequiredService<NotificationsDbContext>();
+    await notificationsDb.Database.MigrateAsync();
     await DevelopmentAdministratorBootstrap.ApplyAsync(scope.ServiceProvider, builder.Configuration);
 }
 

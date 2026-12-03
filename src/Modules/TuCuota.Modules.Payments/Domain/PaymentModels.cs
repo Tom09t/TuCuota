@@ -59,6 +59,22 @@ public sealed class PaymentAllocation
     public required string Currency { get; init; }
 }
 
+/// <summary>
+/// Reversión controlada de un pago externo mal registrado (D4, aprobada 2026-12-03). No modifica el pago ni sus imputaciones:
+/// se registra aparte y las cuotas vuelven a pendientes en Billing dentro de la misma transacción.
+/// </summary>
+public sealed class PaymentReversal
+{
+    public required Guid Id { get; init; }
+    public required Guid ClubId { get; init; }
+    public required Guid DisciplineId { get; init; }
+    public required Guid PaymentId { get; init; }
+    public required string Reason { get; init; }
+    public required string ReversedBy { get; init; }
+    public required string ReversedByRole { get; init; }
+    public required DateTimeOffset ReversedAt { get; init; }
+}
+
 public sealed class PaymentsAuditEvent
 {
     public required Guid AuditId { get; init; }

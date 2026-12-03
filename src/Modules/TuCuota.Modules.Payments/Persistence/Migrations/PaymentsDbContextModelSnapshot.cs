@@ -156,12 +156,54 @@ namespace TuCuota.Modules.Payments.Persistence.Migrations
                     b.HasIndex("PaymentId", "FeeId")
                         .IsUnique();
 
-                    b.HasIndex("ClubId", "DisciplineId", "FeeId")
-                        .IsUnique();
+                    b.HasIndex("ClubId", "DisciplineId", "FeeId");
 
                     b.ToTable("allocations", "payments", t =>
                         {
                             t.HasCheckConstraint("ck_allocation_amount", "\"FeeAmount\" >= 0 AND \"LateCharge\" >= 0 AND \"Amount\" = \"FeeAmount\" + \"LateCharge\"");
+                        });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Payments.Domain.PaymentReversal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DisciplineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PaymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset>("ReversedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ReversedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ReversedByRole")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PaymentId")
+                        .IsUnique();
+
+                    b.ToTable("reversals", "payments", t =>
+                        {
+                            t.HasCheckConstraint("ck_reversal_reason", "length(btrim(\"Reason\")) >= 3");
                         });
                 });
 
@@ -235,6 +277,15 @@ namespace TuCuota.Modules.Payments.Persistence.Migrations
                 });
 
             modelBuilder.Entity("TuCuota.Modules.Payments.Domain.PaymentAllocation", b =>
+                {
+                    b.HasOne("TuCuota.Modules.Payments.Domain.Payment", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Payments.Domain.PaymentReversal", b =>
                 {
                     b.HasOne("TuCuota.Modules.Payments.Domain.Payment", null)
                         .WithMany()

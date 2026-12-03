@@ -26,4 +26,6 @@ public sealed record PortalPaymentPreviewItemResponse(Guid FeeId, Guid Enrollmen
     DateOnly Period, DateOnly DueDate, decimal Amount, decimal LateCharge, decimal TotalDue);
 public sealed record PortalPaymentPreviewResponse(DateOnly AsOf, string Currency, IReadOnlyList<PortalPaymentPreviewItemResponse> Items,
     decimal Total, bool OnlinePaymentAvailable, string Notice);
-public sealed record GuardianMailboxMessageResponse(DateTimeOffset SentAt, string To, string ClubName, string Code, DateTimeOffset ExpiresAt);
+public sealed record GuardianMailboxMessageResponse(DateTimeOffset SentAt, string Type, string To, string ClubName, string Subject, string Body, string? Code);
+public sealed record PortalNotificationPreferenceResponse(string Type, string Label, bool Critical, bool Enabled);
+public sealed record UpdatePortalNotificationPreferenceRequest(string Type, bool Enabled);

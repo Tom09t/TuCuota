@@ -55,46 +55,48 @@ public sealed partial class GuardianPortalSecurity
     public string DestinationId(Guid clubId, string dni, Guid guardianId) => Hash("destination", clubId.ToString("N"), dni, guardianId.ToString("N"))[..32];
 }
 
-public sealed record GuardianCodeMessage(DateTimeOffset SentAt, Guid ClubId, string To, string ClubName, string Code, DateTimeOffset ExpiresAt);
+/// <summary>Correo saliente hacia un responsable. <c>Code</c> sólo viaja en memoria para el buzón de prueba; nunca se persiste.</summary>
+public sealed record OutboundEmail(DateTimeOffset SentAt, Guid ClubId, string Type, string To, string ClubName, string Subject, string Body, string? Code = null);
 
-/// <summary>Entrega del OTP. Se invoca después del commit; nunca dentro de una transacción de base (ADR-0010).</summary>
-public interface IGuardianCodeDelivery
+/// <summary>Canal de correo. Se invoca después del commit; nunca dentro de una transacción de base (ADR-0010).</summary>
+public interface IEmailDelivery
 {
-    bool IsTestMailbox { get; }
-    Task DeliverAsync(GuardianCodeMessage message, CancellationToken cancellationToken);
+    string Channel { get; }
+    /// <returns><c>true</c> si el mensaje quedó entregado al canal.</returns>
+    Task<bool> DeliverAsync(OutboundEmail message, CancellationToken cancellationToken);
 }
 
 /// <summary>
-/// Buzón de prueba en memoria aprobado para el piloto (D3): no persiste códigos y sólo existe en procesos que lo habilitan
-/// explícitamente. El envío real por correo se integra antes de Producción.
+/// Buzón de prueba en memoria aprobado para el piloto (D3): sólo existe en procesos que lo habilitan explícitamente.
+/// El envío real por correo se integra antes de Producción.
 /// </summary>
-public sealed class TestGuardianMailbox : IGuardianCodeDelivery
+public sealed class TestEmailMailbox : IEmailDelivery
 {
     private const int Capacity = 200;
-    private readonly ConcurrentQueue<GuardianCodeMessage> _messages = new();
-    public bool IsTestMailbox => true;
+    private readonly ConcurrentQueue<OutboundEmail> _messages = new();
+    public string Channel => "test-mailbox";
 
-    public Task DeliverAsync(GuardianCodeMessage message, CancellationToken cancellationToken)
+    public Task<bool> DeliverAsync(OutboundEmail message, CancellationToken cancellationToken)
     {
         _messages.Enqueue(message);
         while (_messages.Count > Capacity && _messages.TryDequeue(out _)) { }
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 
-    public IReadOnlyList<GuardianCodeMessage> Messages => _messages.Reverse().ToList();
+    public IReadOnlyList<OutboundEmail> Messages => _messages.Reverse().ToList();
 }
 
 /// <summary>Sin canal configurado no se entrega nada: falla cerrado y lo deja registrado.</summary>
-public sealed partial class UnconfiguredGuardianCodeDelivery(ILogger<UnconfiguredGuardianCodeDelivery> logger) : IGuardianCodeDelivery
+public sealed partial class UnconfiguredEmailDelivery(ILogger<UnconfiguredEmailDelivery> logger) : IEmailDelivery
 {
-    public bool IsTestMailbox => false;
+    public string Channel => "unconfigured";
 
-    public Task DeliverAsync(GuardianCodeMessage message, CancellationToken cancellationToken)
+    public Task<bool> DeliverAsync(OutboundEmail message, CancellationToken cancellationToken)
     {
-        LogNotDelivered(logger);
-        return Task.CompletedTask;
+        LogNotDelivered(logger, message.Type);
+        return Task.FromResult(false);
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Guardian OTP delivery channel is not configured; code was not delivered.")]
-    private static partial void LogNotDelivered(ILogger logger);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Email delivery channel is not configured; {Type} was not delivered.")]
+    private static partial void LogNotDelivered(ILogger logger, string type);
 }
