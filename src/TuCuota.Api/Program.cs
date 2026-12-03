@@ -76,6 +76,7 @@ else
     builder.Services.AddSingleton<IEmailDelivery, UnconfiguredEmailDelivery>();
 builder.Services.AddSingleton<GuardianNotifier>();
 builder.Services.AddSingleton<TuCuota.Api.Payments.ExternalPaymentNotifications>();
+builder.Services.AddScoped<TuCuota.Api.Reconciliation.IncidentService>();
 // R6.1: la pasarela se registra sólo si está configurada. Sin pasarela, el pago online queda deshabilitado (DEC-170).
 // El simulador es el valor por defecto en Desarrollo; Mercado Pago (E1) se agrega en R6.4.
 builder.Services.Configure<TuCuota.Api.Payments.OnlineCheckoutOptions>(builder.Configuration.GetSection("TuCuota:Payments"));
@@ -117,6 +118,7 @@ static void AddOnlinePayments(WebApplicationBuilder builder)
     builder.Services.AddScoped<TuCuota.Api.Payments.OnlineCheckoutService>();
     builder.Services.AddScoped<TuCuota.Api.Payments.Evidence.PaymentsNotices>();
     builder.Services.AddScoped<TuCuota.Api.Payments.Evidence.UncertainPaymentService>();
+    builder.Services.AddScoped<TuCuota.Api.Reconciliation.ReconciliationService>();
     // R6.6 (E10): repositorio privado compatible con S3. Sin configuración no se aceptan evidencias ni resoluciones excepcionales.
     var evidence = builder.Configuration.GetSection("TuCuota:Payments:Evidence").Get<TuCuota.Api.Payments.Evidence.EvidenceStorageOptions>();
     if (evidence is { IsConfigured: true })
@@ -196,6 +198,9 @@ builder.Services.AddDbContext<NotificationsDbContext>(options =>
 builder.Services.AddDbContext<PaymentsDbContext>(options =>
     options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
         npgsql.MigrationsHistoryTable("__ef_migrations_history", "payments")));
+builder.Services.AddDbContext<TuCuota.Modules.Reconciliation.Persistence.ReconciliationDbContext>(options =>
+    options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
+        npgsql.MigrationsHistoryTable("__ef_migrations_history", "reconciliation")));
 if (!string.IsNullOrWhiteSpace(connectionString))
 {
     healthChecks.AddCheck<PostgreSqlReadinessHealthCheck>("postgresql", tags: ["ready"]);
@@ -220,6 +225,7 @@ if (builder.Environment.IsDevelopment()
     await paymentsDb.Database.MigrateAsync();
     var notificationsDb = scope.ServiceProvider.GetRequiredService<NotificationsDbContext>();
     await notificationsDb.Database.MigrateAsync();
+    await scope.ServiceProvider.GetRequiredService<TuCuota.Modules.Reconciliation.Persistence.ReconciliationDbContext>().Database.MigrateAsync();
     await DevelopmentAdministratorBootstrap.ApplyAsync(scope.ServiceProvider, builder.Configuration);
 }
 
@@ -252,6 +258,7 @@ app.MapGatewayConnectionEndpoints();
 TuCuota.Api.Payments.Evidence.UncertainPaymentEndpoints.MapUncertainPaymentEndpoints(app);
 app.MapGatewayWebhookEndpoints();
 app.MapReportingEndpoints();
+TuCuota.Api.Reconciliation.ReconciliationEndpoints.MapReconciliationEndpoints(app);
 app.MapGuardianLinkEndpoints();
 app.MapGuardianPortalEndpoints();
 app.MapHealthChecks("/health/live", new HealthCheckOptions

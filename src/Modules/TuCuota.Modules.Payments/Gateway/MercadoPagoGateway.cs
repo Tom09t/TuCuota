@@ -105,6 +105,39 @@ public sealed class MercadoPagoGateway(HttpClient http, MercadoPagoOptions optio
         catch (GatewayNotFoundException) { return null; }
     }
 
+    /// <summary>
+    /// R6.7 — La orden no informa la liquidación: se busca el pago por <c>external_reference</c> en <c>/v1/payments/search</c> con el token de la
+    /// cuenta receptora (sandbox 2026-12-03: <c>money_release_status</c>, <c>money_release_date</c>, <c>fee_details</c> y
+    /// <c>transaction_details.net_received_amount</c>).
+    /// </summary>
+    public async Task<GatewaySettlement> GetSettlementAsync(string externalReference, string sellerAccessToken, CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Get,
+            $"v1/payments/search?external_reference={Uri.EscapeDataString(externalReference)}&sort=date_created&criteria=desc&limit=20");
+        Authorize(message, sellerAccessToken);
+        PaymentSearchResponse search;
+        try { search = await SendAsync<PaymentSearchResponse>(message, cancellationToken); }
+        catch (GatewayNotFoundException) { return new(GatewaySettlementState.NotFound, null, null, null, null, null, null, "not_found"); }
+        return MapSettlement(search.Results ?? []);
+    }
+
+    /// <summary>Traduce los pagos de la referencia. Un pago aprobado prevalece; una devolución o contracargo se informa como reversión.</summary>
+    internal static GatewaySettlement MapSettlement(IReadOnlyList<PaymentResult> results)
+    {
+        var payment = results.FirstOrDefault(x => x.Status is "approved" or "in_mediation")
+            ?? results.FirstOrDefault(x => x.Status is "refunded" or "charged_back");
+        if (payment is null) return new(GatewaySettlementState.NotFound, null, null, null, null, null, null, "not_found");
+        var fees = payment.FeeDetails ?? [];
+        var gatewayFee = fees.Where(x => x.Type is not "application_fee" && x.FeePayer is null or "collector").Sum(x => x.Amount ?? 0m);
+        var platformFee = fees.Where(x => x.Type == "application_fee").Sum(x => x.Amount ?? 0m);
+        var id = payment.Id?.ToString(CultureInfo.InvariantCulture);
+        if (payment.Status is "refunded" or "charged_back")
+            return new(GatewaySettlementState.Reversed, id, payment.TransactionAmount, gatewayFee, platformFee, null, payment.MoneyReleaseDate, payment.Status);
+        var state = payment.MoneyReleaseStatus == "released" ? GatewaySettlementState.Released : GatewaySettlementState.Pending;
+        var detail = payment.Status == "in_mediation" ? "in_mediation" : payment.MoneyReleaseStatus ?? "pending";
+        return new(state, id, payment.TransactionAmount, gatewayFee, platformFee, payment.TransactionDetails?.NetReceivedAmount, payment.MoneyReleaseDate, detail);
+    }
+
     public string BuildAuthorizationUrl(string state, string redirectUri)
     {
         if (string.IsNullOrWhiteSpace(options.ClientId)) throw new GatewayUnavailableException("mercadopago_client_id_missing");
@@ -230,6 +263,15 @@ public sealed class MercadoPagoGateway(HttpClient http, MercadoPagoOptions optio
     internal sealed record OrderTransactions(IReadOnlyList<OrderPayment>? Payments);
     internal sealed record OrderPayment(string? Id, string? Status, [property: JsonPropertyName("status_detail")] string? StatusDetail,
         [property: JsonPropertyName("paid_amount")] string? PaidAmount);
+
+    internal sealed record PaymentSearchResponse(IReadOnlyList<PaymentResult>? Results);
+    internal sealed record PaymentResult(long? Id, string? Status, [property: JsonPropertyName("transaction_amount")] decimal? TransactionAmount,
+        [property: JsonPropertyName("money_release_status")] string? MoneyReleaseStatus,
+        [property: JsonPropertyName("money_release_date")] DateTimeOffset? MoneyReleaseDate,
+        [property: JsonPropertyName("fee_details")] IReadOnlyList<PaymentFee>? FeeDetails,
+        [property: JsonPropertyName("transaction_details")] PaymentTransactionDetails? TransactionDetails);
+    internal sealed record PaymentFee(string? Type, decimal? Amount, [property: JsonPropertyName("fee_payer")] string? FeePayer);
+    internal sealed record PaymentTransactionDetails([property: JsonPropertyName("net_received_amount")] decimal? NetReceivedAmount);
 
     private sealed record TokenResponse([property: JsonPropertyName("access_token")] string? AccessToken,
         [property: JsonPropertyName("refresh_token")] string? RefreshToken, [property: JsonPropertyName("expires_in")] long? ExpiresIn,

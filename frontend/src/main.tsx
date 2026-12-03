@@ -16,6 +16,8 @@ import type { GatewayProviderSettingResponse } from './api/generated';
 import { createEvidenceAccess, createEvidenceAccessAsSuperadministrator, getEvidenceRetention, listAllUncertainPayments, listUncertainPayments, resolveUncertainPaymentAsUnpaid, setEvidenceRetention } from './api/generated';
 import type { FinancialEvidenceResponse, UncertainPaymentResponse } from './api/generated';
 import type { GatewayConnectionResponse } from './api/generated';
+import { createResolutionType, getReconciliationSettings, listActiveResolutionTypes, listClubReconciliationDifferences, listClubReconciliationRuns, listInternalNotifications, listReconciliationDifferences, listReconciliationRuns, listResolutionTypes, listSettlements, reopenDifference, resolveDifference, setReconciliationSettings, startDifferenceReview, startReconciliationRun, startReconciliationRunAsSuperadministrator, updateResolutionType } from './api/generated';
+import type { InternalNotificationResponse, ReconciliationDifferenceResponse, ReconciliationRunResponse, StartReconciliationRunRequest } from './api/generated';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -300,9 +302,12 @@ function TotalsTable({ totals }: { totals: DashboardTotalsResponse }) {
     ['Deuda vencida', `${totals.feesOverdue} · ${money(totals.overdueAmount)} + recargo ${money(totals.overdueLateCharges)} = ${money(totals.overdueTotal)} ARS`],
     ['Cobrado por pagos externos', `${money(totals.collectedExternal)} ARS (recargos ${money(totals.collectedExternalLateCharges)})`],
     ['Cobrado online', `${money(totals.collectedOnline)} ARS`],
-    ['Comisión de plataforma', totals.platformCommission == null ? 'No disponible' : `${money(totals.platformCommission)} ARS`],
-    ['Costo de pasarela', totals.gatewayCost == null ? 'No disponible' : `${money(totals.gatewayCost)} ARS`],
-    ['Neto', `${money(totals.net)} ARS`],
+    ['Aprobado online (pagado por responsables)', `${money(totals.onlineApproved)} ARS`],
+    ['Liquidado en la cuenta de la disciplina', `${money(totals.onlineSettled)} ARS`],
+    ['Pendiente de liquidar', `${money(totals.onlinePendingSettlement)} ARS`],
+    ['Cargo de servicio (lo paga el responsable)', totals.platformCommission == null ? 'Sin pagos online' : `${money(totals.platformCommission)} ARS`],
+    ['Costo de pasarela', totals.gatewayCost == null ? 'Todavía no informado' : `${money(totals.gatewayCost)} ARS${totals.gatewayCostPendingPayments ? ` (faltan ${totals.gatewayCostPendingPayments} pagos por informar)` : ''}`],
+    ['Neto (cobrado − costo de pasarela)', `${money(totals.net)} ARS`],
   ];
   return <dl>{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
 }
@@ -507,6 +512,129 @@ function UncertainPayments({ superadmin }: { superadmin: boolean }) {
   return <section aria-labelledby="uncertain-title"><h2 id="uncertain-title">Pagos online inciertos</h2>
     {cases.isError && <p role="alert">No fue posible consultar los pagos inciertos.</p>}
     <ul>{cases.data?.map(item => <UncertainCase key={item.checkoutId} item={item} superadmin={superadmin} />)}</ul>
+  </section>;
+}
+
+/** R6.7 — Notificaciones internas de incidentes (SPEC-014; sin correo). */
+const incidentTypeLabels: Record<string, string> = {
+  'reconciliation.difference.overdue': 'Conciliación vencida', 'reconciliation.run.failed': 'Conciliación sin respuesta', 'payment.connection.unavailable': 'Cobro online no disponible',
+};
+function InternalNotifications() {
+  const [history, setHistory] = useState(false);
+  const notices = useQuery({ queryKey: ['internal-notifications'], queryFn: () => listInternalNotifications('', credentials) });
+  const read = useMutation({ mutationFn: async (item: InternalNotificationResponse) => {
+      const response = await fetch(`/api/notifications/internal/${item.id}/read?clubId=${item.clubId}`, { ...credentials, method: 'POST', headers: await csrfHeaders() });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    }, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['internal-notifications'] }) });
+  const visible = (notices.data ?? []).filter(item => history || item.resolvedAt == null);
+  if (!notices.data?.length && !notices.isError) return null;
+  return <section aria-labelledby="notices-title"><h2 id="notices-title">Avisos internos</h2>
+    <label><input type="checkbox" checked={history} onChange={event => setHistory(event.target.checked)} /> Ver también los resueltos</label>
+    {notices.isError && <p role="alert">No fue posible consultar los avisos.</p>}
+    {!visible.length && <p>No hay avisos activos.</p>}
+    <ul>{visible.map(item => <li key={item.id}><div><strong>{incidentTypeLabels[item.type] ?? item.title}</strong>
+      <span>{item.detail}</span>
+      <small>{new Date(item.updatedAt).toLocaleString('es-AR')}{item.occurrences > 1 ? ` · ${item.occurrences} ocurrencias` : ''}{item.resolvedAt ? ` · resuelto ${new Date(item.resolvedAt).toLocaleString('es-AR')}` : ''}{item.readAt ? ' · leído' : ''}</small></div>
+      {!item.readAt && <button className="secondary" disabled={read.isPending} onClick={() => read.mutate(item)}>Marcar leído</button>}</li>)}</ul>
+  </section>;
+}
+
+const settlementStatusLabels: Record<string, string> = { Pending: 'Pendiente de liquidar', Settled: 'Liquidado', Missing: 'No informado por la pasarela', Reversed: 'Devuelto o contracargado' };
+const differenceKindLabels: Record<string, string> = {
+  AmountMismatch: 'Importe distinto', MissingOperation: 'Operación faltante', PendingSettlement: 'Liquidación demorada', Reversed: 'Devolución o contracargo', ApprovedAfterRelease: 'Cobro posterior a la liberación',
+};
+const differenceStatusLabels: Record<string, string> = { Detected: 'Detectada', InReview: 'En revisión', Resolved: 'Resuelta' };
+const runResultLabels: Record<string, string> = { Running: 'En curso', Succeeded: 'Completa', PartiallyFailed: 'Con errores parciales', Failed: 'Sin respuesta de la pasarela', Skipped: 'Omitida (otra en curso)' };
+const runLine = (run: ReconciliationRunResponse) => `${new Date(run.startedAt).toLocaleString('es-AR')} · ${run.trigger === 'Automatic' ? 'Automática' : 'Manual'} · ${runResultLabels[run.result] ?? run.result} · ${run.processed} operaciones (${run.settled} liquidadas, ${run.pending} pendientes, ${run.missing} faltantes, ${run.errors} con error) · ${run.differencesCreated} diferencias nuevas`;
+
+function ReconciliationRunForm({ start, pending }: { start: (body: StartReconciliationRunRequest) => void; pending: boolean }) {
+  const [mode, setMode] = useState('AllPending'); const [from, setFrom] = useState(''); const [to, setTo] = useState(''); const [operation, setOperation] = useState('');
+  return <form onSubmit={event => { event.preventDefault(); start({ mode, from: mode === 'DateRange' ? from : null, to: mode === 'DateRange' ? to : null, operation: mode === 'Operation' ? operation : null }); }}>
+    <label>Conciliar<select value={mode} onChange={event => setMode(event.target.value)}><option value="AllPending">Todas las pendientes</option><option value="DateRange">Un rango de fechas</option><option value="Operation">Una operación</option></select></label>
+    {mode === 'DateRange' && <><label>Desde<input type="date" required value={from} onChange={event => setFrom(event.target.value)} /></label><label>Hasta<input type="date" required value={to} onChange={event => setTo(event.target.value)} /></label></>}
+    {mode === 'Operation' && <label>Checkout, pago o referencia<input required maxLength={100} value={operation} onChange={event => setOperation(event.target.value)} /></label>}
+    <button disabled={pending}>Ejecutar conciliación</button></form>;
+}
+
+function DifferenceItem({ item, canResolve, reopen }: { item: ReconciliationDifferenceResponse; canResolve: boolean; reopen?: (reason: string) => void }) {
+  const types = useQuery({ queryKey: ['resolution-types-active'], queryFn: () => listActiveResolutionTypes('', credentials), enabled: canResolve && item.status === 'InReview' });
+  const [typeId, setTypeId] = useState(''); const [reason, setReason] = useState('');
+  const refresh = () => { queryClient.invalidateQueries({ queryKey: ['reconciliation'] }); queryClient.invalidateQueries({ queryKey: ['internal-notifications'] }); };
+  const review = useMutation({ mutationFn: async () => startDifferenceReview(item.id, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: refresh });
+  const resolve = useMutation({ mutationFn: async () => resolveDifference(item.id, { resolutionTypeId: typeId, reason }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: refresh });
+  return <li><div><strong>{differenceKindLabels[item.kind] ?? item.kind} · {differenceStatusLabels[item.status] ?? item.status}</strong>
+    <span>Operación {item.operationReference}{item.recipient ? ` · cuenta ${item.recipient}` : ''} · esperado {money(item.expectedAmount)} · liquidado {item.settledAmount == null ? '—' : money(item.settledAmount)} · diferencia {money(item.differenceAmount)} ARS</span>
+    <small>Detectada {new Date(item.detectedAt).toLocaleString('es-AR')}{item.clearedAt ? ' · la última consulta ya no la observa' : ''}{item.alertedAt ? ' · fuera de plazo' : ''}{item.reopenedFromId ? ` · reabierta: ${item.reopenReason}` : ''}</small>
+    {item.status === 'Resolved' && <small>{item.resolutionTypeName}: {item.resolutionReason}{item.reopenedById ? ' · reabierta en un registro nuevo' : ''}</small>}</div>
+    {canResolve && item.status === 'Detected' && <button className="secondary" disabled={review.isPending} onClick={() => review.mutate()}>Tomar en revisión</button>}
+    {canResolve && item.status === 'InReview' && <form onSubmit={event => { event.preventDefault(); resolve.mutate(); }}>
+      <label>Tipo<select required value={typeId} onChange={event => setTypeId(event.target.value)}><option value="">Elegir</option>{types.data?.map(type => <option key={type.id} value={type.id} title={type.description}>{type.name}</option>)}</select></label>
+      <label>Motivo<input required minLength={3} maxLength={2000} value={reason} onChange={event => setReason(event.target.value)} /></label>
+      <button disabled={resolve.isPending || !typeId || reason.trim().length < 3}>Resolver</button></form>}
+    {reopen && item.status === 'Resolved' && !item.reopenedById && <button className="secondary" onClick={() => { const why = window.prompt('Motivo de la reapertura (mínimo 10 caracteres)'); if (why && why.trim().length >= 10) reopen(why.trim()); }}>Reabrir</button>}
+    {(review.isError || resolve.isError) && <p role="alert">No fue posible actualizar la diferencia.</p>}</li>;
+}
+
+/** R6.7 — Conciliación de pagos online de la disciplina (administrador) o del club en modo lectura (delegado). */
+function Reconciliation({ canWrite }: { canWrite: boolean }) {
+  const settlements = useQuery({ queryKey: ['reconciliation', 'settlements'], queryFn: () => listSettlements('', credentials) });
+  const differences = useQuery({ queryKey: ['reconciliation', 'differences'], queryFn: () => listReconciliationDifferences('', credentials) });
+  const runs = useQuery({ queryKey: ['reconciliation', 'runs'], queryFn: () => listReconciliationRuns('', credentials) });
+  const start = useMutation({ mutationFn: async (body: StartReconciliationRunRequest) => startReconciliationRun(body, '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['reconciliation'] }); queryClient.invalidateQueries({ queryKey: ['internal-notifications'] }); } });
+  if (!settlements.data?.length && !differences.data?.length && !runs.data?.length && !canWrite) return null;
+  return <section aria-labelledby="reconciliation-title"><h2 id="reconciliation-title">Conciliación de pagos online</h2>
+    <p>Compara cada pago online aprobado con lo que liquidó la pasarela. Conciliar nunca modifica el pago ni las cuotas.</p>
+    {canWrite && <ReconciliationRunForm start={body => start.mutate(body)} pending={start.isPending} />}
+    {start.isError && <p role="alert">No fue posible ejecutar la conciliación (puede haber otra en curso o la operación no corresponde a tu disciplina).</p>}
+    <h3>Diferencias</h3>{!differences.data?.length && <p>Sin diferencias.</p>}
+    <ul>{differences.data?.map(item => <DifferenceItem key={item.id} item={item} canResolve={canWrite} />)}</ul>
+    <h3>Liquidaciones</h3><ul>{settlements.data?.map(item => <li key={item.id}><div><strong>{settlementStatusLabels[item.status] ?? item.status} · {money(item.expectedGross)} ARS</strong>
+      <span>Aprobado {new Date(item.approvedAt).toLocaleDateString('es-AR')} · costo de pasarela {item.gatewayFee == null ? 'sin informar' : money(item.gatewayFee)} · cargo de servicio {item.platformFee == null ? '—' : money(item.platformFee)} · neto {item.netAmount == null ? '—' : money(item.netAmount)}{item.expectedReleaseAt ? ` · liberación ${new Date(item.expectedReleaseAt).toLocaleDateString('es-AR')}` : ''}</span></div></li>)}</ul>
+    <h3>Ejecuciones</h3><ul>{runs.data?.slice(0, 10).map(run => <li key={run.id}><div><span>{runLine(run)}</span>{run.errorSummary && <small>{run.errorSummary}</small>}</div></li>)}</ul>
+  </section>;
+}
+
+/** R6.7 — Conciliación global, catálogo de resoluciones y configuración (superadministrador; E11, E12). */
+function ReconciliationAdmin({ clubs }: { clubs: ClubResponse[] }) {
+  const [clubId, setClubId] = useState('');
+  const differences = useQuery({ queryKey: ['reconciliation', 'admin-differences', clubId], queryFn: () => listClubReconciliationDifferences(clubId, '', credentials), enabled: !!clubId });
+  const runs = useQuery({ queryKey: ['reconciliation', 'admin-runs', clubId], queryFn: () => listClubReconciliationRuns(clubId, '', credentials), enabled: !!clubId });
+  const types = useQuery({ queryKey: ['resolution-types'], queryFn: () => listResolutionTypes('', credentials) });
+  const settings = useQuery({ queryKey: ['reconciliation-settings'], queryFn: () => getReconciliationSettings('', credentials) });
+  const [intervalHours, setIntervalHours] = useState(24); const [alertDays, setAlertDays] = useState(3); const [reason, setReason] = useState('');
+  const [typeName, setTypeName] = useState(''); const [typeDescription, setTypeDescription] = useState('');
+  useEffect(() => { if (settings.data) { setIntervalHours(settings.data.current.intervalHours); setAlertDays(settings.data.current.alertDays); } }, [settings.data]);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['reconciliation'] });
+  const start = useMutation({ mutationFn: async (body: StartReconciliationRunRequest) => startReconciliationRunAsSuperadministrator(clubId, body, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: refresh });
+  const reopen = useMutation({ mutationFn: async ({ id, why }: { id: string; why: string }) => reopenDifference(clubId, id, { reason: why }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: refresh });
+  const saveSettings = useMutation({ mutationFn: async () => setReconciliationSettings({ intervalHours, alertDays, reason }, '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: () => { setReason(''); queryClient.invalidateQueries({ queryKey: ['reconciliation-settings'] }); } });
+  const addType = useMutation({ mutationFn: async () => createResolutionType({ name: typeName, description: typeDescription, isActive: true }, '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: () => { setTypeName(''); setTypeDescription(''); queryClient.invalidateQueries({ queryKey: ['resolution-types'] }); } });
+  const toggleType = useMutation({ mutationFn: async ({ id, name, description, isActive }: { id: string; name: string; description: string; isActive: boolean }) =>
+    updateResolutionType(id, { name, description, isActive }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['resolution-types'] }) });
+  return <section aria-labelledby="reconciliation-admin-title"><h2 id="reconciliation-admin-title">Conciliación (todos los clubes)</h2>
+    <form onSubmit={event => { event.preventDefault(); saveSettings.mutate(); }}>
+      <label>Frecuencia automática<select value={intervalHours} onChange={event => setIntervalHours(Number(event.target.value))}>{(settings.data?.allowedIntervals ?? [6, 12, 24]).map(hours => <option key={hours} value={hours}>Cada {hours} h desde las 06:00</option>)}</select></label>
+      <label>Alerta a los días<input type="number" min={settings.data?.minAlertDays ?? 1} max={settings.data?.maxAlertDays ?? 30} value={alertDays} onChange={event => setAlertDays(Number(event.target.value))} /></label>
+      <label>Motivo<input required minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
+      <button disabled={saveSettings.isPending || reason.trim().length < 3}>Guardar configuración</button></form>
+    {settings.data && <p>Vigente: cada {settings.data.current.intervalHours} h desde las 06:00 de Buenos Aires; alerta a los {settings.data.current.alertDays} días calendario.</p>}
+    <h3>Tipos de resolución</h3>
+    <form onSubmit={event => { event.preventDefault(); addType.mutate(); }}><label>Nombre<input required minLength={3} maxLength={100} value={typeName} onChange={event => setTypeName(event.target.value)} /></label>
+      <label>Descripción<input required minLength={3} maxLength={500} value={typeDescription} onChange={event => setTypeDescription(event.target.value)} /></label><button disabled={addType.isPending}>Agregar tipo</button></form>
+    <ul>{types.data?.map(type => <li key={type.id}><div><strong>{type.name}</strong><span>{type.description}</span><small>{type.isActive ? 'Activo' : 'Inactivo'}</small></div>
+      <button className="secondary" disabled={toggleType.isPending} onClick={() => toggleType.mutate({ ...type, isActive: !type.isActive })}>{type.isActive ? 'Desactivar' : 'Activar'}</button></li>)}</ul>
+    <label>Club<select value={clubId} onChange={event => setClubId(event.target.value)}><option value="">Seleccionar</option>{clubs.map(club => <option key={club.id} value={club.id}>{club.name}</option>)}</select></label>
+    {clubId && <>
+      <ReconciliationRunForm start={body => start.mutate(body)} pending={start.isPending} />
+      {start.isError && <p role="alert">No fue posible ejecutar la conciliación.</p>}
+      <h3>Diferencias</h3>{!differences.data?.length && <p>Sin diferencias.</p>}
+      <ul>{differences.data?.map(item => <DifferenceItem key={item.id} item={item} canResolve={false} reopen={why => reopen.mutate({ id: item.id, why })} />)}</ul>
+      {reopen.isError && <p role="alert">No fue posible reabrir la diferencia.</p>}
+      <h3>Ejecuciones</h3><ul>{runs.data?.slice(0, 20).map(run => <li key={run.id}><div><span>{runLine(run)}</span>{run.errorSummary && <small>{run.errorSummary}</small>}</div></li>)}</ul>
+    </>}
   </section>;
 }
 
@@ -731,6 +859,8 @@ function App() {
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <ExternalPayments canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {session.data.role === 'DisciplineAdministrator' && <OnlineCollectionAccount />}
       {session.data.role === 'DisciplineAdministrator' && <UncertainPayments superadmin={false} />}
+      <InternalNotifications />
+      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <Reconciliation canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <FinancialDashboard isDelegate={isDelegate} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <GuardianLinks canWrite={session.data.role === 'DisciplineAdministrator'} />}
       <TestMailbox />
@@ -741,6 +871,7 @@ function App() {
         <PaymentProviderSettings />
         <UncertainPayments superadmin />
         <EvidenceRetentionSettings />
+        <ReconciliationAdmin clubs={clubs.data ?? []} />
         <section aria-labelledby="delegate-title"><h2 id="delegate-title">Primer delegado</h2><form onSubmit={submit(() => addDelegate.mutate())}>
           <label>Club<select required value={delegateClub} onChange={event => setDelegateClub(event.target.value)}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label>
           <label>Correo<input type="email" required value={delegateEmail} onChange={event => setDelegateEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={delegatePassword} onChange={event => setDelegatePassword(event.target.value)} /></label><button disabled={addDelegate.isPending}>Crear primer delegado</button>

@@ -9,7 +9,7 @@ using TuCuota.Modules.Payments.Persistence;
 namespace TuCuota.Api.Payments;
 
 public sealed record GatewayProcessorRun(int InboxProcessed, int InboxIgnored, int InboxRetried, int Swept, int OutboxDispatched, int OutboxRetried, int TokensRenewed = 0,
-    int ConnectionsChecked = 0, int UncertainAlerted = 0, int EvidenceFilesDeleted = 0);
+    int ConnectionsChecked = 0, int UncertainAlerted = 0, int EvidenceFilesDeleted = 0, int ReconciledDisciplines = 0, int DifferencesAlerted = 0);
 
 /// <summary>
 /// R6.2 — Procesa notificaciones del inbox, consulta checkouts abiertos que nadie consultó (barrido) y despacha el outbox.
@@ -29,7 +29,45 @@ public sealed partial class GatewayProcessor(IServiceScopeFactory scopes, IPayme
         var (dispatched, outboxRetried) = await DispatchOutboxAsync(ct);
         var (renewed, checkedConnections) = await RenewConnectionsAsync(ct);
         var (alerted, deleted) = await UncertainAndRetentionAsync(ct);
-        return new GatewayProcessorRun(processed, ignored, retried, swept, dispatched, outboxRetried, renewed, checkedConnections, alerted, deleted);
+        var (reconciled, differencesAlerted) = await ReconcileAsync(ct);
+        return new GatewayProcessorRun(processed, ignored, retried, swept, dispatched, outboxRetried, renewed, checkedConnections, alerted, deleted,
+            reconciled, differencesAlerted);
+    }
+
+    /// <summary>
+    /// R6.7 (E12): conciliación automática en cada horario programado y alertas de diferencias vencidas (días calendario de Buenos Aires).
+    /// </summary>
+    private async Task<(int Reconciled, int Alerted)> ReconcileAsync(CancellationToken ct)
+    {
+        DateTimeOffset? slot; int alertDays;
+        await using (var global = scopes.CreateAsyncScope())
+        {
+            var service = global.ServiceProvider.GetRequiredService<Reconciliation.ReconciliationService>();
+            alertDays = (await service.SettingAsync(ct)).AlertDays;
+            slot = await service.ClaimScheduleAsync(ct);
+        }
+        int disciplines = 0, failures = 0, alerted = 0;
+        foreach (var clubId in await ClubsAsync(ct))
+        {
+            if (slot is { } scheduled)
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                scope.ServiceProvider.GetRequiredService<TenantContext>().SetClub(clubId);
+                var (d, f) = await scope.ServiceProvider.GetRequiredService<Reconciliation.ReconciliationService>().RunScheduledClubAsync(clubId, scheduled, ct);
+                disciplines += d; failures += f;
+            }
+            await using (var scope = scopes.CreateAsyncScope())
+            {
+                scope.ServiceProvider.GetRequiredService<TenantContext>().SetClub(clubId);
+                alerted += await scope.ServiceProvider.GetRequiredService<Reconciliation.ReconciliationService>().AlertOverdueAsync(clubId, alertDays, ct);
+            }
+        }
+        if (slot is { } finished)
+        {
+            await using var global = scopes.CreateAsyncScope();
+            await global.ServiceProvider.GetRequiredService<Reconciliation.ReconciliationService>().FinishScheduleAsync(finished, disciplines, failures, ct);
+        }
+        return (disciplines, alerted);
     }
 
     /// <summary>

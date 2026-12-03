@@ -70,6 +70,30 @@ public sealed partial class MercadoPagoGatewayTests
         Assert.Equal("Bearer seller-token", handler.Requests.Single(x => x.Key == "GET v1/orders/O1").Authorization);
     }
 
+    [Theory]
+    [Trait("SPEC", "SPEC-009")]
+    // Forma real del sandbox (2026-12-03): pago aprobado, liberación pendiente, costo de Mercado Pago a cargo del vendedor.
+    [InlineData("""{"results":[{"id":192015829049,"status":"approved","transaction_amount":1050,"money_release_status":"pending","money_release_date":"2026-12-21T14:31:01.000-04:00","fee_details":[{"type":"mercadopago_fee","amount":43.05,"fee_payer":"collector"},{"type":"application_fee","amount":50,"fee_payer":"collector"}],"transaction_details":{"net_received_amount":956.95}}]}""",
+        GatewaySettlementState.Pending, "192015829049", "1050", "43.05", "50", "956.95")]
+    [InlineData("""{"results":[{"id":2,"status":"rejected","transaction_amount":1050,"money_release_status":"pending"},{"id":1,"status":"approved","transaction_amount":1050,"money_release_status":"released","fee_details":[{"type":"mercadopago_fee","amount":43.05,"fee_payer":"collector"}],"transaction_details":{"net_received_amount":1006.95}}]}""",
+        GatewaySettlementState.Released, "1", "1050", "43.05", "0", "1006.95")]
+    [InlineData("""{"results":[{"id":3,"status":"refunded","transaction_amount":1050,"money_release_status":"released"}]}""",
+        GatewaySettlementState.Reversed, "3", "1050", "0", "0", null)]
+    [InlineData("""{"results":[{"id":4,"status":"rejected","transaction_amount":1050}]}""", GatewaySettlementState.NotFound, null, null, null, null, null)]
+    [InlineData("""{"results":[]}""", GatewaySettlementState.NotFound, null, null, null, null, null)]
+    public async Task ReadsSettlementFromPaymentsSearchWithSellerToken(string search, GatewaySettlementState state, string? id, string? gross,
+        string? gatewayFee, string? platformFee, string? net)
+    {
+        var handler = new FakeHandler();
+        handler.On("GET users/me", 200, TestUser);
+        handler.On("GET v1/payments/search", 200, search);
+        var settlement = await Gateway(handler).GetSettlementAsync("tc2-ref", "seller-token", TestContext.Current.CancellationToken);
+        static decimal? D(string? v) => v is null ? null : decimal.Parse(v, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(state, settlement.State); Assert.Equal(id, settlement.ProviderPaymentId); Assert.Equal(D(gross), settlement.GrossAmount);
+        Assert.Equal(D(gatewayFee), settlement.GatewayFee); Assert.Equal(D(platformFee), settlement.PlatformFee); Assert.Equal(D(net), settlement.NetAmount);
+        Assert.Equal("Bearer seller-token", handler.Requests.Single(x => x.Key == "GET v1/payments/search").Authorization);
+    }
+
     [Fact]
     public async Task ProviderFailuresAreNeverConclusive()
     {

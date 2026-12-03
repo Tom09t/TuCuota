@@ -40,7 +40,8 @@ public sealed record ConnectionAvailability(ActiveConnection? Connection, string
 /// token. Una sola cuenta vigente por disciplina; los cambios dejan historia y los pagos ya iniciados conservan su cuenta.
 /// </summary>
 public sealed partial class GatewayConnectionService(IPaymentGateway gateway, PaymentsDbContext payments, AccessDbContext access, GuardianPortalSecurity security,
-    GatewayTokenProtector protector, IEmailDelivery email, TimeProvider clock, ILogger<GatewayConnectionService> logger)
+    GatewayTokenProtector protector, IEmailDelivery email, TimeProvider clock, ILogger<GatewayConnectionService> logger,
+    Reconciliation.IncidentService incidents)
 {
     public string Provider => gateway.Provider;
 
@@ -384,6 +385,13 @@ public sealed partial class GatewayConnectionService(IPaymentGateway gateway, Pa
             _ => $"La cuenta {snapshot.SellerLabel} no puede cobrar ({problem}). Los pagos online de la disciplina quedan bloqueados hasta que se resuelva en la cuenta.",
         };
         await NotifyDisciplineAdministratorsAsync(snapshot.ClubId, snapshot.DisciplineId, text, ct);
+        // R6.7 (E13): la indisponibilidad es un incidente interno por disciplina y proveedor; lo resuelve la recuperación verificada.
+        if (newHealth == ConnectionHealth.Operational)
+            await incidents.ResolveAsync(snapshot.ClubId, snapshot.DisciplineId, snapshot.Provider, TuCuota.Modules.Notifications.Domain.IncidentTypes.ConnectionUnavailable,
+                TuCuota.Modules.Notifications.Domain.IncidentResolutionSources.Automatic, null, "connection_verified", ct);
+        else
+            await incidents.RaiseAsync(snapshot.ClubId, snapshot.DisciplineId, snapshot.Provider, TuCuota.Modules.Notifications.Domain.IncidentTypes.ConnectionUnavailable,
+                newHealth == ConnectionHealth.Suspended ? "Pagos online suspendidos" : "Pagos online bloqueados", text, ct);
     }
 
     /// <summary>Token de la cuenta con la que se creó un checkout, aunque después haya sido reemplazada (SPEC-017).</summary>

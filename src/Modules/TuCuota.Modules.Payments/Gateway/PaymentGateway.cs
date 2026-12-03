@@ -46,6 +46,26 @@ public enum GatewayPaymentState
 public sealed record GatewayCheckoutStatus(GatewayPaymentState State, string? ProviderPaymentId, decimal? PaidAmount, string? Currency,
     DateTimeOffset? ConfirmedAt, string? Detail);
 
+/// <summary>R6.7 — Situación de la liquidación de un cobro aprobado, independiente de su estado de pago (SPEC-009).</summary>
+public enum GatewaySettlementState
+{
+    /// <summary>La pasarela no informa un cobro para la referencia (operación faltante).</summary>
+    NotFound,
+    /// <summary>Cobro aprobado cuyo dinero todavía no se liberó a la cuenta receptora.</summary>
+    Pending,
+    /// <summary>Dinero liberado a la cuenta receptora.</summary>
+    Released,
+    /// <summary>Cobro devuelto o contracargado después de aprobarse.</summary>
+    Reversed,
+}
+
+/// <summary>
+/// R6.7 — Liquidación informada por la pasarela. <c>GatewayFee</c> es el costo de la pasarela, <c>PlatformFee</c> el cargo de servicio que recibe
+/// TuCuota y <c>NetAmount</c> lo que se acredita a la disciplina. <c>ReleaseDate</c> es la fecha de liberación (prevista o efectiva).
+/// </summary>
+public sealed record GatewaySettlement(GatewaySettlementState State, string? ProviderPaymentId, decimal? GrossAmount, decimal? GatewayFee,
+    decimal? PlatformFee, decimal? NetAmount, DateTimeOffset? ReleaseDate, string? Detail);
+
 /// <summary>Error de la pasarela que no permite concluir el resultado. Nunca se interpreta como rechazo.</summary>
 public sealed class GatewayUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
 
@@ -91,6 +111,12 @@ public interface IPaymentGateway
     /// <c>null</c> si no existe o no pertenece a TuCuota. Nunca se confía en el cuerpo del webhook.
     /// </summary>
     Task<string?> FindExternalReferenceAsync(string topic, string resourceId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// R6.7 — Consulta la liquidación del cobro creado con <paramref name="externalReference"/>, con el token de la cuenta receptora. Nunca mueve
+    /// dinero. <see cref="GatewayUnavailableException"/> si el proveedor no responde: el resultado nunca se presume.
+    /// </summary>
+    Task<GatewaySettlement> GetSettlementAsync(string externalReference, string sellerAccessToken, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -176,6 +202,42 @@ public sealed class SimulatedPaymentGateway(TimeProvider clock) : IPaymentGatewa
             return Task.FromResult(new GatewayCheckoutStatus(session.State, session.PaymentId, session.PaidAmount, session.Request.Currency,
                 session.ConfirmedAt, session.Detail));
         }
+    }
+
+    /// <summary>Costo de pasarela simulado sobre el importe cobrado (Mercado Pago cobró 4,10% en el sandbox el 2026-12-03).</summary>
+    public decimal SettlementFeeRate { get; set; } = 0.041m;
+    /// <summary>Días hasta que el dinero se libera a la cuenta receptora.</summary>
+    public TimeSpan SettlementDelay { get; set; } = TimeSpan.FromDays(2);
+
+    public Task<GatewaySettlement> GetSettlementAsync(string externalReference, string sellerAccessToken, CancellationToken cancellationToken)
+    {
+        if (Unavailable) throw new GatewayUnavailableException("simulated gateway unavailable");
+        var seller = SellerFor(sellerAccessToken);
+        var session = _sessions.Values.FirstOrDefault(x => x.Request.ExternalReference == externalReference && x.Seller == seller);
+        if (session is null) return Task.FromResult(new GatewaySettlement(GatewaySettlementState.NotFound, null, null, null, null, null, null, "not_found"));
+        lock (session)
+        {
+            if (session.Settlement is { } forced) return Task.FromResult(forced);
+            if (session.State != GatewayPaymentState.Approved || session.ConfirmedAt is null)
+                return Task.FromResult(new GatewaySettlement(GatewaySettlementState.NotFound, null, null, null, null, null, null, "not_approved"));
+            if (session.PaidAmount is not > 0)
+                return Task.FromResult(new GatewaySettlement(GatewaySettlementState.Reversed, session.PaymentId, null, null, null, null, null, session.Detail));
+            var gross = session.PaidAmount.Value;
+            var fee = Math.Round(gross * SettlementFeeRate, 2, MidpointRounding.AwayFromZero);
+            var platform = session.Request.MarketplaceFee;
+            var release = session.ConfirmedAt.Value + SettlementDelay;
+            var state = clock.GetUtcNow() >= release ? GatewaySettlementState.Released : GatewaySettlementState.Pending;
+            return Task.FromResult(new GatewaySettlement(state, session.PaymentId, gross, fee, platform, gross - fee - platform, release,
+                state == GatewaySettlementState.Released ? "released" : "pending"));
+        }
+    }
+
+    /// <summary>Fija la liquidación que informa la pasarela (importes distintos, faltantes, demoras). <c>null</c> vuelve al cálculo normal. Sólo pruebas.</summary>
+    public bool ForceSettlement(string providerReference, GatewaySettlement? settlement)
+    {
+        if (!_sessions.TryGetValue(providerReference, out var session)) return false;
+        lock (session) session.Settlement = settlement;
+        return true;
     }
 
     private static readonly HashSet<string> Topics = new(StringComparer.Ordinal) { "payment" };
@@ -336,6 +398,7 @@ public sealed class SimulatedPaymentGateway(TimeProvider clock) : IPaymentGatewa
         public decimal? PaidAmount { get; set; }
         public DateTimeOffset? ConfirmedAt { get; set; }
         public string? Detail { get; set; }
+        public GatewaySettlement? Settlement { get; set; }
     }
 }
 

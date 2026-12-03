@@ -656,6 +656,223 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         await Assert.ThrowsAsync<PostgresException>(async () => await ScalarAsync($"""DELETE FROM payments.uncertain_resolutions WHERE "CheckoutId" = '{c.Id}'""", ct));
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-008;SPEC-009;SPEC-010;SPEC-014")]
+    [Trait("AC", "AC-009-01;AC-009-02;AC-009-03;AC-009-04;AC-009-05;AC-009-06;AC-009-07;AC-009-09;AC-009-10;AC-009-11;AC-009-12;AC-009-13;AC-010-01;AC-010-02;AC-010-03;AC-010-04;AC-010-05;AC-010-06;AC-010-07;AC-010-08;AC-010-10;AC-010-11;AC-010-12;AC-010-13;AC-010-14;AC-014-06;AC-014-07;AC-014-10;AC-014-11")]
+    public async Task ReconciliationComparesSettlementsWithoutTouchingPaymentsAndAlertsOncePerIncident()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory();
+        var simulator = factory.Services.GetRequiredService<SimulatedPaymentGateway>();
+        var processor = factory.Services.GetRequiredService<TuCuota.Api.Payments.GatewayProcessor>();
+        var mailbox = (TuCuota.Api.Portal.TestEmailMailbox)factory.Services.GetRequiredService<TuCuota.Api.Portal.IEmailDelivery>();
+        var s = await SetUpAsync(factory, ct);
+
+        async Task<OnlineCheckoutResponse> ApproveAsync(string key, Guid fee)
+        {
+            var created = (await CheckoutAsync(s.Guardian, key, [fee], HttpStatusCode.Created))!;
+            Resolve(simulator, created, GatewayPaymentState.Approved);
+            var approved = await GetAsync(s.Guardian, created.Id);
+            Assert.Equal("Approved", approved.Status);
+            return created;
+        }
+        var a = await ApproveAsync("recon-key-a", s.SofiaFutsalFee);
+        var b = await ApproveAsync("recon-key-b", s.TomasFutsalFee);
+        var c = await ApproveAsync("recon-key-c", s.LucasFutsalFee);
+        var h = await ApproveAsync("recon-key-h", s.SofiaHockeyFee);
+        // B: la pasarela liquidó un cargo de servicio distinto; C: la pasarela no informa el cobro.
+        simulator.ForceSettlement(Reference(b), new GatewaySettlement(GatewaySettlementState.Released, "simpay-b", 10500m, 430.50m, 400m, 9669.50m,
+            _time.GetUtcNow(), "released"));
+        simulator.ForceSettlement(Reference(c), new GatewaySettlement(GatewaySettlementState.NotFound, null, null, null, null, null, null, "not_found"));
+
+        // AC-009-01: sin conciliar, el pago sigue aprobado y no hay liquidación registrada.
+        Assert.Empty((await s.FutsalAdmin.GetFromJsonAsync<List<OnlineSettlementResponse>>("/api/reconciliation/settlements", ct))!);
+
+        // AC-010-12 / AC-010-02: el delegado consulta pero no ejecuta ni configura; el administrador no cambia la configuración global.
+        await SendAsync(s.Delegate, HttpMethod.Post, "/api/reconciliation/runs", new StartReconciliationRunRequest("AllPending"), HttpStatusCode.Forbidden);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Put, "/api/admin/reconciliation/settings", new SetReconciliationSettingRequest(24, 5, "intento"), HttpStatusCode.Forbidden);
+        // AC-010-10 / AC-010-11: el administrador no incluye otra disciplina ni operaciones ajenas.
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, "/api/reconciliation/runs", new StartReconciliationRunRequest("Operation", Operation: h.Id.ToString()),
+            HttpStatusCode.NotFound);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, "/api/reconciliation/runs", new StartReconciliationRunRequest("DateRange", new DateOnly(2027, 1, 10),
+            new DateOnly(2027, 1, 1)), HttpStatusCode.BadRequest);
+
+        // AC-009-02/03: ejecución manual de todas las pendientes de la disciplina.
+        var first = Assert.Single(await RunAsync(s.FutsalAdmin, new StartReconciliationRunRequest("AllPending")));
+        Assert.Equal("Succeeded", first.Result); Assert.Equal("Manual", first.Trigger);
+        Assert.Equal(3, first.Processed); Assert.Equal(1, first.Pending); Assert.Equal(1, first.Settled); Assert.Equal(1, first.Missing);
+        Assert.Equal(2, first.DifferencesCreated);
+        var settlements = (await s.FutsalAdmin.GetFromJsonAsync<List<OnlineSettlementResponse>>("/api/reconciliation/settlements", ct))!;
+        var settledA = settlements.Single(x => x.CheckoutId == a.Id);
+        Assert.Equal("Pending", settledA.Status); Assert.Equal(10500m, settledA.SettledGross); Assert.Equal(430.50m, settledA.GatewayFee);
+        Assert.Equal(500m, settledA.PlatformFee); Assert.Equal(9569.50m, settledA.NetAmount); Assert.Equal("seller-futsal", settledA.Recipient);
+        Assert.Equal("Approved", await CheckoutStatusAsync(a.Id, ct));
+        var differences = (await s.FutsalAdmin.GetFromJsonAsync<List<ReconciliationDifferenceResponse>>("/api/reconciliation/differences", ct))!;
+        var amount = Assert.Single(differences, x => x.Kind == "AmountMismatch");
+        Assert.Equal(b.Id, amount.CheckoutId); Assert.Equal(500m, amount.ExpectedAmount); Assert.Equal(400m, amount.SettledAmount);
+        Assert.Equal(-100m, amount.DifferenceAmount); Assert.Equal("simpay-b", amount.OperationReference); Assert.Equal("seller-futsal", amount.Recipient);
+        var missing = Assert.Single(differences, x => x.Kind == "MissingOperation");
+        Assert.Equal(c.Id, missing.CheckoutId); Assert.Equal("Detected", missing.Status);
+        var futsalId = missing.DisciplineId;
+        // AC-009-05 / AC-009-10: cada administrador ve sólo su disciplina; el delegado ve todo su club en modo lectura.
+        Assert.Empty((await s.HockeyAdmin.GetFromJsonAsync<List<ReconciliationDifferenceResponse>>("/api/reconciliation/differences", ct))!);
+        Assert.Equal(2, (await s.Delegate.GetFromJsonAsync<List<ReconciliationDifferenceResponse>>("/api/reconciliation/differences", ct))!.Count);
+        await SendAsync(s.Delegate, HttpMethod.Post, $"/api/reconciliation/differences/{missing.Id}/review", null, HttpStatusCode.Forbidden);
+
+        // AC-010-14: reconsultar no duplica: B ya liquidada no se vuelve a consultar y C actualiza su diferencia.
+        var second = Assert.Single(await RunAsync(s.FutsalAdmin, new StartReconciliationRunRequest("AllPending")));
+        Assert.Equal(2, second.Processed); Assert.Equal(0, second.DifferencesCreated); Assert.Equal(1, second.DifferencesUpdated);
+        Assert.Equal(2L, await ScalarAsync("""SELECT count(*) FROM reconciliation.differences""", ct));
+        var byOperation = Assert.Single(await RunAsync(s.FutsalAdmin, new StartReconciliationRunRequest("Operation", Operation: b.Id.ToString())));
+        Assert.Equal(1, byOperation.Processed); Assert.Equal(0, byOperation.DifferencesCreated);
+
+        // AC-010-08: con otra ejecución en curso sobre la disciplina, la manual se rechaza sin registros.
+        await using (var holder = new NpgsqlConnection(_postgres.GetConnectionString()))
+        {
+            await holder.OpenAsync(ct);
+            await using (var take = new NpgsqlCommand($"SELECT pg_advisory_lock(hashtextextended('reconciliation:{futsalId}', 0))", holder))
+                await take.ExecuteScalarAsync(ct);
+            await SendAsync(s.FutsalAdmin, HttpMethod.Post, "/api/reconciliation/runs", new StartReconciliationRunRequest("AllPending"), HttpStatusCode.Conflict);
+        }
+
+        // AC-010-07: pasarela caída: error registrado, sin alterar estados, incidente interno sin correo; la recuperación lo resuelve.
+        var mails = mailbox.Messages.Count;
+        simulator.Unavailable = true;
+        var down = Assert.Single(await RunAsync(s.FutsalAdmin, new StartReconciliationRunRequest("AllPending")));
+        Assert.Equal("Failed", down.Result); Assert.Equal(2, down.Errors); Assert.NotNull(down.ErrorSummary);
+        Assert.Equal("Pending", (await s.FutsalAdmin.GetFromJsonAsync<List<OnlineSettlementResponse>>("/api/reconciliation/settlements", ct))!
+            .Single(x => x.CheckoutId == a.Id).Status);
+        var failedNotice = Assert.Single((await s.FutsalAdmin.GetFromJsonAsync<List<InternalNotificationResponse>>("/api/notifications/internal?activeOnly=true", ct))!,
+            x => x.Type == "reconciliation.run.failed");
+        Assert.Null(failedNotice.ReadAt);
+        Assert.Single(await RunAsync(s.FutsalAdmin, new StartReconciliationRunRequest("AllPending")), x => x.Result == "Failed");
+        var again = (await s.FutsalAdmin.GetFromJsonAsync<List<InternalNotificationResponse>>("/api/notifications/internal", ct))!;
+        Assert.Equal(2, Assert.Single(again, x => x.Type == "reconciliation.run.failed").Occurrences);
+        simulator.Unavailable = false;
+        Assert.Equal("Succeeded", Assert.Single(await RunAsync(s.FutsalAdmin, new StartReconciliationRunRequest("AllPending"))).Result);
+        var resolvedNotice = Assert.Single((await s.FutsalAdmin.GetFromJsonAsync<List<InternalNotificationResponse>>("/api/notifications/internal", ct))!,
+            x => x.Type == "reconciliation.run.failed");
+        Assert.NotNull(resolvedNotice.ResolvedAt); Assert.Null(resolvedNotice.ReadAt); Assert.Equal("Automatic", resolvedNotice.ResolutionSource);
+        Assert.DoesNotContain((await s.FutsalAdmin.GetFromJsonAsync<List<InternalNotificationResponse>>("/api/notifications/internal?activeOnly=true", ct))!,
+            x => x.Type == "reconciliation.run.failed");
+        Assert.Equal(mails, mailbox.Messages.Count);
+
+        // Liquidación demorada: superada la fecha de liberación, la diferencia se detecta; al liberarse queda despejada pero no se resuelve sola.
+        simulator.ForceSettlement(Reference(a), new GatewaySettlement(GatewaySettlementState.Pending, "simpay-a", 10500m, 430.50m, 500m, 9569.50m,
+            _time.GetUtcNow().AddHours(-1), "pending"));
+        Assert.Equal(1, Assert.Single(await RunAsync(s.FutsalAdmin, new StartReconciliationRunRequest("AllPending"))).DifferencesCreated);
+        simulator.ForceSettlement(Reference(a), new GatewaySettlement(GatewaySettlementState.Released, "simpay-a", 10500m, 430.50m, 500m, 9569.50m,
+            _time.GetUtcNow(), "released"));
+        Assert.Equal(1, Assert.Single(await RunAsync(s.FutsalAdmin, new StartReconciliationRunRequest("AllPending"))).Settled);
+        var late = Assert.Single((await s.FutsalAdmin.GetFromJsonAsync<List<ReconciliationDifferenceResponse>>("/api/reconciliation/differences", ct))!,
+            x => x.Kind == "PendingSettlement");
+        Assert.NotNull(late.ClearedAt); Assert.Equal("Detected", late.Status);
+
+        // E11 y catálogo: tipo activo y motivo obligatorios; la resolución conserva el tipo usado (AC-009-06/07/11/12/13).
+        var types = (await s.FutsalAdmin.GetFromJsonAsync<List<ResolutionTypeResponse>>("/api/reconciliation/resolution-types", ct))!;
+        var gatewayCost = types.Single(x => x.Name == "Costo de pasarela distinto al previsto");
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/reconciliation/differences/{amount.Id}/resolve",
+            new ResolveDifferenceRequest(gatewayCost.Id, "Sin revisión previa"), HttpStatusCode.Conflict);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/reconciliation/differences/{amount.Id}/review", null, HttpStatusCode.OK);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/reconciliation/differences/{amount.Id}/resolve", new ResolveDifferenceRequest(null, "Falta tipo"),
+            HttpStatusCode.BadRequest);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/reconciliation/differences/{amount.Id}/resolve", new ResolveDifferenceRequest(gatewayCost.Id, " "),
+            HttpStatusCode.BadRequest);
+        var custom = await PostAsync<ResolutionTypeResponse>(s.Super, "/api/admin/reconciliation/resolution-types",
+            new SaveResolutionTypeRequest("Ajuste acordado con el club", "Acuerdo comercial puntual."));
+        await SendAsync(s.Super, HttpMethod.Put, $"/api/admin/reconciliation/resolution-types/{custom.Id}",
+            new SaveResolutionTypeRequest("Ajuste acordado con el club", "Acuerdo comercial puntual.", false), HttpStatusCode.OK);
+        Assert.DoesNotContain((await s.FutsalAdmin.GetFromJsonAsync<List<ResolutionTypeResponse>>("/api/reconciliation/resolution-types", ct))!, x => x.Id == custom.Id);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/reconciliation/differences/{amount.Id}/resolve", new ResolveDifferenceRequest(custom.Id, "Tipo inactivo"),
+            HttpStatusCode.BadRequest);
+        var resolved = (await (await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/reconciliation/differences/{amount.Id}/resolve",
+            new ResolveDifferenceRequest(gatewayCost.Id, "Mercado Pago aplicó la tarifa vigente al cargo de servicio."), HttpStatusCode.OK))
+            .Content.ReadFromJsonAsync<ReconciliationDifferenceResponse>(ct))!;
+        Assert.Equal("Resolved", resolved.Status); Assert.Equal(gatewayCost.Name, resolved.ResolutionTypeName); Assert.NotNull(resolved.ResolvedBy);
+        await SendAsync(s.Super, HttpMethod.Put, $"/api/admin/reconciliation/resolution-types/{gatewayCost.Id}",
+            new SaveResolutionTypeRequest("Costo de pasarela", "Descripción nueva.", true), HttpStatusCode.OK);
+        Assert.Equal("Costo de pasarela distinto al previsto", (await s.FutsalAdmin.GetFromJsonAsync<List<ReconciliationDifferenceResponse>>(
+            "/api/reconciliation/differences", ct))!.Single(x => x.Id == amount.Id).ResolutionTypeName);
+        var changes = (await s.Super.GetFromJsonAsync<List<ResolutionTypeChangeResponse>>("/api/admin/reconciliation/resolution-types/changes", ct))!;
+        Assert.Contains(changes, x => x.ResolutionTypeId == gatewayCost.Id && x.Before!.Contains("distinto al previsto", StringComparison.Ordinal));
+        Assert.Equal(2, changes.Count(x => x.ResolutionTypeId == custom.Id));
+        // AC-009-09: el pago original no cambia y la resolución no se reescribe en la base.
+        Assert.Equal("Approved", await CheckoutStatusAsync(b.Id, ct));
+        await Assert.ThrowsAsync<PostgresException>(() => ScalarAsync($"""UPDATE reconciliation.differences SET "ResolutionReason" = 'otro' WHERE "Id" = '{amount.Id}' RETURNING 1""", ct));
+        await Assert.ThrowsAsync<PostgresException>(() => ScalarAsync($"""DELETE FROM reconciliation.differences WHERE "Id" = '{missing.Id}' RETURNING 1""", ct));
+
+        // E11: sólo el superadministrador reabre, con motivo, creando un registro nuevo.
+        var clubId = (Guid)(await ScalarAsync($"""SELECT "ClubId" FROM payments.checkouts WHERE "Id" = '{b.Id}'""", ct))!;
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/admin/reconciliation/{clubId}/differences/{amount.Id}/reopen",
+            new ReopenDifferenceRequest("Reapertura no autorizada"), HttpStatusCode.Forbidden);
+        await SendAsync(s.Super, HttpMethod.Post, $"/api/admin/reconciliation/{clubId}/differences/{amount.Id}/reopen", new ReopenDifferenceRequest("corto"),
+            HttpStatusCode.BadRequest);
+        var reopened = await PostAsync<ReconciliationDifferenceResponse>(s.Super, $"/api/admin/reconciliation/{clubId}/differences/{amount.Id}/reopen",
+            new ReopenDifferenceRequest("El soporte informó un error en la tarifa aplicada."));
+        Assert.Equal("Detected", reopened.Status); Assert.Equal(amount.Id, reopened.ReopenedFromId);
+        await SendAsync(s.Super, HttpMethod.Post, $"/api/admin/reconciliation/{clubId}/differences/{amount.Id}/reopen",
+            new ReopenDifferenceRequest("Segundo intento de reapertura"), HttpStatusCode.Conflict);
+        var all = (await s.Super.GetFromJsonAsync<List<ReconciliationDifferenceResponse>>($"/api/admin/reconciliation/{clubId}/differences", ct))!;
+        Assert.Equal(reopened.Id, all.Single(x => x.Id == amount.Id).ReopenedById); Assert.Equal("Resolved", all.Single(x => x.Id == amount.Id).Status);
+
+        // E12: plazo global auditado; alerta interna única por incidente y destinatario a los 3 días calendario (AC-010-01/03/04).
+        await SendAsync(s.Super, HttpMethod.Put, "/api/admin/reconciliation/settings", new SetReconciliationSettingRequest(8, 3, "intervalo inválido"),
+            HttpStatusCode.BadRequest);
+        await SendAsync(s.Super, HttpMethod.Put, "/api/admin/reconciliation/settings", new SetReconciliationSettingRequest(24, 5, "Plazo provisorio"), HttpStatusCode.OK);
+        Assert.Equal(2, (await processor.RunOnceAsync(ct)).ReconciledDisciplines);
+        var automatic = (await s.Super.GetFromJsonAsync<List<ReconciliationRunResponse>>($"/api/admin/reconciliation/{clubId}/runs", ct))!
+            .Where(x => x.Trigger == "Automatic").ToList();
+        Assert.Equal(2, automatic.Count); Assert.Single(automatic.Select(x => x.ScheduledFor).Distinct());
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).ReconciledDisciplines);
+        Assert.DoesNotContain((await s.FutsalAdmin.GetFromJsonAsync<List<InternalNotificationResponse>>("/api/notifications/internal", ct))!,
+            x => x.Type == "reconciliation.difference.overdue");
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var settings = (await (await SendAsync(s.Super, HttpMethod.Put, "/api/admin/reconciliation/settings", new SetReconciliationSettingRequest(24, 3,
+            "Valores aprobados en E12"), HttpStatusCode.OK)).Content.ReadFromJsonAsync<ReconciliationSettingsStatusResponse>(ct))!;
+        Assert.Equal(3, settings.Current.AlertDays); Assert.Equal(2, settings.History.Count); Assert.Equal(5, settings.History[1].AlertDays);
+        // El procesador evalúa días después (las sesiones administrativas de la prueba vencen con el reloj, así que se vuelve a hoy para consultar).
+        _time.Advance(TimeSpan.FromDays(4));
+        Assert.Equal(3, (await processor.RunOnceAsync(ct)).DifferencesAlerted);
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).DifferencesAlerted);
+        _time.Advance(TimeSpan.FromDays(-4));
+        var overdue = Assert.Single((await s.FutsalAdmin.GetFromJsonAsync<List<InternalNotificationResponse>>("/api/notifications/internal?activeOnly=true", ct))!,
+            x => x.Type == "reconciliation.difference.overdue");
+        Assert.Single((await s.Super.GetFromJsonAsync<List<InternalNotificationResponse>>("/api/notifications/internal?activeOnly=true", ct))!,
+            x => x.Type == "reconciliation.difference.overdue");
+        Assert.Empty((await s.HockeyAdmin.GetFromJsonAsync<List<InternalNotificationResponse>>("/api/notifications/internal", ct))!);
+        // Sin correo (AC-010-03): lo único enviado por el procesador son los avisos de pago aprobado al responsable (R6.2).
+        Assert.All(mailbox.Messages.Take(mailbox.Messages.Count - mails), x => Assert.Equal("payment.online.approved", x.Type));
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/notifications/internal/{overdue.Id}/read", null, HttpStatusCode.NoContent);
+
+        // AC-010-05: resueltas todas las diferencias vencidas, la alerta sale de la vista activa y queda en el historial.
+        foreach (var pending in (await s.FutsalAdmin.GetFromJsonAsync<List<ReconciliationDifferenceResponse>>("/api/reconciliation/differences", ct))!
+            .Where(x => x.Status != "Resolved"))
+        {
+            await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/reconciliation/differences/{pending.Id}/review", null, HttpStatusCode.OK);
+            await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/reconciliation/differences/{pending.Id}/resolve",
+                new ResolveDifferenceRequest(types.Single(x => x.Name == "Otro").Id, "Revisado con el soporte de la pasarela."), HttpStatusCode.OK);
+        }
+        Assert.DoesNotContain((await s.FutsalAdmin.GetFromJsonAsync<List<InternalNotificationResponse>>("/api/notifications/internal?activeOnly=true", ct))!,
+            x => x.Type == "reconciliation.difference.overdue");
+        var history = Assert.Single((await s.FutsalAdmin.GetFromJsonAsync<List<InternalNotificationResponse>>("/api/notifications/internal", ct))!,
+            x => x.Type == "reconciliation.difference.overdue");
+        Assert.NotNull(history.ResolvedAt); Assert.NotNull(history.ReadAt);
+
+        // AC-009-04 / AC-008: el tablero separa aprobado de liquidado, con comisión y costo de pasarela informados.
+        var dashboard = (await s.FutsalAdmin.GetFromJsonAsync<FinancialDashboardResponse>("/api/reporting/dashboard", ct))!.Totals;
+        var futsalSettlements = (await s.FutsalAdmin.GetFromJsonAsync<List<OnlineSettlementResponse>>("/api/reconciliation/settlements", ct))!;
+        Assert.Equal(31500m, dashboard.OnlineApproved); Assert.Equal(1500m, dashboard.PlatformCommission);
+        Assert.Equal(futsalSettlements.Sum(x => x.GatewayFee ?? 0m), dashboard.GatewayCost);
+        Assert.Equal(futsalSettlements.Where(x => x.Status == "Settled").Sum(x => x.NetAmount ?? 0m), dashboard.OnlineSettled);
+        Assert.Equal(10500m, dashboard.OnlinePendingSettlement); Assert.Equal(1, dashboard.GatewayCostPendingPayments);
+        Assert.Equal(dashboard.CollectedOnline + dashboard.CollectedExternal - dashboard.GatewayCost, dashboard.Net);
+        await Assert.ThrowsAsync<PostgresException>(() => ScalarAsync("""DELETE FROM reconciliation.run_items""", ct));
+    }
+
+    private static async Task<List<ReconciliationRunResponse>> RunAsync(HttpClient client, StartReconciliationRunRequest request) =>
+        (await (await SendAsync(client, HttpMethod.Post, "/api/reconciliation/runs", request, HttpStatusCode.Created))
+            .Content.ReadFromJsonAsync<List<ReconciliationRunResponse>>(TestContext.Current.CancellationToken))!;
+
     private static async Task<HttpResponseMessage> UploadAsync(HttpClient client, string path, byte[] content, string kind, HttpStatusCode expected,
         Guid? replaces = null, string? reason = null)
     {

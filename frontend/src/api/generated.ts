@@ -299,6 +299,10 @@ export interface DashboardTotalsResponse {
   platformCommission: number | null;
   gatewayCost: number | null;
   net: number;
+  onlineApproved: number;
+  onlineSettled: number;
+  onlinePendingSettlement: number;
+  gatewayCostPendingPayments: number;
 }
 
 export interface DecideSettlementRequest {
@@ -572,6 +576,23 @@ export interface HttpValidationProblemDetails {
 export interface IFormFile {
 }
 
+export interface InternalNotificationResponse {
+  id: string;
+  clubId: string;
+  disciplineId: string;
+  incidentId: string;
+  type: string;
+  title: string;
+  detail: string;
+  createdAt: string;
+  updatedAt: string;
+  readAt: string | null;
+  resolvedAt: string | null;
+  incidentStatus: string;
+  occurrences: number;
+  resolutionSource: string | null;
+}
+
 export interface LateChargePolicyResponse {
   id: string;
   number: number;
@@ -677,6 +698,32 @@ export interface OnlineNetEstimateResponse {
   gatewayRate: number | null;
   estimatedGatewayCost: number | null;
   estimatedNet: number | null;
+}
+
+export interface OnlineSettlementResponse {
+  id: string;
+  disciplineId: string;
+  checkoutId: string;
+  paymentId: string;
+  provider: string;
+  externalReference: string;
+  providerPaymentId: string | null;
+  recipient: string | null;
+  approvedAt: string;
+  paidOn: string;
+  expectedGross: number;
+  expectedPlatformFee: number;
+  feesAmount: number;
+  currency: string;
+  status: string;
+  settledGross: number | null;
+  gatewayFee: number | null;
+  platformFee: number | null;
+  netAmount: number | null;
+  expectedReleaseAt: string | null;
+  settledAt: string | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
 }
 
 export interface PaymentAllocationResponse {
@@ -863,6 +910,87 @@ export interface ReactivateResponsibleRequest {
   enableRegularization: boolean;
 }
 
+export interface ReconciliationDifferenceResponse {
+  id: string;
+  clubId: string;
+  disciplineId: string;
+  provider: string;
+  kind: string;
+  checkoutId: string;
+  paymentId: string | null;
+  operationReference: string;
+  recipient: string | null;
+  expectedAmount: number;
+  settledAmount: number | null;
+  differenceAmount: number;
+  detail: string | null;
+  status: string;
+  detectedAt: string;
+  lastSeenAt: string;
+  clearedAt: string | null;
+  alertedAt: string | null;
+  reviewStartedBy: string | null;
+  reviewStartedAt: string | null;
+  resolutionTypeId: string | null;
+  resolutionTypeName: string | null;
+  resolutionTypeDescription: string | null;
+  resolutionReason: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  reopenedFromId: string | null;
+  reopenReason: string | null;
+  reopenedById: string | null;
+}
+
+export interface ReconciliationRunItemResponse {
+  checkoutId: string;
+  outcome: string;
+  detail: string | null;
+  checkedAt: string;
+}
+
+export interface ReconciliationRunResponse {
+  id: string;
+  disciplineId: string;
+  provider: string;
+  trigger: string;
+  scheduledFor: string | null;
+  mode: string;
+  from: string | null;
+  to: string | null;
+  operation: string | null;
+  requestedBy: string | null;
+  requestedRole: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  result: string;
+  processed: number;
+  settled: number;
+  pending: number;
+  missing: number;
+  reversed: number;
+  errors: number;
+  differencesCreated: number;
+  differencesUpdated: number;
+  errorSummary: string | null;
+}
+
+export interface ReconciliationSettingResponse {
+  intervalHours: number;
+  alertDays: number;
+  changedBy: string;
+  changedAt: string;
+  reason: string | null;
+}
+
+export interface ReconciliationSettingsStatusResponse {
+  current: ReconciliationSettingResponse;
+  history: ReconciliationSettingResponse[];
+  allowedIntervals: number[];
+  minAlertDays: number;
+  maxAlertDays: number;
+}
+
 export interface RecordSettlementPaymentRequest {
   method: string;
   paidOn: string;
@@ -876,6 +1004,10 @@ export interface RegisterExternalPaymentRequest {
   paidOn: string;
   amount: number;
   notes: string | null;
+}
+
+export interface ReopenDifferenceRequest {
+  reason: string | null;
 }
 
 export interface ReplaceBenefitRequest {
@@ -893,6 +1025,31 @@ export interface ResetPasswordRequest {
   clubSlug: string;
   token: string;
   newPassword: string;
+}
+
+export interface ResolutionTypeChangeResponse {
+  resolutionTypeId: string;
+  changedBy: string;
+  changedAt: string;
+  before: string | null;
+  after: string;
+}
+
+export interface ResolutionTypeResponse {
+  id: string;
+  name: string;
+  description: string;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface ResolveDifferenceRequest {
+  resolutionTypeId: string | null;
+  reason: string | null;
+}
+
+export interface ResolveIncidentRequest {
+  note: string | null;
 }
 
 export interface ResolveUncertainPaymentRequest {
@@ -918,6 +1075,12 @@ export interface RevokeGatewayConnectionRequest {
 
 export interface RevokeGuardianLinkRequest {
   reason: string;
+}
+
+export interface SaveResolutionTypeRequest {
+  name: string;
+  description: string;
+  isActive?: boolean;
 }
 
 export interface ScholarshipRuleResponse {
@@ -956,6 +1119,12 @@ export interface SetGatewayProviderSettingRequest {
   failureThreshold: number;
   reason: string | null;
   uncertainAlertHours?: number | null;
+}
+
+export interface SetReconciliationSettingRequest {
+  intervalHours: number;
+  alertDays: number;
+  reason: string | null;
 }
 
 export interface SettlementResponse {
@@ -1028,6 +1197,14 @@ export interface StartGatewayConnectionResponse {
   expiresInSeconds: number;
   resendAfterSeconds: number;
   maskedEmail: string;
+}
+
+export interface StartReconciliationRunRequest {
+  mode: string;
+  from?: string | null;
+  to?: string | null;
+  operation?: string | null;
+  disciplineId?: string | null;
 }
 
 export interface SuspendResponsibleRequest {
@@ -1886,6 +2063,138 @@ export async function getFinancialDashboard(baseUrl = '', init?: RequestInit): P
   const response = await fetch(`${baseUrl}/api/reporting/dashboard`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetFinancialDashboard failed with HTTP ${response.status}.`);
   return response.json() as Promise<FinancialDashboardResponse>;
+}
+
+export async function listSettlements(baseUrl = '', init?: RequestInit): Promise<OnlineSettlementResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/settlements`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListSettlements failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineSettlementResponse[]>;
+}
+
+export async function listReconciliationDifferences(baseUrl = '', init?: RequestInit): Promise<ReconciliationDifferenceResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/differences`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListReconciliationDifferences failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationDifferenceResponse[]>;
+}
+
+export async function listReconciliationRuns(baseUrl = '', init?: RequestInit): Promise<ReconciliationRunResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/runs`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListReconciliationRuns failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationRunResponse[]>;
+}
+
+export async function startReconciliationRun(body: StartReconciliationRunRequest, baseUrl = '', init?: RequestInit): Promise<ReconciliationRunResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/runs`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`StartReconciliationRun failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationRunResponse[]>;
+}
+
+export async function listReconciliationRunItems(runId: string, baseUrl = '', init?: RequestInit): Promise<ReconciliationRunItemResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/runs/${runId}/items`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListReconciliationRunItems failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationRunItemResponse[]>;
+}
+
+export async function listActiveResolutionTypes(baseUrl = '', init?: RequestInit): Promise<ResolutionTypeResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/resolution-types`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListActiveResolutionTypes failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ResolutionTypeResponse[]>;
+}
+
+export async function startDifferenceReview(id: string, baseUrl = '', init?: RequestInit): Promise<ReconciliationDifferenceResponse> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/differences/${id}/review`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`StartDifferenceReview failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationDifferenceResponse>;
+}
+
+export async function resolveDifference(id: string, body: ResolveDifferenceRequest, baseUrl = '', init?: RequestInit): Promise<ReconciliationDifferenceResponse> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/differences/${id}/resolve`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ResolveDifference failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationDifferenceResponse>;
+}
+
+export async function listClubSettlements(clubId: string, baseUrl = '', init?: RequestInit): Promise<OnlineSettlementResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/settlements`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListClubSettlements failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineSettlementResponse[]>;
+}
+
+export async function listClubReconciliationDifferences(clubId: string, baseUrl = '', init?: RequestInit): Promise<ReconciliationDifferenceResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/differences`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListClubReconciliationDifferences failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationDifferenceResponse[]>;
+}
+
+export async function listClubReconciliationRuns(clubId: string, baseUrl = '', init?: RequestInit): Promise<ReconciliationRunResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/runs`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListClubReconciliationRuns failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationRunResponse[]>;
+}
+
+export async function startReconciliationRunAsSuperadministrator(clubId: string, body: StartReconciliationRunRequest, baseUrl = '', init?: RequestInit): Promise<ReconciliationRunResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/runs`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`StartReconciliationRunAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationRunResponse[]>;
+}
+
+export async function reopenDifference(clubId: string, id: string, body: ReopenDifferenceRequest, baseUrl = '', init?: RequestInit): Promise<ReconciliationDifferenceResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/differences/${id}/reopen`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ReopenDifference failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationDifferenceResponse>;
+}
+
+export async function listResolutionTypes(baseUrl = '', init?: RequestInit): Promise<ResolutionTypeResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/resolution-types`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListResolutionTypes failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ResolutionTypeResponse[]>;
+}
+
+export async function createResolutionType(body: SaveResolutionTypeRequest, baseUrl = '', init?: RequestInit): Promise<ResolutionTypeResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/resolution-types`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateResolutionType failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ResolutionTypeResponse>;
+}
+
+export async function listResolutionTypeChanges(baseUrl = '', init?: RequestInit): Promise<ResolutionTypeChangeResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/resolution-types/changes`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListResolutionTypeChanges failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ResolutionTypeChangeResponse[]>;
+}
+
+export async function updateResolutionType(id: string, body: SaveResolutionTypeRequest, baseUrl = '', init?: RequestInit): Promise<ResolutionTypeResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/resolution-types/${id}`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateResolutionType failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ResolutionTypeResponse>;
+}
+
+export async function getReconciliationSettings(baseUrl = '', init?: RequestInit): Promise<ReconciliationSettingsStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/settings`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetReconciliationSettings failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationSettingsStatusResponse>;
+}
+
+export async function setReconciliationSettings(body: SetReconciliationSettingRequest, baseUrl = '', init?: RequestInit): Promise<ReconciliationSettingsStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/settings`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`SetReconciliationSettings failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationSettingsStatusResponse>;
+}
+
+export async function resolveIncident(clubId: string, incidentId: string, body: ResolveIncidentRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/incidents/${incidentId}/resolve`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ResolveIncident failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function listInternalNotifications(baseUrl = '', init?: RequestInit): Promise<InternalNotificationResponse[]> {
+  const response = await fetch(`${baseUrl}/api/notifications/internal`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListInternalNotifications failed with HTTP ${response.status}.`);
+  return response.json() as Promise<InternalNotificationResponse[]>;
+}
+
+export async function markInternalNotificationRead(id: string, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/notifications/internal/${id}/read`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`MarkInternalNotificationRead failed with HTTP ${response.status}.`);
+  return;
 }
 
 export async function listGuardianLinks(baseUrl = '', init?: RequestInit): Promise<GuardianLinkResponse[]> {
