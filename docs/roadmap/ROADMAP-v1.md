@@ -132,7 +132,7 @@ Cada incremento atraviesa estos estados:
 
 **Trazabilidad:** SPEC/ACCEPTANCE-003, 005, 006 y 007; CON-003, CON-015–CON-017 y CON-021; ADR-0010–ADR-0012.
 
-**Gate de salida R4:** las cuatro ACCEPTANCE están aprobadas; una regeneración o reintento no duplica cuotas; cada importe puede reconstruirse desde su evidencia histórica.
+**Gate de salida propio de R4:** cuotas, beneficios, mora, contratos, cierre, liquidaciones, suspensión y regularización verificados con autorización backend, aislamiento API/EF/RLS, auditoría e idempotencia; una regeneración o reintento no duplica cuotas; cada importe puede reconstruirse desde su evidencia histórica. `ACCEPTANCE-003`, `005`, `006` y `007` conservan evaluación acumulativa: los efectos que dependen de pagos externos (R5) o de la pasarela (R6) no bloquean el inicio de R5, pero impiden declararlas completamente aprobadas hasta contar con esa evidencia. Véase `R4_GATE_CORRECTION.md`.
 
 ### R5 — Portal del responsable, pagos externos y lectura financiera básica
 
