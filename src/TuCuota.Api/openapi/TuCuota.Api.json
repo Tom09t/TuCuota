@@ -4232,6 +4232,370 @@
         }
       }
     },
+    "/api/sports/guardian-links": {
+      "get": {
+        "tags": [
+          "GuardianLinkEndpoints"
+        ],
+        "operationId": "ListGuardianLinks",
+        "parameters": [
+          {
+            "name": "enrollmentId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GuardianLinkResponse"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "GuardianLinkEndpoints"
+        ],
+        "operationId": "CreateGuardianLink",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGuardianLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardianLinkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
+    "/api/sports/guardian-links/{linkId}/revoke": {
+      "post": {
+        "tags": [
+          "GuardianLinkEndpoints"
+        ],
+        "operationId": "RevokeGuardianLink",
+        "parameters": [
+          {
+            "name": "linkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeGuardianLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardianLinkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
+    "/api/portal/access/start": {
+      "post": {
+        "tags": [
+          "GuardianPortalEndpoints"
+        ],
+        "operationId": "StartGuardianPortalAccess",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalAccessStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalAccessStartResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "429": {
+            "description": "Too Many Requests"
+          }
+        }
+      }
+    },
+    "/api/portal/access/code": {
+      "post": {
+        "tags": [
+          "GuardianPortalEndpoints"
+        ],
+        "operationId": "RequestGuardianPortalCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalCodeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "429": {
+            "description": "Too Many Requests"
+          }
+        }
+      }
+    },
+    "/api/portal/access/verify": {
+      "post": {
+        "tags": [
+          "GuardianPortalEndpoints"
+        ],
+        "operationId": "VerifyGuardianPortalCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalMeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "429": {
+            "description": "Too Many Requests"
+          }
+        }
+      }
+    },
+    "/api/portal/antiforgery": {
+      "get": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "GetGuardianPortalAntiforgeryToken",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AntiforgeryTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/portal/me": {
+      "get": {
+        "tags": [
+          "GuardianPortalEndpoints"
+        ],
+        "operationId": "GetGuardianPortalSession",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalMeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/portal/fees": {
+      "get": {
+        "tags": [
+          "GuardianPortalEndpoints"
+        ],
+        "operationId": "ListGuardianPortalFees",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalFeesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/portal/payment-preview": {
+      "post": {
+        "tags": [
+          "GuardianPortalEndpoints"
+        ],
+        "operationId": "PreviewGuardianPortalPayment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortalPaymentPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalPaymentPreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "422": {
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/api/portal/session": {
+      "delete": {
+        "tags": [
+          "GuardianPortalEndpoints"
+        ],
+        "operationId": "EndGuardianPortalSession",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
     "/api/clubs": {
       "get": {
         "tags": [
@@ -6698,6 +7062,26 @@
           }
         }
       },
+      "CreateGuardianLinkRequest": {
+        "required": [
+          "enrollmentId",
+          "guardianFullName",
+          "guardianEmail"
+        ],
+        "type": "object",
+        "properties": {
+          "enrollmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "guardianFullName": {
+            "type": "string"
+          },
+          "guardianEmail": {
+            "type": "string"
+          }
+        }
+      },
       "CreateOccasionalParticipationRequest": {
         "required": [
           "categoryId",
@@ -7779,6 +8163,69 @@
           }
         }
       },
+      "GuardianLinkResponse": {
+        "required": [
+          "id",
+          "disciplineId",
+          "enrollmentId",
+          "playerName",
+          "guardianId",
+          "guardianFullName",
+          "guardianEmail",
+          "guardianEmailVerified",
+          "createdAt",
+          "revokedAt",
+          "revocationReason"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "disciplineId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "enrollmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "playerName": {
+            "type": "string"
+          },
+          "guardianId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "guardianFullName": {
+            "type": "string"
+          },
+          "guardianEmail": {
+            "type": "string"
+          },
+          "guardianEmailVerified": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revokedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "revocationReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "HttpValidationProblemDetails": {
         "type": "object",
         "properties": {
@@ -8427,6 +8874,408 @@
           }
         }
       },
+      "PortalAccessStartRequest": {
+        "required": [
+          "clubSlug",
+          "dni"
+        ],
+        "type": "object",
+        "properties": {
+          "clubSlug": {
+            "type": "string"
+          },
+          "dni": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalAccessStartResponse": {
+        "required": [
+          "destinations"
+        ],
+        "type": "object",
+        "properties": {
+          "destinations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalDestinationResponse"
+            }
+          }
+        }
+      },
+      "PortalCodeRequest": {
+        "required": [
+          "clubSlug",
+          "dni",
+          "destinationId"
+        ],
+        "type": "object",
+        "properties": {
+          "clubSlug": {
+            "type": "string"
+          },
+          "dni": {
+            "type": "string"
+          },
+          "destinationId": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalCodeResponse": {
+        "required": [
+          "challengeId",
+          "codeLifetimeSeconds",
+          "resendAfterSeconds"
+        ],
+        "type": "object",
+        "properties": {
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "codeLifetimeSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "resendAfterSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "PortalDestinationResponse": {
+        "required": [
+          "id",
+          "maskedEmail"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "maskedEmail": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalFeeResponse": {
+        "required": [
+          "feeId",
+          "period",
+          "dueDate",
+          "amount",
+          "lateCharge",
+          "totalDue",
+          "status",
+          "paidAt"
+        ],
+        "type": "object",
+        "properties": {
+          "feeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "period": {
+            "type": "string",
+            "format": "date"
+          },
+          "dueDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "amount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "lateCharge": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "totalDue": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "status": {
+            "type": "string"
+          },
+          "paidAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "PortalFeesResponse": {
+        "required": [
+          "asOf",
+          "currency",
+          "totalDue",
+          "players"
+        ],
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "totalDue": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "players": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalPlayerResponse"
+            }
+          }
+        }
+      },
+      "PortalMeResponse": {
+        "required": [
+          "guardianId",
+          "fullName",
+          "maskedEmail",
+          "clubId",
+          "clubName",
+          "sessionExpiresAt"
+        ],
+        "type": "object",
+        "properties": {
+          "guardianId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "maskedEmail": {
+            "type": "string"
+          },
+          "clubId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clubName": {
+            "type": "string"
+          },
+          "sessionExpiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PortalPaymentPreviewItemResponse": {
+        "required": [
+          "feeId",
+          "enrollmentId",
+          "playerName",
+          "disciplineName",
+          "period",
+          "dueDate",
+          "amount",
+          "lateCharge",
+          "totalDue"
+        ],
+        "type": "object",
+        "properties": {
+          "feeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "enrollmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "playerName": {
+            "type": "string"
+          },
+          "disciplineName": {
+            "type": "string"
+          },
+          "period": {
+            "type": "string",
+            "format": "date"
+          },
+          "dueDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "amount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "lateCharge": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "totalDue": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "PortalPaymentPreviewRequest": {
+        "required": [
+          "feeIds"
+        ],
+        "type": "object",
+        "properties": {
+          "feeIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "PortalPaymentPreviewResponse": {
+        "required": [
+          "asOf",
+          "currency",
+          "items",
+          "total",
+          "onlinePaymentAvailable",
+          "notice"
+        ],
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalPaymentPreviewItemResponse"
+            }
+          },
+          "total": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "onlinePaymentAvailable": {
+            "type": "boolean"
+          },
+          "notice": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalPlayerResponse": {
+        "required": [
+          "enrollmentId",
+          "playerName",
+          "disciplineId",
+          "disciplineName",
+          "categoryName",
+          "totalDue",
+          "fees"
+        ],
+        "type": "object",
+        "properties": {
+          "enrollmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "playerName": {
+            "type": "string"
+          },
+          "disciplineId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "disciplineName": {
+            "type": "string"
+          },
+          "categoryName": {
+            "type": "string"
+          },
+          "totalDue": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "fees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalFeeResponse"
+            }
+          }
+        }
+      },
+      "PortalVerifyRequest": {
+        "required": [
+          "clubSlug",
+          "challengeId",
+          "code"
+        ],
+        "type": "object",
+        "properties": {
+          "clubSlug": {
+            "type": "string"
+          },
+          "challengeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          }
+        }
+      },
       "ReactivateResponsibleRequest": {
         "required": [
           "enableRegularization"
@@ -8597,6 +9446,17 @@
               "string"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "RevokeGuardianLinkRequest": {
+        "required": [
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
           }
         }
       },
@@ -9416,6 +10276,12 @@
     },
     {
       "name": "ReportingEndpoints"
+    },
+    {
+      "name": "GuardianLinkEndpoints"
+    },
+    {
+      "name": "GuardianPortalEndpoints"
     }
   ]
 }

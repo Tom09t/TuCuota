@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using Testcontainers.PostgreSql;
 using TuCuota.Api.Contracts;
 using TuCuota.BuildingBlocks.Tenancy;
+using TuCuota.Modules.Access.Guardians;
 using TuCuota.Modules.Access.Persistence;
 using TuCuota.Modules.Access.Reliability;
 using TuCuota.Modules.Access.Identity;
@@ -45,6 +46,7 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
             GRANT SELECT, INSERT, UPDATE ON access.disciplines TO {{ApplicationRole}};
             GRANT SELECT, INSERT, UPDATE ON access.administrative_accounts TO {{ApplicationRole}};
             GRANT SELECT, INSERT, UPDATE ON access.tenant_administrative_sessions TO {{ApplicationRole}};
+            GRANT SELECT, INSERT, UPDATE ON access.guardians, access.guardian_otp_challenges, access.guardian_sessions TO {{ApplicationRole}};
             """);
     }
 
@@ -396,6 +398,55 @@ public sealed class PostgreSqlIsolationTests : IAsyncLifetime
             "SELECT COUNT(*) FROM access.functional_audit_events",
             connection,
             transaction);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    [Fact]
+    [Trait("SPEC", "SPEC-016")]
+    [Trait("AC", "AC-016-01;AC-016-16")]
+    public async Task GuardianIdentityOtpAndSessionTablesAreIsolatedByPostgreSqlRls()
+    {
+        var now = DateTimeOffset.UtcNow;
+        await using (var db = CreateDbContext(_postgres.GetConnectionString(), ClubA))
+        {
+            foreach (var club in new[] { ClubA, ClubB })
+            {
+                var guardian = new Guardian { Id = Guid.NewGuid(), ClubId = club, FullName = "Responsable", Email = "r@example.test",
+                    NormalizedEmail = "R@EXAMPLE.TEST", CreatedAt = now, CreatedBy = "integration", UpdatedAt = now };
+                db.Guardians.Add(guardian);
+                db.GuardianOtpChallenges.Add(new GuardianOtpChallenge { Id = Guid.NewGuid(), ClubId = club, GuardianId = guardian.Id,
+                    DniHash = new string('d', 64), CodeHash = new string('c', 64), CreatedAt = now, ExpiresAt = now.AddMinutes(10), FailedAttempts = 0 });
+                db.GuardianSessions.Add(new GuardianSession { Id = Guid.NewGuid(), ClubId = club, GuardianId = guardian.Id, CreatedAt = now,
+                    LastSeenAt = now, ExpiresAt = now.AddHours(8) });
+            }
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        foreach (var table in new[] { "guardians", "guardian_otp_challenges", "guardian_sessions" })
+        {
+            Assert.Equal(1, await CountVisibleGuardianRowsAsync(ClubA, table));
+            Assert.Equal(1, await CountVisibleGuardianRowsAsync(ClubB, table));
+        }
+        await using var connection = new NpgsqlConnection(ApplicationConnectionString());
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await SetTenantAsync(connection, transaction, ClubA);
+        await using var insert = new NpgsqlCommand("""
+            INSERT INTO access.guardians ("Id", "ClubId", "FullName", "Email", "NormalizedEmail", "CreatedAt", "CreatedBy", "UpdatedAt")
+            VALUES ($1, $2, 'Cruzado', 'x@example.test', 'X@EXAMPLE.TEST', CURRENT_TIMESTAMP, 'integration', CURRENT_TIMESTAMP)
+            """, connection, transaction);
+        insert.Parameters.AddWithValue(Guid.NewGuid()); insert.Parameters.AddWithValue(ClubB);
+        var exception = await Assert.ThrowsAsync<PostgresException>(() => insert.ExecuteNonQueryAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, exception.SqlState);
+    }
+
+    private async Task<long> CountVisibleGuardianRowsAsync(Guid sessionClubId, string table)
+    {
+        await using var connection = new NpgsqlConnection(ApplicationConnectionString());
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await SetTenantAsync(connection, transaction, sessionClubId);
+        await using var command = new NpgsqlCommand($"SELECT COUNT(*) FROM access.{table}", connection, transaction);
         return (long)(await command.ExecuteScalarAsync())!;
     }
 

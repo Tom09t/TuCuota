@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TuCuota.BuildingBlocks.Tenancy;
+using TuCuota.Modules.Sports.Guardians;
 using TuCuota.Modules.Sports.Auditing;
 using TuCuota.Modules.Sports.Importing;
 using TuCuota.Modules.Sports.Registry;
@@ -17,6 +18,7 @@ public sealed class SportsDbContext(DbContextOptions<SportsDbContext> options, T
     public DbSet<SportsImportBatch> ImportBatches => Set<SportsImportBatch>();
     public DbSet<SportsImportRow> ImportRows => Set<SportsImportRow>();
     public DbSet<SportsAuditEvent> AuditEvents => Set<SportsAuditEvent>();
+    public DbSet<GuardianLink> GuardianLinks => Set<GuardianLink>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -44,6 +46,20 @@ public sealed class SportsDbContext(DbContextOptions<SportsDbContext> options, T
             entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever(); entity.Property(item => item.Name).HasMaxLength(200);
             entity.HasAlternateKey(item => new { item.ClubId, item.DisciplineId, item.Id });
             entity.HasIndex(item => new { item.ClubId, item.DisciplineId, item.IsActive });
+            entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
+            entity.HasQueryFilter("Discipline", item => tenant.DisciplineId == null || item.DisciplineId == tenant.DisciplineId);
+        });
+        modelBuilder.Entity<GuardianLink>(entity =>
+        {
+            entity.ToTable("guardian_links", table => table.HasCheckConstraint("ck_guardian_links_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
+            entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever();
+            entity.Property(item => item.CreatedBy).HasMaxLength(200); entity.Property(item => item.RevokedBy).HasMaxLength(200);
+            entity.Property(item => item.RevocationReason).HasMaxLength(500);
+            // AC-016-08: un único vínculo activo por responsable, jugador y ámbito.
+            entity.HasIndex(item => new { item.ClubId, item.DisciplineId, item.EnrollmentId, item.GuardianId }).IsUnique().HasFilter("\"RevokedAt\" IS NULL");
+            entity.HasIndex(item => new { item.ClubId, item.GuardianId });
+            entity.HasOne<Enrollment>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.EnrollmentId })
+                .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
             entity.HasQueryFilter("Discipline", item => tenant.DisciplineId == null || item.DisciplineId == tenant.DisciplineId);
         });

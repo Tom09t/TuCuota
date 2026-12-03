@@ -93,6 +93,56 @@ namespace TuCuota.Modules.Sports.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TuCuota.Modules.Sports.Guardians.GuardianLink", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("DisciplineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("EnrollmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("GuardianId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RevocationReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RevokedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "GuardianId");
+
+                    b.HasIndex("ClubId", "DisciplineId", "EnrollmentId", "GuardianId")
+                        .IsUnique()
+                        .HasFilter("\"RevokedAt\" IS NULL");
+
+                    b.ToTable("guardian_links", "sports", t =>
+                        {
+                            t.HasCheckConstraint("ck_guardian_links_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
             modelBuilder.Entity("TuCuota.Modules.Sports.Importing.SportsImportBatch", b =>
                 {
                     b.Property<Guid>("Id")
@@ -473,6 +523,16 @@ namespace TuCuota.Modules.Sports.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_categories_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
                         });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Sports.Guardians.GuardianLink", b =>
+                {
+                    b.HasOne("TuCuota.Modules.Sports.Registry.Enrollment", null)
+                        .WithMany()
+                        .HasForeignKey("ClubId", "DisciplineId", "EnrollmentId")
+                        .HasPrincipalKey("ClubId", "DisciplineId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("TuCuota.Modules.Sports.Importing.SportsImportRow", b =>
