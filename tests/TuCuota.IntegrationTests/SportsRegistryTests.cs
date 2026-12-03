@@ -107,6 +107,8 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         using var administrator = Client(factory); await LoginAsync(administrator, "hockey-benefits@example.test", Password, "club-beneficios");
         var category = await CreateCategoryAsync(administrator, "Primera");
         var enrollment = await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("66777888", "Beca", "Vigente", category.Id));
+        // La inscripción toma la hora real; se fija antes del día de generación simulado para no depender de la fecha de ejecución.
+        await SetSportsTimestampsAsync(enrollment.EnrollmentId, new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero), null, null);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(10000m))).StatusCode);
         var policy = new UpdateLateChargePolicyRequest(true, 2, "Percentage", null, 10m, null, 0);

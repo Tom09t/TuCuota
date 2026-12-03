@@ -1,6 +1,6 @@
 # Corrección del gate R4 → R5
 
-**Estado:** propuesta; pendiente de aprobación de Tomi
+**Estado:** aprobada por Tomi el 2026-12-03
 
 **Documento afectado:** `ROADMAP-v1.md` (gate de salida R4)
 
@@ -8,7 +8,7 @@
 
 El gate de salida R4 exige `ACCEPTANCE-003`, `005`, `006` y `007` completamente aprobadas. Algunos escenarios combinan obligaciones financieras, propiedad de R4, con pagos que recién existen en R5 (pagos externos de cuotas) o R6 (confirmaciones de pasarela). Es la misma situación corregida en `R3_GATE_CORRECTION.md`: exigirlos para cerrar R4 crea una dependencia circular, porque R5 y R6 dependen de R4. Simularlos produciría evidencia ficticia.
 
-## Corrección propuesta
+## Corrección aprobada
 
 1. **Gate propio de R4:** cuotas, beneficios, mora, contratos, cierre, liquidaciones, suspensión y regularización verificados con autorización backend, aislamiento API/EF/RLS, auditoría, idempotencia y reconstrucción histórica de importes.
 2. **Aceptación acumulativa:** los criterios listados abajo quedan abiertos únicamente en su parte dependiente de pagos y se demuestran en el incremento propietario. No se declaran aprobados hasta contar con esa evidencia.
