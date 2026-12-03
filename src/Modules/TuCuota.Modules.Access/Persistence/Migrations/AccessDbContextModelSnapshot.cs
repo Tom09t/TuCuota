@@ -221,6 +221,137 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TuCuota.Modules.Access.Guardians.Guardian", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.Property<DateTimeOffset?>("EmailVerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FullName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("NormalizedEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "NormalizedEmail")
+                        .IsUnique();
+
+                    b.ToTable("guardians", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_guardians_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Access.Guardians.GuardianOtpChallenge", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DniHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("FailedAttempts")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("GuardianId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("InvalidatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "DniHash", "CreatedAt");
+
+                    b.HasIndex("ClubId", "GuardianId", "CreatedAt");
+
+                    b.ToTable("guardian_otp_challenges", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_guardian_otp_attempts", "\"FailedAttempts\" >= 0");
+
+                            t.HasCheckConstraint("ck_guardian_otp_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Access.Guardians.GuardianSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("GuardianId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "GuardianId", "ExpiresAt");
+
+                    b.ToTable("guardian_sessions", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_guardian_sessions_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                        });
+                });
+
             modelBuilder.Entity("TuCuota.Modules.Access.Identity.AdministrativeAccount", b =>
                 {
                     b.Property<Guid>("Id")
@@ -618,6 +749,26 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_outbox_messages_lease", "(\"LeaseOwner\" IS NULL) = (\"LeaseExpiresAt\" IS NULL)");
                         });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Access.Guardians.GuardianOtpChallenge", b =>
+                {
+                    b.HasOne("TuCuota.Modules.Access.Guardians.Guardian", null)
+                        .WithMany()
+                        .HasForeignKey("ClubId", "GuardianId")
+                        .HasPrincipalKey("ClubId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Access.Guardians.GuardianSession", b =>
+                {
+                    b.HasOne("TuCuota.Modules.Access.Guardians.Guardian", null)
+                        .WithMany()
+                        .HasForeignKey("ClubId", "GuardianId")
+                        .HasPrincipalKey("ClubId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("TuCuota.Modules.Access.Identity.AdministrativeAccount", b =>

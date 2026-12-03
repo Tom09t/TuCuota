@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using TuCuota.BuildingBlocks.Tenancy;
 using TuCuota.Modules.Access.Auditing;
 using TuCuota.Modules.Access.Clubs;
+using TuCuota.Modules.Access.Guardians;
 using TuCuota.Modules.Access.Identity;
 using TuCuota.Modules.Access.Reliability;
 
@@ -22,6 +23,9 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
     public DbSet<AdministrativeAccount> AdministrativeAccounts => Set<AdministrativeAccount>();
     public DbSet<TenantAdministrativeSession> TenantAdministrativeSessions => Set<TenantAdministrativeSession>();
     public DbSet<PasswordRecoveryToken> PasswordRecoveryTokens => Set<PasswordRecoveryToken>();
+    public DbSet<Guardian> Guardians => Set<Guardian>();
+    public DbSet<GuardianOtpChallenge> GuardianOtpChallenges => Set<GuardianOtpChallenge>();
+    public DbSet<GuardianSession> GuardianSessions => Set<GuardianSession>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -123,6 +127,40 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
                 .HasPrincipalKey(account => new { account.ClubId, account.Id })
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasQueryFilter("Tenant", token => token.ClubId == tenant.ClubId);
+        });
+        modelBuilder.Entity<Guardian>(entity =>
+        {
+            entity.ToTable("guardians", table => table.HasCheckConstraint("ck_guardians_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
+            entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever();
+            entity.Property(item => item.FullName).HasMaxLength(200); entity.Property(item => item.Email).HasMaxLength(320);
+            entity.Property(item => item.NormalizedEmail).HasMaxLength(320); entity.Property(item => item.CreatedBy).HasMaxLength(200);
+            entity.HasAlternateKey(item => new { item.ClubId, item.Id });
+            entity.HasIndex(item => new { item.ClubId, item.NormalizedEmail }).IsUnique();
+            entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
+        });
+        modelBuilder.Entity<GuardianOtpChallenge>(entity =>
+        {
+            entity.ToTable("guardian_otp_challenges", table =>
+            {
+                table.HasCheckConstraint("ck_guardian_otp_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
+                table.HasCheckConstraint("ck_guardian_otp_attempts", "\"FailedAttempts\" >= 0");
+            });
+            entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever();
+            entity.Property(item => item.DniHash).HasMaxLength(64); entity.Property(item => item.CodeHash).HasMaxLength(64);
+            entity.HasIndex(item => new { item.ClubId, item.DniHash, item.CreatedAt });
+            entity.HasIndex(item => new { item.ClubId, item.GuardianId, item.CreatedAt });
+            entity.HasOne<Guardian>().WithMany().HasForeignKey(item => new { item.ClubId, item.GuardianId })
+                .HasPrincipalKey(item => new { item.ClubId, item.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
+        });
+        modelBuilder.Entity<GuardianSession>(entity =>
+        {
+            entity.ToTable("guardian_sessions", table => table.HasCheckConstraint("ck_guardian_sessions_club_id", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
+            entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever();
+            entity.HasIndex(item => new { item.ClubId, item.GuardianId, item.ExpiresAt });
+            entity.HasOne<Guardian>().WithMany().HasForeignKey(item => new { item.ClubId, item.GuardianId })
+                .HasPrincipalKey(item => new { item.ClubId, item.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
         });
         modelBuilder.Entity<TenantBoundaryProbe>(entity =>
         {

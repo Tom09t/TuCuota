@@ -35,6 +35,7 @@ using TuCuota.Modules.Billing.Services;
 using TuCuota.Api.Payments;
 using TuCuota.Api.Reporting;
 using TuCuota.Modules.Payments.Persistence;
+using TuCuota.Api.Portal;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -48,7 +49,24 @@ builder.Services.AddRateLimiter(options => options.AddPolicy("administrative-log
             PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0,
             AutoReplenishment = true,
         })));
+builder.Services.Configure<Microsoft.AspNetCore.RateLimiting.RateLimiterOptions>(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy(GuardianPortalEndpoints.RateLimitPolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true,
+            }));
+});
 builder.Services.AddScoped<AdministrativeCookieEvents>();
+builder.Services.AddScoped<GuardianCookieEvents>();
+builder.Services.AddSingleton<GuardianPortalSecurity>();
+if (builder.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("TuCuota:Portal:UseTestMailbox"))
+    builder.Services.AddSingleton<IGuardianCodeDelivery, TestGuardianMailbox>();
+else
+    builder.Services.AddSingleton<IGuardianCodeDelivery, UnconfiguredGuardianCodeDelivery>();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
@@ -63,6 +81,19 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.SlidingExpiration = false;
         options.EventsType = typeof(AdministrativeCookieEvents);
         options.LoginPath = "/api/auth/session";
+    })
+    .AddCookie(GuardianAuthentication.Scheme, options =>
+    {
+        options.Cookie.Name = GuardianAuthentication.CookieName;
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+            ? CookieSecurePolicy.SameAsRequest
+            : CookieSecurePolicy.Always;
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.Cookie.Path = "/";
+        options.ExpireTimeSpan = TuCuota.Modules.Access.Guardians.GuardianPortalPolicy.AbsoluteLifetime;
+        options.SlidingExpiration = false;
+        options.EventsType = typeof(GuardianCookieEvents);
     });
 builder.Services.AddAuthorization(options =>
 {
@@ -72,6 +103,8 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("ClubAdministrator", policy => policy.RequireClaim("identity_type", "tenant"));
     options.AddPolicy("Delegate", policy => policy.RequireClaim(ClaimTypes.Role, "Delegate"));
     options.AddPolicy("DisciplineAdministrator", policy => policy.RequireClaim(ClaimTypes.Role, "DisciplineAdministrator"));
+    options.AddPolicy(GuardianAuthentication.Policy, policy => policy.AddAuthenticationSchemes(GuardianAuthentication.Scheme)
+        .RequireAuthenticatedUser().RequireClaim("identity_type", "guardian"));
 });
 builder.Services
     .AddTuCuotaObservability(builder.Configuration, "TuCuota.Api")
@@ -148,6 +181,8 @@ app.MapSettlementEndpoints();
 app.MapRegularizationEndpoints();
 app.MapPaymentEndpoints();
 app.MapReportingEndpoints();
+app.MapGuardianLinkEndpoints();
+app.MapGuardianPortalEndpoints();
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
     Predicate = _ => false,

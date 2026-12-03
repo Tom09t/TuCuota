@@ -30,6 +30,8 @@ Cada corte se presenta para aprobación explícita, en su propio PR, con migraci
 | **R5.6 Reversión controlada** | Payments, Billing | Anulación auditada de un pago externo mal registrado, con autorización y motivo, sin reescribir historia | Ninguna AC aprobada todavía | Requiere definición funcional (D4) |
 | **R5.7 Cierre** | — | Demostración integral padrón → cuota → consulta → pago externo → reporte; `R5_CLOSURE.md` | Gate R5 | Cortes anteriores aprobados |
 
+Estado al 2026-12-03: R5.1 y R5.4 fusionados (PR #32); R5.2 y R5.3 implementados en `R5_GUARDIAN_PORTAL.md`, pendientes de revisión.
+
 Orden recomendado: R5.1 → R5.4 → R5.2 → R5.3/R5.5 → R5.6 → R5.7. R5.1 y R5.4 no tienen pendientes funcionales que bloqueen y ya muestran valor al club piloto con datos ficticios; el portal depende de definiciones de seguridad todavía abiertas en SPEC-016.
 
 ## Decisiones pendientes
@@ -38,11 +40,11 @@ Ninguna se resuelve por presunción (AGENTS.md). Se listan con una propuesta par
 
 | ID | Pregunta | Fuente | Propuesta |
 |---|---|---|---|
-| D1 | Vigencia del OTP y de la sesión, intentos y reenvíos | SPEC-016 pendientes | OTP de 6 dígitos, 10 min, 5 intentos; reenvío cada 60 s, máx. 5/h; sesión 30 min deslizante, máx. 8 h |
-| D2 | Registro y verificación del primer contacto | SPEC-016 pendientes | El administrador carga el contacto y el responsable lo verifica con un OTP inicial antes de habilitar el vínculo para el portal |
-| D3 | Canal inicial y contactos múltiples | SPEC-016 pendientes | Sólo correo en el piloto; si hay varios contactos verificados, el responsable elige uno enmascarado |
+| D1 | Vigencia del OTP y de la sesión, intentos y reenvíos | SPEC-016 pendientes | **Aprobada 2026-12-03:** OTP de 6 dígitos, 10 min, 5 intentos; reenvío cada 60 s, máx. 5/h; sesión 30 min deslizante, máx. 8 h |
+| D2 | Registro y verificación del primer contacto | SPEC-016 pendientes | **Aprobada 2026-12-03:** el administrador carga el contacto y el responsable lo verifica con un OTP inicial antes de habilitar el vínculo para el portal |
+| D3 | Canal inicial y contactos múltiples | SPEC-016 pendientes | **Aprobada 2026-12-03:** sólo correo en el piloto; si hay varios contactos, el responsable elige uno enmascarado; buzón de prueba hasta integrar el envío real antes de Producción |
 | D4 | Reglas de reversión de un pago externo | ROADMAP R5, no cubierta por SPEC-004 | Sólo administrador de la disciplina o superadministrador, con motivo obligatorio, dentro del mismo mes; vuelve las cuotas a pendientes y conserva ambos registros |
-| D5 | Frecuencia y corte temporal de indicadores | SPEC-008 pendientes | Cálculo en línea sobre datos confirmados; período = mes civil de Buenos Aires por fecha de pago |
+| D5 | Frecuencia y corte temporal de indicadores | SPEC-008 pendientes | **Aprobada 2026-12-03:** cálculo en línea sobre datos confirmados; período = mes civil de Buenos Aires por fecha de pago |
 | D6 | Exportaciones Excel/PDF en R5 | SPEC-008, SPEC-028 (diferibles) | Diferir a un corte posterior; R5 entrega sólo consulta en pantalla |
 | D7 | Catálogo inicial de notificaciones | SPEC-013 pendientes | OTP (crítica, no desactivable) y "pago externo registrado" (informativa) |
 | D8 | Comprobante adjunto de pago externo | SPEC-004; sin storage privado todavía | Diferir el archivo hasta disponer de storage privado (ADR-0016); R5.1 registra sin archivo, lo que AC-004-08 permite |

@@ -234,6 +234,12 @@ export interface CreateFirstDisciplineAdministratorRequest {
   password: string;
 }
 
+export interface CreateGuardianLinkRequest {
+  enrollmentId: string;
+  guardianFullName: string;
+  guardianEmail: string;
+}
+
 export interface CreateOccasionalParticipationRequest {
   categoryId: string;
   participationDate: string;
@@ -440,6 +446,20 @@ export interface FinancialDashboardResponse {
   disciplines: DisciplineDashboardResponse[];
 }
 
+export interface GuardianLinkResponse {
+  id: string;
+  disciplineId: string;
+  enrollmentId: string;
+  playerName: string;
+  guardianId: string;
+  guardianFullName: string;
+  guardianEmail: string;
+  guardianEmailVerified: boolean;
+  createdAt: string;
+  revokedAt: string | null;
+  revocationReason: string | null;
+}
+
 export interface HttpValidationProblemDetails {
   type?: string | null;
   title?: string | null;
@@ -570,6 +590,100 @@ export interface PlayerEnrollmentResponse {
   createdAt: string;
 }
 
+export interface PortalAccessStartRequest {
+  clubSlug: string;
+  dni: string;
+}
+
+export interface PortalAccessStartResponse {
+  destinations: PortalDestinationResponse[];
+}
+
+export interface PortalCodeRequest {
+  clubSlug: string;
+  dni: string;
+  destinationId: string;
+}
+
+export interface PortalCodeResponse {
+  challengeId: string;
+  codeLifetimeSeconds: number;
+  resendAfterSeconds: number;
+}
+
+export interface PortalDestinationResponse {
+  id: string;
+  maskedEmail: string;
+}
+
+export interface PortalFeeResponse {
+  feeId: string;
+  period: string;
+  dueDate: string;
+  amount: number;
+  lateCharge: number;
+  totalDue: number;
+  status: string;
+  paidAt: string | null;
+}
+
+export interface PortalFeesResponse {
+  asOf: string;
+  currency: string;
+  totalDue: number;
+  players: PortalPlayerResponse[];
+}
+
+export interface PortalMeResponse {
+  guardianId: string;
+  fullName: string;
+  maskedEmail: string;
+  clubId: string;
+  clubName: string;
+  sessionExpiresAt: string;
+}
+
+export interface PortalPaymentPreviewItemResponse {
+  feeId: string;
+  enrollmentId: string;
+  playerName: string;
+  disciplineName: string;
+  period: string;
+  dueDate: string;
+  amount: number;
+  lateCharge: number;
+  totalDue: number;
+}
+
+export interface PortalPaymentPreviewRequest {
+  feeIds: string[];
+}
+
+export interface PortalPaymentPreviewResponse {
+  asOf: string;
+  currency: string;
+  items: PortalPaymentPreviewItemResponse[];
+  total: number;
+  onlinePaymentAvailable: boolean;
+  notice: string;
+}
+
+export interface PortalPlayerResponse {
+  enrollmentId: string;
+  playerName: string;
+  disciplineId: string;
+  disciplineName: string;
+  categoryName: string;
+  totalDue: number;
+  fees: PortalFeeResponse[];
+}
+
+export interface PortalVerifyRequest {
+  clubSlug: string;
+  challengeId: string;
+  code: string;
+}
+
 export interface ReactivateResponsibleRequest {
   enableRegularization: boolean;
 }
@@ -611,6 +725,10 @@ export interface ReviewRegularizationItemRequest {
   excluded: boolean;
   reason: string | null;
   expectedVersion: number;
+}
+
+export interface RevokeGuardianLinkRequest {
+  reason: string;
 }
 
 export interface ScholarshipRuleResponse {
@@ -1342,6 +1460,72 @@ export async function getFinancialDashboard(baseUrl = '', init?: RequestInit): P
   const response = await fetch(`${baseUrl}/api/reporting/dashboard`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetFinancialDashboard failed with HTTP ${response.status}.`);
   return response.json() as Promise<FinancialDashboardResponse>;
+}
+
+export async function listGuardianLinks(baseUrl = '', init?: RequestInit): Promise<GuardianLinkResponse[]> {
+  const response = await fetch(`${baseUrl}/api/sports/guardian-links`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListGuardianLinks failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GuardianLinkResponse[]>;
+}
+
+export async function createGuardianLink(body: CreateGuardianLinkRequest, baseUrl = '', init?: RequestInit): Promise<GuardianLinkResponse> {
+  const response = await fetch(`${baseUrl}/api/sports/guardian-links`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateGuardianLink failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GuardianLinkResponse>;
+}
+
+export async function revokeGuardianLink(linkId: string, body: RevokeGuardianLinkRequest, baseUrl = '', init?: RequestInit): Promise<GuardianLinkResponse> {
+  const response = await fetch(`${baseUrl}/api/sports/guardian-links/${linkId}/revoke`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RevokeGuardianLink failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GuardianLinkResponse>;
+}
+
+export async function startGuardianPortalAccess(body: PortalAccessStartRequest, baseUrl = '', init?: RequestInit): Promise<PortalAccessStartResponse> {
+  const response = await fetch(`${baseUrl}/api/portal/access/start`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`StartGuardianPortalAccess failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PortalAccessStartResponse>;
+}
+
+export async function requestGuardianPortalCode(body: PortalCodeRequest, baseUrl = '', init?: RequestInit): Promise<PortalCodeResponse> {
+  const response = await fetch(`${baseUrl}/api/portal/access/code`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RequestGuardianPortalCode failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PortalCodeResponse>;
+}
+
+export async function verifyGuardianPortalCode(body: PortalVerifyRequest, baseUrl = '', init?: RequestInit): Promise<PortalMeResponse> {
+  const response = await fetch(`${baseUrl}/api/portal/access/verify`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`VerifyGuardianPortalCode failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PortalMeResponse>;
+}
+
+export async function getGuardianPortalAntiforgeryToken(baseUrl = '', init?: RequestInit): Promise<AntiforgeryTokenResponse> {
+  const response = await fetch(`${baseUrl}/api/portal/antiforgery`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetGuardianPortalAntiforgeryToken failed with HTTP ${response.status}.`);
+  return response.json() as Promise<AntiforgeryTokenResponse>;
+}
+
+export async function getGuardianPortalSession(baseUrl = '', init?: RequestInit): Promise<PortalMeResponse> {
+  const response = await fetch(`${baseUrl}/api/portal/me`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetGuardianPortalSession failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PortalMeResponse>;
+}
+
+export async function listGuardianPortalFees(baseUrl = '', init?: RequestInit): Promise<PortalFeesResponse> {
+  const response = await fetch(`${baseUrl}/api/portal/fees`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListGuardianPortalFees failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PortalFeesResponse>;
+}
+
+export async function previewGuardianPortalPayment(body: PortalPaymentPreviewRequest, baseUrl = '', init?: RequestInit): Promise<PortalPaymentPreviewResponse> {
+  const response = await fetch(`${baseUrl}/api/portal/payment-preview`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`PreviewGuardianPortalPayment failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PortalPaymentPreviewResponse>;
+}
+
+export async function endGuardianPortalSession(baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/portal/session`, { ...init, method: 'DELETE', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`EndGuardianPortalSession failed with HTTP ${response.status}.`);
+  return;
 }
 
 export async function listClubs(baseUrl = '', init?: RequestInit): Promise<ClubResponse[]> {
