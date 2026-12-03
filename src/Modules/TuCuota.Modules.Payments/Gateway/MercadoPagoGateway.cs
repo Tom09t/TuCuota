@@ -87,6 +87,8 @@ public sealed class MercadoPagoGateway(HttpClient http, MercadoPagoOptions optio
             "created" => new(GatewayPaymentState.Open, null, null, order.Currency, null, detail),
             "processing" or "action_required" => new(GatewayPaymentState.InProcess, first?.Id, null, order.Currency, null, detail),
             "failed" => new(GatewayPaymentState.Rejected, last?.Id, null, order.Currency, null, last?.StatusDetail ?? detail),
+            // Sandbox 2026-12-03: una orden vencida sin pago pasa a canceled/expired unos minutos después de su vencimiento.
+            "canceled" or "cancelled" when order.StatusDetail == "expired" => new(GatewayPaymentState.Expired, null, null, order.Currency, null, detail),
             "canceled" or "cancelled" => new(GatewayPaymentState.Cancelled, null, null, order.Currency, null, detail),
             "expired" => new(GatewayPaymentState.Expired, null, null, order.Currency, null, detail),
             // Un estado nuevo o desconocido nunca se interpreta: se reintenta y, si persiste, R6.6 lo trata como incierto.

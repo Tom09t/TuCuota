@@ -55,6 +55,7 @@ public sealed partial class MercadoPagoGatewayTests
     [InlineData("""{"id":"O1","status":"canceled","status_detail":"canceled","currency":"ARS"}""", GatewayPaymentState.Cancelled, null, null)]
     [InlineData("""{"id":"O1","status":"created","currency":"ARS"}""", GatewayPaymentState.Open, null, null)]
     [InlineData("""{"id":"O1","status":"expired","status_detail":"expired","currency":"ARS"}""", GatewayPaymentState.Expired, null, null)]
+    [InlineData("""{"id":"O1","status":"canceled","status_detail":"expired","currency":"ARS"}""", GatewayPaymentState.Expired, null, null)]
     [InlineData("""{"id":"O1","status":"action_required","status_detail":"waiting_capture","currency":"ARS","transactions":{"payments":[{"id":"PAY03","status":"action_required"}]}}""", GatewayPaymentState.InProcess, "PAY03", null)]
     // Devuelta antes de imputar: aprobación sin importe, que el checkout deja incierto.
     [InlineData("""{"id":"O1","status":"refunded","status_detail":"refunded","total_paid_amount":"1050.00","currency":"ARS","transactions":{"payments":[{"id":"PAY04","status":"refunded"}]}}""", GatewayPaymentState.Approved, "PAY04", null)]

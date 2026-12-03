@@ -21,6 +21,7 @@ Con la credencial de prueba de la aplicación (cuenta `test_user`, sitio MLA):
 | `notification_url` en el cuerpo | `400 not allowed`: los avisos se configuran en el panel de la aplicación |
 | `GET /v1/orders/{id}` y búsqueda por `external_reference` | Devuelven la orden |
 | `POST /v1/orders/{id}/cancel` | `status=canceled`, `status_detail=canceled` |
+| Orden sin pagar con `expiration_time=PT5M` | A los ~8 minutos pasa sola a `status=canceled`, `status_detail=expired` |
 | Pago aprobado (tarjeta de prueba `APRO`, modo automático, sólo para conocer la forma) | `status=processed`, `status_detail=accredited`, `total_paid_amount`, `transactions.payments[].id` |
 | Pago rechazado (tarjeta `OTHE`) | `status=failed`, pago con `status_detail=rejected_by_issuer` |
 
@@ -46,7 +47,8 @@ Nuevo formato `tc2-` + club y checkout en base64url (48 caracteres), porque la A
 | `processed` + `accredited` con pago | Aprobado: se imputa si el importe pagado coincide exactamente |
 | `processed` con otro detalle, `refunded`, `charged_back` | Aprobado **sin importe** → el checkout queda `Uncertain` y no imputa (SPEC-019) |
 | `failed` | Rechazado (se liberan las cuotas) |
-| `canceled` | Cancelado |
+| `canceled` + `expired` | Vencido (se liberan las cuotas) |
+| `canceled` (otro detalle) | Cancelado |
 | `expired` | Vencido |
 | Cualquier otro estado, `429`, `5xx`, tiempo agotado | No concluyente: se reintenta |
 | `401`/`403` | Autorización rechazada: bloquea la cuenta receptora (R6.3) |
@@ -99,4 +101,3 @@ En el panel de Mercado Pago (aplicación de TuCuota):
 
 - **Pago completo por Checkout Pro y reparto con una cuenta vinculada por OAuth.** Requiere iniciar sesión en Mercado Pago con las cuentas de prueba (vendedor y comprador) en un navegador, y que TuCuota esté publicado en una URL accesible para el retorno y los webhooks. Desde este contenedor no se puede. Queda para una demostración en un entorno de prueba publicado (R6.8), con estas verificaciones: el cobro llega a la cuenta de la disciplina, el 5% a la de TuCuota, y el webhook `order` llega firmado.
 - Confirmar con esa demostración si la consulta de una orden notificada requiere el token de la cuenta receptora (hoy se usa el de la aplicación).
-- Vencimiento: ver la nota de la orden de prueba más abajo.
