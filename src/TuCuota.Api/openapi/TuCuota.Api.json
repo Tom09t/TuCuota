@@ -4610,6 +4610,9 @@
           "403": {
             "description": "Forbidden"
           },
+          "409": {
+            "description": "Conflict"
+          },
           "429": {
             "description": "Too Many Requests"
           },
@@ -4732,6 +4735,69 @@
           },
           "404": {
             "description": "Not Found"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/payments/providers/current": {
+      "get": {
+        "tags": [
+          "GatewayConnectionEndpoints"
+        ],
+        "operationId": "GetGatewayProvider",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayProviderStatusResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "GatewayConnectionEndpoints"
+        ],
+        "operationId": "SetGatewayProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetGatewayProviderSettingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayProviderStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
           },
           "503": {
             "description": "Service Unavailable"
@@ -8826,7 +8892,12 @@
           "activatedAt",
           "activatedBy",
           "endedAt",
-          "endReason"
+          "endReason",
+          "health",
+          "consecutiveFailures",
+          "lastCheckedAt",
+          "lastCheckError",
+          "healthChangedAt"
         ],
         "type": "object",
         "properties": {
@@ -8876,6 +8947,37 @@
               "null",
               "string"
             ]
+          },
+          "health": {
+            "type": "string"
+          },
+          "consecutiveFailures": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "lastCheckedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "lastCheckError": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "healthChangedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -8920,6 +9022,20 @@
             "items": {
               "$ref": "#/components/schemas/GatewayConnectionResponse"
             }
+          },
+          "unavailableReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "linkingAllowed": {
+            "type": "boolean",
+            "default": true
+          },
+          "providerBlock": {
+            "type": "string",
+            "default": "None"
           }
         }
       },
@@ -8961,6 +9077,93 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "GatewayProviderSettingResponse": {
+        "required": [
+          "id",
+          "provider",
+          "catalogEnabled",
+          "globalBlock",
+          "monitorIntervalMinutes",
+          "failureThreshold",
+          "revalidateSince",
+          "reason",
+          "setBy",
+          "setAt"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "catalogEnabled": {
+            "type": "boolean"
+          },
+          "globalBlock": {
+            "type": "string"
+          },
+          "monitorIntervalMinutes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "failureThreshold": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "revalidateSince": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "setBy": {
+            "type": "string"
+          },
+          "setAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "GatewayProviderStatusResponse": {
+        "required": [
+          "current",
+          "history"
+        ],
+        "type": "object",
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/GatewayProviderSettingResponse"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GatewayProviderSettingResponse"
+            }
           }
         }
       },
@@ -10764,6 +10967,49 @@
             "format": "double"
           },
           "notes": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "SetGatewayProviderSettingRequest": {
+        "required": [
+          "catalogEnabled",
+          "globalBlock",
+          "monitorIntervalMinutes",
+          "failureThreshold",
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "catalogEnabled": {
+            "type": "boolean"
+          },
+          "globalBlock": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "monitorIntervalMinutes": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "failureThreshold": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "reason": {
             "type": [
               "null",
               "string"

@@ -11,7 +11,8 @@ import { createGuardianLink, endGuardianPortalSession, listGuardianNotificationP
 import type { PortalAccessStartResponse, PortalCodeResponse, PortalPaymentPreviewResponse } from './api/generated';
 import { createGuardianPortalCheckout, getGuardianPortalCheckout, listGuardianPortalCheckouts } from './api/generated';
 import type { OnlineCheckoutResponse, OnlineNetEstimateResponse } from './api/generated';
-import { getGatewayConnection, revokeGatewayConnection, startGatewayConnection, verifyGatewayConnection } from './api/generated';
+import { getGatewayConnection, getGatewayProvider, revokeGatewayConnection, setGatewayProvider, startGatewayConnection, verifyGatewayConnection } from './api/generated';
+import type { GatewayProviderSettingResponse } from './api/generated';
 import type { GatewayConnectionResponse } from './api/generated';
 import './styles.css';
 
@@ -385,7 +386,15 @@ const checkoutMessages: Record<string, string> = {
 
 /** Contrato del simulador: sólo existe en Desarrollo, por eso no forma parte del OpenAPI publicado. */
 const connectionStatusLabels: Record<string, string> = { Active: 'Vigente', Replaced: 'Reemplazada', Revoked: 'Desvinculada', Expired: 'Vencida' };
+const unavailableReasons: Record<string, string> = {
+  gateway_connection_suspended: 'Los pagos online están pausados: la cuenta no respondió en las últimas verificaciones o no puede cobrar. Se reanudan solos cuando vuelva a funcionar.',
+  gateway_connection_validating: 'El proveedor se reactivó y estamos verificando la cuenta. Los pagos online se reanudan en cuanto se confirme.',
+  gateway_provider_blocked: 'Los pagos online con este proveedor están bloqueados temporalmente en toda la plataforma.',
+};
+const healthLabels: Record<string, string> = { Operational: 'Funcionando', Suspended: 'Suspendida', Blocked: 'Bloqueada' };
+const providerBlockLabels: Record<string, string> = { None: 'Sin bloqueo', Commercial: 'Comercial (sin nuevas vinculaciones)', Operational: 'Operativo (sin nuevos cobros)' };
 const connectionErrors: Record<string, string> = {
+  provider_unavailable: 'El proveedor no admite nuevas vinculaciones en este momento.',
   authorization_denied: 'La autorización fue rechazada en Mercado Pago. La cuenta anterior, si había, sigue vigente.',
   invalid_state: 'El enlace de autorización venció o ya se usó. Volvé a pedir el código.',
   authorization_failed: 'Mercado Pago no confirmó la autorización. Probá de nuevo.',
@@ -415,9 +424,12 @@ function OnlineCollectionAccount() {
     {status.isError && <p role="alert">No fue posible consultar la cuenta de cobro.</p>}
     {data && !data.gatewayConfigured && <p>El cobro online no está habilitado en este entorno.</p>}
     {data?.gatewayConfigured && <>
-      {data.active ? <p><strong>{data.active.sellerLabel}</strong> · cuenta {data.active.sellerAccountId} · autorización vigente hasta {new Date(data.active.tokenExpiresAt).toLocaleDateString('es-AR')}</p>
+      {data.active ? <><p><strong>{data.active.sellerLabel}</strong> · cuenta {data.active.sellerAccountId} · autorización vigente hasta {new Date(data.active.tokenExpiresAt).toLocaleDateString('es-AR')}</p>
+        <p>Estado: <strong>{healthLabels[data.active.health] ?? data.active.health}</strong>{data.active.lastCheckedAt ? ` · última verificación ${new Date(data.active.lastCheckedAt).toLocaleString('es-AR')}` : ' · pendiente de verificación'}</p></>
         : <p>La disciplina todavía no tiene una cuenta para recibir pagos online. Los responsables pueden pagar en el club.</p>}
-      {data.canManage && <>
+      {data.active && data.unavailableReason && <p role="alert">{unavailableReasons[data.unavailableReason] ?? 'Los pagos online no están disponibles.'} Mientras tanto se pueden registrar pagos en el club.</p>}
+      {data.canManage && !data.linkingAllowed && <p>El proveedor no admite nuevas vinculaciones por ahora{data.active ? '; la cuenta actual sigue cobrando' : ''}.</p>}
+      {data.canManage && data.linkingAllowed && <>
         <h3>{data.active ? 'Cambiar la cuenta' : 'Vincular una cuenta'}</h3>
         <p>Te enviamos un código a tu correo; después autorizás a TuCuota desde tu cuenta de Mercado Pago. Los pagos ya iniciados siguen con la cuenta anterior.</p>
         {!challengeId ? <button disabled={start.isPending} onClick={() => start.mutate()}>Enviar código</button>
@@ -432,6 +444,31 @@ function OnlineCollectionAccount() {
       </>}
       {data.history.length > 0 && <><h3>Historial</h3><ul>{data.history.map((item: GatewayConnectionResponse) => <li key={item.id}><span>{item.sellerLabel} · desde {new Date(item.activatedAt).toLocaleDateString('es-AR')}{item.endedAt ? ` hasta ${new Date(item.endedAt).toLocaleDateString('es-AR')}` : ''}</span><strong>{connectionStatusLabels[item.status] ?? item.status}</strong></li>)}</ul></>}
     </>}
+  </section>;
+}
+
+/** R6.5 — Catálogo, bloqueo global y monitoreo del proveedor de pagos (sólo superadministrador; SPEC-018). */
+function PaymentProviderSettings() {
+  const status = useQuery({ queryKey: ['gateway-provider'], queryFn: () => getGatewayProvider('', credentials), retry: false });
+  const [catalogEnabled, setCatalogEnabled] = useState(true); const [globalBlock, setGlobalBlock] = useState('None');
+  const [interval, setMonitorInterval] = useState(15); const [threshold, setThreshold] = useState(3); const [reason, setReason] = useState('');
+  useEffect(() => { const current = status.data?.current; if (current) { setCatalogEnabled(current.catalogEnabled); setGlobalBlock(current.globalBlock); setMonitorInterval(current.monitorIntervalMinutes); setThreshold(current.failureThreshold); } }, [status.data]);
+  const save = useMutation({ mutationFn: async () => setGatewayProvider({ catalogEnabled, globalBlock, monitorIntervalMinutes: interval, failureThreshold: threshold, reason },
+    '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setReason(''); queryClient.invalidateQueries({ queryKey: ['gateway-provider'] }); } });
+  if (status.isError) return null;
+  const current = status.data?.current;
+  return <section aria-labelledby="provider-title"><h2 id="provider-title">Proveedor de pagos online</h2>
+    {current && <p><strong>{current.provider}</strong> · {current.catalogEnabled ? 'habilitado' : 'deshabilitado en el catálogo'} · bloqueo: {providerBlockLabels[current.globalBlock] ?? current.globalBlock} · verificación cada {current.monitorIntervalMinutes} min · {current.failureThreshold} fallas suspenden</p>}
+    {current?.globalBlock === 'Operational' && <p role="alert">Los cobros online de todas las disciplinas están detenidos. Al quitar el bloqueo, cada cuenta se verifica antes de volver a cobrar.</p>}
+    <form onSubmit={event => { event.preventDefault(); save.mutate(); }}>
+      <label><input type="checkbox" checked={catalogEnabled} onChange={event => setCatalogEnabled(event.target.checked)} /> Habilitado para nuevas vinculaciones</label>
+      <label>Bloqueo global<select value={globalBlock} onChange={event => setGlobalBlock(event.target.value)}>{Object.entries(providerBlockLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <label>Verificar cada (minutos)<input type="number" min={5} max={1440} required value={interval} onChange={event => setMonitorInterval(Number(event.target.value))} /></label>
+      <label>Fallas consecutivas para suspender<input type="number" min={1} max={10} required value={threshold} onChange={event => setThreshold(Number(event.target.value))} /></label>
+      <label>Motivo<input required minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
+      <button disabled={save.isPending || reason.trim().length < 3}>Guardar configuración</button></form>
+    {save.isError && <p role="alert">No fue posible guardar la configuración.</p>}
+    {(status.data?.history.length ?? 0) > 0 && <><h3>Historial</h3><ul>{status.data!.history.map((item: GatewayProviderSettingResponse) => <li key={item.id}><span>{new Date(item.setAt!).toLocaleString('es-AR')} · {item.reason}</span><strong>{providerBlockLabels[item.globalBlock] ?? item.globalBlock}{item.catalogEnabled ? '' : ' · fuera del catálogo'}</strong></li>)}</ul></>}
   </section>;
 }
 
@@ -617,6 +654,7 @@ function App() {
         <label>Nombre<input required minLength={2} maxLength={200} value={name} onChange={event => setName(event.target.value)} /></label><label>Slug<input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={slug} onChange={event => setSlug(event.target.value.toLowerCase())} /></label><button disabled={addClub.isPending}>Crear club</button></form>
         {addClub.isError && <p role="alert">No fue posible crear el club. Verificá el slug.</p>}<label>Motivo para cambiar el estado<input minLength={3} maxLength={500} value={clubStatusReason} onChange={event => setClubStatusReason(event.target.value)} /></label><ul>{clubs.data?.map(club => <li key={club.id}><div><strong>{club.name}</strong><span>/{club.slug} · {club.isActive ? 'Activo' : 'Inactivo'}</span></div><button className={club.isActive ? 'danger' : 'secondary'} disabled={changeClubStatus.isPending || clubStatusReason.length < 3} onClick={() => changeClubStatus.mutate({ id: club.id, active: club.isActive })}>{club.isActive ? 'Inactivar' : 'Reactivar'}</button></li>)}</ul>{changeClubStatus.isError && <p role="alert">No fue posible cambiar el estado del club.</p>}</section>
         <CommercialCenter clubs={clubs.data ?? []} />
+        <PaymentProviderSettings />
         <section aria-labelledby="delegate-title"><h2 id="delegate-title">Primer delegado</h2><form onSubmit={submit(() => addDelegate.mutate())}>
           <label>Club<select required value={delegateClub} onChange={event => setDelegateClub(event.target.value)}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label>
           <label>Correo<input type="email" required value={delegateEmail} onChange={event => setDelegateEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={delegatePassword} onChange={event => setDelegatePassword(event.target.value)} /></label><button disabled={addDelegate.isPending}>Crear primer delegado</button>

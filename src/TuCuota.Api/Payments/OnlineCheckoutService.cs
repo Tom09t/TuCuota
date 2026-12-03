@@ -38,7 +38,8 @@ public sealed class OnlineCheckoutOptions
     public string ConnectionReturnPath { get; set; } = "/cobros-online";
 }
 
-public enum CheckoutCreationFailure { None, FeeNotAvailable, MixedDisciplines, MixedCurrencies, FeeInCheckout, IdempotencyKeyReused, GatewayUnavailable, ConnectionUnavailable }
+public enum CheckoutCreationFailure { None, FeeNotAvailable, MixedDisciplines, MixedCurrencies, FeeInCheckout, IdempotencyKeyReused, GatewayUnavailable, ConnectionUnavailable,
+    ConnectionSuspended, ConnectionValidating, ProviderBlocked }
 
 public sealed record CheckoutCreationResult(CheckoutCreationFailure Failure, OnlineCheckout? Checkout, IReadOnlyList<OnlineCheckoutItem> Items, bool Replayed);
 
@@ -70,7 +71,9 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
         var now = clock.GetUtcNow();
         var today = Today(now);
         // R6.3: sin cuenta receptora operativa la disciplina no inicia cobros online (SPEC-017). El reintento idempotente sí responde.
-        var active = await connections.GetActiveAsync(clubId, disciplineId, ct);
+        // R6.5: también se frena por suspensión temporal, validación pendiente tras una reactivación o bloqueo operativo global (SPEC-018).
+        var availability = await connections.AvailabilityAsync(clubId, disciplineId, ct);
+        var active = availability.Connection;
 
         OnlineCheckout checkout; List<OnlineCheckoutItem> items;
         var connection = billing.Database.GetDbConnection();
@@ -90,7 +93,17 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
                 if (!string.Equals(replay.RequestHash, hash, StringComparison.Ordinal)) return Fail(CheckoutCreationFailure.IdempotencyKeyReused);
                 return new(CheckoutCreationFailure.None, replay, replayItems, true);
             }
-            if (active is null) { await transaction.RollbackAsync(ct); return Fail(CheckoutCreationFailure.ConnectionUnavailable); }
+            if (active is null)
+            {
+                await transaction.RollbackAsync(ct);
+                return Fail(availability.Reason switch
+                {
+                    "gateway_connection_suspended" => CheckoutCreationFailure.ConnectionSuspended,
+                    "gateway_connection_validating" => CheckoutCreationFailure.ConnectionValidating,
+                    "gateway_provider_blocked" => CheckoutCreationFailure.ProviderBlocked,
+                    _ => CheckoutCreationFailure.ConnectionUnavailable,
+                });
+            }
 
             var locked = await new FeeSettlementService(billing).LockPendingAsync(feeIds, today, ct);
             if (!locked.Succeeded) { await transaction.RollbackAsync(ct); return Fail(CheckoutCreationFailure.FeeNotAvailable); }
@@ -161,6 +174,9 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
         {
             error = exception is GatewayUnavailableException ? exception.Message : exception.GetType().Name;
             LogSessionFailed(logger, checkout.Id, error);
+            // SPEC-018: un error real cuenta como falla temporal de la conexión; sólo la recurrencia la suspende (E7).
+            await connections.RecordTemporaryFailureAsync(checkout.ClubId, checkout.DisciplineId, checkout.ConnectionId!.Value, error, correlationId, ct);
+            tenant.SetDiscipline(checkout.ClubId, checkout.DisciplineId);
         }
         await TransitionAsync(checkout.Id, CheckoutStatuses.Created, session is null ? CheckoutStatuses.Failed : CheckoutStatuses.Pending, "system:gateway", "system", null,
             correlationId, c =>

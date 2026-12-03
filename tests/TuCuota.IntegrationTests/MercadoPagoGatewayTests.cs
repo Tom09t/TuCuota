@@ -132,6 +132,35 @@ public sealed partial class MercadoPagoGatewayTests
         await Assert.ThrowsAsync<GatewayAuthorizationException>(() => gateway.RefreshCredentialsAsync("TG-revoked", TestContext.Current.CancellationToken));
     }
 
+    [Theory]
+    [Trait("SPEC", "SPEC-018")]
+    [InlineData(200, """{"id":1,"tags":["test_user"],"status":{"site_status":"active","sell":{"allow":true}}}""", true, null)]
+    [InlineData(200, """{"id":1,"tags":["test_user"]}""", true, null)]
+    [InlineData(200, """{"id":1,"tags":["test_user"],"status":{"site_status":"deactive","sell":{"allow":true}}}""", false, "site_status_deactive")]
+    [InlineData(200, """{"id":1,"tags":["test_user"],"status":{"site_status":"active","sell":{"allow":false}}}""", false, "sell_not_allowed")]
+    [InlineData(200, """{"id":1,"tags":["normal"],"status":{"site_status":"active","sell":{"allow":true}}}""", false, "live_account_not_allowed")]
+    public async Task ChecksSellerWithoutChargingAndClassifiesFailures(int status, string body, bool canCollect, string? reason)
+    {
+        var handler = new FakeHandler();
+        handler.On("GET users/me", status, body);
+        var check = await Gateway(handler).CheckSellerAsync("seller-token", TestContext.Current.CancellationToken);
+        Assert.Equal(canCollect, check.CanCollect); Assert.Equal(reason, check.Reason);
+        // Verificar nunca crea órdenes ni pagos (AC-018-05).
+        Assert.All(handler.Requests, x => Assert.StartsWith("GET ", x.Key, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [Trait("SPEC", "SPEC-018")]
+    [InlineData(401, typeof(GatewayAuthorizationException))]
+    [InlineData(503, typeof(GatewayUnavailableException))]
+    public async Task SellerCheckSeparatesRevokedAuthorizationFromTemporaryFailures(int status, Type expected)
+    {
+        var handler = new FakeHandler();
+        handler.On("GET users/me", status, "{}");
+        var exception = await Record.ExceptionAsync(() => Gateway(handler).CheckSellerAsync("seller-token", TestContext.Current.CancellationToken));
+        Assert.IsType(expected, exception);
+    }
+
     /// <summary>Contra el sandbox real: crea una orden, la consulta, la encuentra por su referencia y la cancela.</summary>
     [Fact]
     [Trait("Category", "Sandbox")]

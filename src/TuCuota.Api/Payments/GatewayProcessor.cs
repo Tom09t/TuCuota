@@ -8,7 +8,8 @@ using TuCuota.Modules.Payments.Persistence;
 
 namespace TuCuota.Api.Payments;
 
-public sealed record GatewayProcessorRun(int InboxProcessed, int InboxIgnored, int InboxRetried, int Swept, int OutboxDispatched, int OutboxRetried, int TokensRenewed = 0);
+public sealed record GatewayProcessorRun(int InboxProcessed, int InboxIgnored, int InboxRetried, int Swept, int OutboxDispatched, int OutboxRetried, int TokensRenewed = 0,
+    int ConnectionsChecked = 0);
 
 /// <summary>
 /// R6.2 — Procesa notificaciones del inbox, consulta checkouts abiertos que nadie consultó (barrido) y despacha el outbox.
@@ -26,21 +27,26 @@ public sealed partial class GatewayProcessor(IServiceScopeFactory scopes, IPayme
         var (processed, ignored, retried) = await ProcessInboxAsync(ct);
         var swept = await SweepAsync(ct);
         var (dispatched, outboxRetried) = await DispatchOutboxAsync(ct);
-        var renewed = await RenewConnectionsAsync(ct);
-        return new GatewayProcessorRun(processed, ignored, retried, swept, dispatched, outboxRetried, renewed);
+        var (renewed, checkedConnections) = await RenewConnectionsAsync(ct);
+        return new GatewayProcessorRun(processed, ignored, retried, swept, dispatched, outboxRetried, renewed, checkedConnections);
     }
 
-    /// <summary>R6.3 (E6): renueva los tokens de cuentas receptoras que vencen dentro de 30 días.</summary>
-    private async Task<int> RenewConnectionsAsync(CancellationToken ct)
+    /// <summary>
+    /// R6.3 (E6): renueva los tokens de cuentas receptoras que vencen dentro de 30 días. R6.5 (E7): después verifica, sin cobrar, las cuentas
+    /// cuya última verificación superó el intervalo del proveedor.
+    /// </summary>
+    private async Task<(int Renewed, int Checked)> RenewConnectionsAsync(CancellationToken ct)
     {
-        var renewed = 0;
+        int renewed = 0, verified = 0;
         foreach (var clubId in await ClubsAsync(ct))
         {
             await using var scope = scopes.CreateAsyncScope();
             scope.ServiceProvider.GetRequiredService<TenantContext>().SetClub(clubId);
-            renewed += await scope.ServiceProvider.GetRequiredService<GatewayConnectionService>().RenewDueAsync(clubId, ct);
+            var service = scope.ServiceProvider.GetRequiredService<GatewayConnectionService>();
+            renewed += await service.RenewDueAsync(clubId, ct);
+            verified += await service.MonitorAsync(clubId, ct);
         }
-        return renewed;
+        return (renewed, verified);
     }
 
     private async Task<List<Guid>> ClubsAsync(CancellationToken ct)

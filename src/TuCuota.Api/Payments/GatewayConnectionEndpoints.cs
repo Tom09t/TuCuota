@@ -19,13 +19,18 @@ public static class GatewayConnectionEndpoints
         var group = app.MapGroup("/api/payments/connection").RequireAuthorization("ClubAdministrator");
         group.MapGet("/", StatusAsync).WithName("GetGatewayConnection").Produces<GatewayConnectionStatusResponse>().Produces(403);
         group.MapPost("/challenges", StartAsync).RequireAuthorization("DisciplineAdministrator").WithName("StartGatewayConnection")
-            .Produces<StartGatewayConnectionResponse>(202).Produces(400).Produces(403).Produces(429).Produces(503);
+            .Produces<StartGatewayConnectionResponse>(202).Produces(400).Produces(403).Produces(409).Produces(429).Produces(503);
         group.MapPost("/verify", VerifyAsync).RequireAuthorization("DisciplineAdministrator").WithName("VerifyGatewayConnection")
             .Produces<VerifyGatewayConnectionResponse>().Produces(400).Produces(403).Produces(503);
         group.MapGet("/callback", CallbackAsync).RequireAuthorization("DisciplineAdministrator").WithName("CompleteGatewayConnection")
             .Produces(302).Produces(403);
         group.MapPost("/revoke", RevokeAsync).RequireAuthorization("DisciplineAdministrator").WithName("RevokeGatewayConnection")
             .Produces<GatewayConnectionStatusResponse>().ProducesValidationProblem().Produces(400).Produces(403).Produces(404).Produces(503);
+
+        var providers = app.MapGroup("/api/payments/providers").RequireAuthorization("Superadministrator");
+        providers.MapGet("/current", ProviderStatusAsync).WithName("GetGatewayProvider").Produces<GatewayProviderStatusResponse>().Produces(403).Produces(503);
+        providers.MapPut("/current", SetProviderAsync).WithName("SetGatewayProvider").Produces<GatewayProviderStatusResponse>().ProducesValidationProblem()
+            .Produces(400).Produces(403).Produces(503);
 
         if (app.Services.GetService<IPaymentGateway>() is SimulatedPaymentGateway simulator)
         {
@@ -45,6 +50,14 @@ public static class GatewayConnectionEndpoints
                     string.IsNullOrWhiteSpace(request.SellerLabel) ? null : request.SellerLabel.Trim(), request.Deny)));
             }).WithName("AuthorizeSimulatedSeller").Produces<SimulatedAuthorizeResponse>().ProducesValidationProblem().Produces(400);
             // Simula que la cuenta desvincula a TuCuota desde la pasarela.
+            // Simula que la cuenta deja de poder cobrar (o lo recupera) para probar el monitoreo (R6.5).
+            dev.MapPost("/sellers/{sellerAccountId}/can-collect", async (string sellerAccountId, SimulatedSellerHealthRequest request, HttpContext context,
+                IAntiforgery antiforgery) =>
+            {
+                if (!await GuardianPortalEndpoints.HasValidAntiforgeryAsync(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
+                simulator.SetSellerCanCollect(sellerAccountId, request.CanCollect);
+                return Results.NoContent();
+            }).WithName("SetSimulatedSellerHealth").Produces(204).Produces(400);
             dev.MapPost("/sellers/{sellerAccountId}/revoke", async (string sellerAccountId, HttpContext context, IAntiforgery antiforgery) =>
             {
                 if (!await GuardianPortalEndpoints.HasValidAntiforgeryAsync(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
@@ -64,7 +77,7 @@ public static class GatewayConnectionEndpoints
     {
         if (tenant.DisciplineId is not { } disciplineId) return Results.Forbid();
         var service = context.RequestServices.GetService<GatewayConnectionService>();
-        if (service is null) return Results.Ok(new GatewayConnectionStatusResponse(false, null, false, false, null, []));
+        if (service is null) return Results.Ok(new GatewayConnectionStatusResponse(false, null, false, false, null, [], "online_payment_unavailable", false));
         return Results.Ok(await BuildStatusAsync(service, context, tenant.ClubId, disciplineId, ct));
     }
 
@@ -73,8 +86,11 @@ public static class GatewayConnectionEndpoints
     {
         var history = await service.HistoryAsync(clubId, disciplineId, ct);
         var active = history.FirstOrDefault(x => x.Status == ConnectionStatuses.Active && x.Provider == service.Provider);
-        return new GatewayConnectionStatusResponse(true, service.Provider, active is not null, context.User.IsInRole("DisciplineAdministrator"),
-            active is null ? null : ToResponse(active), history.Select(ToResponse).ToList());
+        var availability = await service.AvailabilityAsync(clubId, disciplineId, ct);
+        var setting = await service.ProviderSettingAsync(ct);
+        return new GatewayConnectionStatusResponse(true, service.Provider, availability.Connection is not null, context.User.IsInRole("DisciplineAdministrator"),
+            active is null ? null : ToResponse(active), history.Select(ToResponse).ToList(), availability.Reason,
+            setting.CatalogEnabled && setting.GlobalBlock == ProviderBlocks.None, setting.GlobalBlock);
     }
 
     private static async Task<IResult> StartAsync(HttpContext context, IAntiforgery antiforgery, TenantContext tenant, CancellationToken ct)
@@ -84,6 +100,7 @@ public static class GatewayConnectionEndpoints
         if (context.RequestServices.GetService<GatewayConnectionService>() is not { } service) return Unavailable();
         var result = await service.StartAsync(tenant.ClubId, disciplineId, AdministratorId(context), context.User.FindFirstValue(ClaimTypes.Email)!,
             context.User.FindFirstValue("session_id"), context.TraceIdentifier, ct);
+        if (result.Failure == ConnectionStartFailure.ProviderUnavailable) return Results.Conflict(new { code = "provider_not_available" });
         if (result.Failure == ConnectionStartFailure.Throttled)
         {
             context.Response.Headers.RetryAfter = result.ResendAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -130,10 +147,41 @@ public static class GatewayConnectionEndpoints
         return Results.Ok(await BuildStatusAsync(service, context, tenant.ClubId, disciplineId, ct));
     }
 
+    private static async Task<IResult> ProviderStatusAsync(HttpContext context, CancellationToken ct)
+    {
+        if (context.RequestServices.GetService<GatewayConnectionService>() is not { } service) return Unavailable();
+        return Results.Ok(await BuildProviderStatusAsync(service, ct));
+    }
+
+    private static async Task<GatewayProviderStatusResponse> BuildProviderStatusAsync(GatewayConnectionService service, CancellationToken ct) =>
+        new(ToResponse(await service.ProviderSettingAsync(ct)), (await service.ProviderSettingHistoryAsync(ct)).Select(ToResponse).ToList());
+
+    private static async Task<IResult> SetProviderAsync(SetGatewayProviderSettingRequest request, HttpContext context, IAntiforgery antiforgery, CancellationToken ct)
+    {
+        if (!await GuardianPortalEndpoints.HasValidAntiforgeryAsync(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
+        if (context.RequestServices.GetService<GatewayConnectionService>() is not { } service) return Unavailable();
+        var errors = new Dictionary<string, string[]>();
+        var block = request.GlobalBlock ?? string.Empty;
+        if (!ProviderBlocks.All.Contains(block)) errors["globalBlock"] = ["Indicá None, Commercial u Operational."];
+        // Límites técnicos (SPEC-018): no verificar más seguido de lo que admite la API ni dejar cuentas sin verificar más de un día.
+        if (request.MonitorIntervalMinutes is < 5 or > 1440) errors["monitorIntervalMinutes"] = ["Entre 5 y 1440 minutos."];
+        if (request.FailureThreshold is < 1 or > 10) errors["failureThreshold"] = ["Entre 1 y 10 fallas."];
+        var reason = (request.Reason ?? string.Empty).Trim();
+        if (reason.Length is < 3 or > 500) errors["reason"] = ["Indicá el motivo (3 a 500 caracteres)."];
+        if (errors.Count > 0) return Results.ValidationProblem(errors);
+        await service.SetProviderSettingAsync(request.CatalogEnabled, block, request.MonitorIntervalMinutes, request.FailureThreshold, reason,
+            AdministratorId(context), ct);
+        return Results.Ok(await BuildProviderStatusAsync(service, ct));
+    }
+
+    private static GatewayProviderSettingResponse ToResponse(GatewayProviderSetting x) => new(x.Id == Guid.Empty ? null : x.Id, x.Provider, x.CatalogEnabled,
+        x.GlobalBlock, x.MonitorIntervalMinutes, x.FailureThreshold, x.RevalidateSince, x.Reason, x.SetBy, x.Id == Guid.Empty ? null : x.SetAt);
+
     private static string AdministratorId(HttpContext context) => context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
 
     private static IResult Unavailable() => Results.Json(new { code = "online_payment_unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable);
 
     private static GatewayConnectionResponse ToResponse(GatewayConnection x) => new(x.Id, x.Provider, x.Status, x.SellerAccountId, x.SellerLabel, x.TokenExpiresAt,
-        x.LastRefreshedAt, x.ActivatedAt, x.ActivatedBy, x.EndedAt, x.EndReason);
+        x.LastRefreshedAt, x.ActivatedAt, x.ActivatedBy, x.EndedAt, x.EndReason, x.Health, x.ConsecutiveFailures, x.LastCheckedAt, x.LastCheckError,
+        x.HealthChangedAt);
 }

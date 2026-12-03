@@ -39,6 +39,9 @@ namespace TuCuota.Modules.Payments.Persistence.Migrations
                     b.Property<Guid>("ClubId")
                         .HasColumnType("uuid");
 
+                    b.Property<int>("ConsecutiveFailures")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("DisciplineId")
                         .HasColumnType("uuid");
 
@@ -61,6 +64,23 @@ namespace TuCuota.Modules.Payments.Persistence.Migrations
                     b.Property<string>("EndedBy")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Health")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasDefaultValue("Operational");
+
+                    b.Property<DateTimeOffset?>("HealthChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastCheckError")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset?>("LastCheckedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset?>("LastRefreshedAt")
                         .HasColumnType("timestamp with time zone");
@@ -104,6 +124,8 @@ namespace TuCuota.Modules.Payments.Persistence.Migrations
                     b.ToTable("connections", "payments", t =>
                         {
                             t.HasCheckConstraint("ck_connection_end", "(\"Status\" = 'Active') = (\"EndedAt\" IS NULL)");
+
+                            t.HasCheckConstraint("ck_connection_health", "\"Health\" IN ('Operational', 'Suspended', 'Blocked')");
 
                             t.HasCheckConstraint("ck_connection_provider", "\"Provider\" IN ('Simulator', 'MercadoPago')");
 
@@ -283,6 +305,61 @@ namespace TuCuota.Modules.Payments.Persistence.Migrations
                     b.ToTable("gateway_inbox", "payments", t =>
                         {
                             t.HasCheckConstraint("ck_gateway_inbox_status", "\"Status\" IN ('Received', 'Processed', 'Ignored', 'Failed')");
+                        });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Payments.Domain.GatewayProviderSetting", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("CatalogEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("FailureThreshold")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("GlobalBlock")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<int>("MonitorIntervalMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset?>("RevalidateSince")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("SetAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SetBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Provider", "SetAt")
+                        .IsUnique();
+
+                    b.ToTable("provider_settings", "payments", t =>
+                        {
+                            t.HasCheckConstraint("ck_provider_setting_block", "\"GlobalBlock\" IN ('None', 'Commercial', 'Operational')");
+
+                            t.HasCheckConstraint("ck_provider_setting_monitor", "\"MonitorIntervalMinutes\" BETWEEN 5 AND 1440 AND \"FailureThreshold\" BETWEEN 1 AND 10");
+
+                            t.HasCheckConstraint("ck_provider_setting_provider", "\"Provider\" IN ('Simulator', 'MercadoPago')");
                         });
                 });
 

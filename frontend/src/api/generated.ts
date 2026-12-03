@@ -462,6 +462,11 @@ export interface GatewayConnectionResponse {
   activatedBy: string;
   endedAt: string | null;
   endReason: string | null;
+  health: string;
+  consecutiveFailures: number;
+  lastCheckedAt: string | null;
+  lastCheckError: string | null;
+  healthChangedAt: string | null;
 }
 
 export interface GatewayConnectionStatusResponse {
@@ -471,6 +476,9 @@ export interface GatewayConnectionStatusResponse {
   canManage: boolean;
   active: null | GatewayConnectionResponse;
   history: GatewayConnectionResponse[];
+  unavailableReason?: string | null;
+  linkingAllowed?: boolean;
+  providerBlock?: string;
 }
 
 export interface GatewayCostRateResponse {
@@ -480,6 +488,24 @@ export interface GatewayCostRateResponse {
   effectiveFrom: string;
   setBy: string;
   notes: string | null;
+}
+
+export interface GatewayProviderSettingResponse {
+  id: string | null;
+  provider: string;
+  catalogEnabled: boolean;
+  globalBlock: string;
+  monitorIntervalMinutes: number;
+  failureThreshold: number;
+  revalidateSince: string | null;
+  reason: string;
+  setBy: string;
+  setAt: string | null;
+}
+
+export interface GatewayProviderStatusResponse {
+  current: GatewayProviderSettingResponse;
+  history: GatewayProviderSettingResponse[];
 }
 
 export interface GuardianLinkResponse {
@@ -862,6 +888,14 @@ export interface SetGatewayCostRateRequest {
   provider: string;
   rate: number;
   notes: string | null;
+}
+
+export interface SetGatewayProviderSettingRequest {
+  catalogEnabled: boolean;
+  globalBlock: string | null;
+  monitorIntervalMinutes: number;
+  failureThreshold: number;
+  reason: string | null;
 }
 
 export interface SettlementResponse {
@@ -1674,6 +1708,18 @@ export async function revokeGatewayConnection(body: RevokeGatewayConnectionReque
   const response = await fetch(`${baseUrl}/api/payments/connection/revoke`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`RevokeGatewayConnection failed with HTTP ${response.status}.`);
   return response.json() as Promise<GatewayConnectionStatusResponse>;
+}
+
+export async function getGatewayProvider(baseUrl = '', init?: RequestInit): Promise<GatewayProviderStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/providers/current`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetGatewayProvider failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayProviderStatusResponse>;
+}
+
+export async function setGatewayProvider(body: SetGatewayProviderSettingRequest, baseUrl = '', init?: RequestInit): Promise<GatewayProviderStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/providers/current`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`SetGatewayProvider failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayProviderStatusResponse>;
 }
 
 export async function getFinancialDashboard(baseUrl = '', init?: RequestInit): Promise<FinancialDashboardResponse> {

@@ -126,6 +126,16 @@ public sealed class MercadoPagoGateway(HttpClient http, MercadoPagoOptions optio
         return new GatewaySellerAccount(user.Id!.Value.ToString(CultureInfo.InvariantCulture), user.Email ?? user.Nickname ?? $"Cuenta {user.Id}");
     }
 
+    /// <summary>R6.5 — Verifica con <c>/users/me</c> que la cuenta siga habilitada para vender, sin crear cobros (SPEC-018).</summary>
+    public async Task<GatewaySellerCheck> CheckSellerAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        var user = await UserAsync(accessToken, cancellationToken);
+        if (!options.AllowLiveAccounts && !user.IsTest) return new GatewaySellerCheck(false, "live_account_not_allowed");
+        if (user.Status?.SiteStatus is { } site && site != "active") return new GatewaySellerCheck(false, $"site_status_{site}");
+        if (user.Status?.Sell?.Allow == false) return new GatewaySellerCheck(false, "sell_not_allowed");
+        return new GatewaySellerCheck(true, null);
+    }
+
     private async Task<GatewaySellerCredentials> TokenAsync(Dictionary<string, string> grant, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(options.ClientId) || string.IsNullOrWhiteSpace(options.ClientSecret))
@@ -225,7 +235,10 @@ public sealed class MercadoPagoGateway(HttpClient http, MercadoPagoOptions optio
         [property: JsonPropertyName("refresh_token")] string? RefreshToken, [property: JsonPropertyName("expires_in")] long? ExpiresIn,
         [property: JsonPropertyName("user_id")] long? UserId);
 
-    private sealed record UserResponse(long? Id, string? Email, string? Nickname, IReadOnlyList<string>? Tags)
+    private sealed record UserStatus([property: JsonPropertyName("site_status")] string? SiteStatus, UserPermission? Sell);
+    private sealed record UserPermission(bool? Allow);
+
+    private sealed record UserResponse(long? Id, string? Email, string? Nickname, IReadOnlyList<string>? Tags, UserStatus? Status)
     {
         public bool IsTest => Tags?.Contains("test_user") == true;
     }

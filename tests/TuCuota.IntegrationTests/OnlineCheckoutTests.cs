@@ -330,6 +330,138 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
             """UPDATE payments.connections SET "Status" = 'Active', "EndedAt" = NULL WHERE "SellerAccountId" = 'seller-futsal'""", ct));
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-018")]
+    [Trait("AC", "AC-018-01;AC-018-02;AC-018-05;AC-018-06;AC-018-07;AC-018-08;AC-018-10;AC-018-12;AC-018-13;AC-018-14;AC-018-15;AC-018-16;AC-018-17")]
+    public async Task ConnectionsAreMonitoredPerDisciplineAndGlobalBlocksNeedExplicitReactivation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory();
+        var simulator = factory.Services.GetRequiredService<SimulatedPaymentGateway>();
+        var processor = factory.Services.GetRequiredService<TuCuota.Api.Payments.GatewayProcessor>();
+        var mailbox = (TuCuota.Api.Portal.TestEmailMailbox)factory.Services.GetRequiredService<TuCuota.Api.Portal.IEmailDelivery>();
+        var s = await SetUpAsync(factory, ct);
+        async Task<GatewayConnectionStatusResponse> StatusAsync(HttpClient admin) =>
+            (await admin.GetFromJsonAsync<GatewayConnectionStatusResponse>("/api/payments/connection", ct))!;
+        int Notices(string to, string text) => mailbox.Messages.Count(x => x.Type == "payment.connection.security" && x.To == to && x.Body.Contains(text, StringComparison.Ordinal));
+        // La sesión del portal vence por inactividad mientras pasa el tiempo de las verificaciones: el responsable vuelve a ingresar.
+        async Task<HttpClient> GuardianAsync()
+        {
+            _time.Advance(TimeSpan.FromSeconds(61));
+            var client = Client(factory);
+            var start = await PostAsync<PortalAccessStartResponse>(client, "/api/portal/access/start", new PortalAccessStartRequest("club-online", "40111222"), HttpStatusCode.OK);
+            var challenge = await PostAsync<PortalCodeResponse>(client, "/api/portal/access/code",
+                new PortalCodeRequest("club-online", "40111222", start.Destinations.Single().Id), HttpStatusCode.Accepted);
+            var code = mailbox.Messages.First(x => x.To == "ana@example.test" && x.Code is not null).Code!; // El buzón de prueba lista primero lo más reciente.
+            await PostAsync<PortalMeResponse>(client, "/api/portal/access/verify", new PortalVerifyRequest("club-online", challenge.ChallengeId, code), HttpStatusCode.OK);
+            return client;
+        }
+        async Task<int> CheckAsync() { _time.Advance(TimeSpan.FromMinutes(15)); return (await processor.RunOnceAsync(ct)).ConnectionsChecked; }
+
+        // E7: cada cuenta vigente se verifica sin cobrar, como máximo una vez por intervalo (15 minutos por defecto).
+        Assert.Equal(2, (await processor.RunOnceAsync(ct)).ConnectionsChecked);
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).ConnectionsChecked);
+        var futsal = await StatusAsync(s.FutsalAdmin);
+        Assert.Equal("Operational", futsal.Active!.Health); Assert.NotNull(futsal.Active.LastCheckedAt); Assert.Null(futsal.UnavailableReason);
+
+        // Un error aislado no desconecta (AC-018-06); tres fallas temporales consecutivas suspenden y avisan una sola vez (AC-018-01).
+        simulator.Unavailable = true;
+        Assert.Equal(2, await CheckAsync());
+        Assert.Equal(2, await CheckAsync());
+        futsal = await StatusAsync(s.FutsalAdmin);
+        Assert.True(futsal.Operational); Assert.Equal(2, futsal.Active!.ConsecutiveFailures);
+        Assert.Equal(2, await CheckAsync());
+        Assert.Equal(2, await CheckAsync());
+        futsal = await StatusAsync(s.FutsalAdmin);
+        Assert.False(futsal.Operational); Assert.Equal("gateway_connection_suspended", futsal.UnavailableReason); Assert.Equal("Suspended", futsal.Active!.Health);
+        Assert.Equal(1, Notices("futsal-online@example.test", "no respondió"));
+        Assert.Equal(2, Notices("admin@example.test", "no respondió")); // El superadministrador recibe un aviso por disciplina afectada.
+        var guardian = await GuardianAsync();
+        var preview = await PostAsync<PortalPaymentPreviewResponse>(guardian, "/api/portal/payment-preview",
+            new PortalPaymentPreviewRequest([s.SofiaFutsalFee]), HttpStatusCode.OK, portal: true);
+        Assert.False(preview.OnlinePaymentAvailable); Assert.Contains("pausados", preview.Notice, StringComparison.Ordinal);
+        Assert.Contains("gateway_connection_suspended", await (await SendAsync(guardian, HttpMethod.Post, "/api/portal/checkouts",
+            new CreatePortalCheckoutRequest([s.SofiaFutsalFee]), HttpStatusCode.UnprocessableEntity, portal: true, idempotencyKey: "health-key-01"))
+            .Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        // AC-018-03: la cuota sigue visible y admite pago externo.
+        Assert.Equal("Pending", await FeeStatusAsync(s.SofiaFutsalFee, ct));
+
+        // La primera verificación exitosa reactiva y avisa (AC-018-08).
+        simulator.Unavailable = false;
+        Assert.Equal(2, await CheckAsync());
+        futsal = await StatusAsync(s.FutsalAdmin);
+        Assert.True(futsal.Operational); Assert.Equal(0, futsal.Active!.ConsecutiveFailures);
+        Assert.Equal(1, Notices("futsal-online@example.test", "volvió a funcionar"));
+
+        // Una cuenta que no puede cobrar se bloquea sin afectar a las demás disciplinas (AC-018-02, AC-018-07).
+        await SendAsync(s.HockeyAdmin, HttpMethod.Post, "/api/dev/gateway-simulator/oauth/sellers/seller-hockey/can-collect",
+            new SimulatedSellerHealthRequest(false), HttpStatusCode.NoContent);
+        Assert.Equal(2, await CheckAsync());
+        var hockey = await StatusAsync(s.HockeyAdmin);
+        Assert.False(hockey.Operational); Assert.Equal("Blocked", hockey.Active!.Health); Assert.Equal("seller_cannot_collect", hockey.Active.LastCheckError);
+        Assert.Equal(1, Notices("hockey-online@example.test", "no puede cobrar"));
+        guardian = await GuardianAsync();
+        await CheckoutAsync(guardian, "health-key-02", [s.SofiaHockeyFee], HttpStatusCode.UnprocessableEntity);
+        var paid = (await CheckoutAsync(guardian, "health-key-03", [s.SofiaFutsalFee], HttpStatusCode.Created))!;
+        simulator.SetSellerCanCollect("seller-hockey", true);
+        Assert.Equal(2, await CheckAsync());
+        Assert.True((await StatusAsync(s.HockeyAdmin)).Operational);
+
+        // Configuración global: sólo el superadministrador, dentro de los límites técnicos, con historia (AC-018-10).
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.FutsalAdmin.GetAsync("/api/payments/providers/current", ct)).StatusCode);
+        var provider = (await s.Super.GetFromJsonAsync<GatewayProviderStatusResponse>("/api/payments/providers/current", ct))!;
+        Assert.Null(provider.Current.Id); Assert.Equal(15, provider.Current.MonitorIntervalMinutes); Assert.Equal(3, provider.Current.FailureThreshold);
+        await SendAsync(s.Super, HttpMethod.Put, "/api/payments/providers/current", new SetGatewayProviderSettingRequest(true, "None", 2, 3, "Muy seguido"),
+            HttpStatusCode.BadRequest);
+        await SendAsync(s.Super, HttpMethod.Put, "/api/payments/providers/current", new SetGatewayProviderSettingRequest(true, "Paused", 15, 3, "Modo raro"),
+            HttpStatusCode.BadRequest);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Put, "/api/payments/providers/current", new SetGatewayProviderSettingRequest(true, "None", 30, 3, "Ajuste"),
+            HttpStatusCode.Forbidden);
+
+        // Bloqueo comercial: no se vinculan cuentas nuevas, las vigentes siguen cobrando (AC-018-12).
+        _time.Advance(TimeSpan.FromSeconds(61));
+        await SendAsync(s.Super, HttpMethod.Put, "/api/payments/providers/current", new SetGatewayProviderSettingRequest(true, "Commercial", 30, 3, "Fin de convenio"),
+            HttpStatusCode.OK);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, "/api/payments/connection/challenges", new { }, HttpStatusCode.Conflict);
+        futsal = await StatusAsync(s.FutsalAdmin);
+        Assert.True(futsal.Operational); Assert.False(futsal.LinkingAllowed); Assert.Equal("Commercial", futsal.ProviderBlock);
+        Assert.Equal(2, (await processor.RunOnceAsync(ct)).ConnectionsChecked); // Un cambio de configuración rige desde la siguiente verificación.
+        _time.Advance(TimeSpan.FromMinutes(15));
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).ConnectionsChecked); // Ahora el intervalo es de 30 minutos.
+
+        // Bloqueo operativo: se frenan los cobros de todas las disciplinas y la verificación exitosa no lo levanta (AC-018-13, AC-018-14).
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await SendAsync(s.Super, HttpMethod.Put, "/api/payments/providers/current", new SetGatewayProviderSettingRequest(true, "Operational", 30, 3, "Incidente del proveedor"),
+            HttpStatusCode.OK);
+        Assert.Equal("gateway_provider_blocked", (await StatusAsync(s.FutsalAdmin)).UnavailableReason);
+        Assert.Equal("gateway_provider_blocked", (await StatusAsync(s.HockeyAdmin)).UnavailableReason);
+        guardian = await GuardianAsync();
+        await CheckoutAsync(guardian, "health-key-04", [s.SofiaHockeyFee], HttpStatusCode.UnprocessableEntity);
+        Assert.Equal(2, (await processor.RunOnceAsync(ct)).ConnectionsChecked);
+        Assert.Equal("gateway_provider_blocked", (await StatusAsync(s.FutsalAdmin)).UnavailableReason);
+        // El checkout iniciado antes del bloqueo conserva su estado y se concilia igual (AC-018-04).
+        Resolve(simulator, paid, GatewayPaymentState.Approved);
+        Assert.Equal("Approved", (await GetAsync(guardian, paid.Id)).Status);
+
+        // Reactivación explícita: cada conexión se valida antes de volver a cobrar; sólo las válidas reanudan (AC-018-15, AC-018-16) y nada se cobra solo (AC-018-17).
+        var checkouts = await ScalarAsync("SELECT count(*) FROM payments.checkouts", ct);
+        simulator.SetSellerCanCollect("seller-hockey", false);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        provider = (await (await SendAsync(s.Super, HttpMethod.Put, "/api/payments/providers/current",
+            new SetGatewayProviderSettingRequest(true, "None", 30, 3, "Incidente resuelto"), HttpStatusCode.OK)).Content.ReadFromJsonAsync<GatewayProviderStatusResponse>(ct))!;
+        Assert.NotNull(provider.Current.RevalidateSince); Assert.Equal(3, provider.History.Count);
+        Assert.Equal("Incidente resuelto|Incidente del proveedor|Fin de convenio", string.Join('|', provider.History.Select(x => x.Reason)));
+        Assert.Equal("gateway_connection_validating", (await StatusAsync(s.FutsalAdmin)).UnavailableReason);
+        Assert.Equal(2, (await processor.RunOnceAsync(ct)).ConnectionsChecked);
+        Assert.True((await StatusAsync(s.FutsalAdmin)).Operational);
+        hockey = await StatusAsync(s.HockeyAdmin);
+        Assert.False(hockey.Operational); Assert.Equal("gateway_connection_suspended", hockey.UnavailableReason); Assert.Equal("Blocked", hockey.Active!.Health);
+        Assert.Equal(checkouts, await ScalarAsync("SELECT count(*) FROM payments.checkouts", ct));
+
+        // La configuración es historia inmutable.
+        await Assert.ThrowsAsync<PostgresException>(async () => await ScalarAsync("""UPDATE payments.provider_settings SET "GlobalBlock" = 'None'""", ct));
+    }
+
     private static async Task<HttpResponseMessage> DeliverAsync(HttpClient client, string provider, GatewayNotification notification, string? bodyDataId = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/payments/webhooks/{provider}?data.id={Uri.EscapeDataString(notification.DataId)}&type={notification.Type}")

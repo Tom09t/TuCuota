@@ -31,10 +31,24 @@ public sealed record OnlineNetEstimateResponse(string Provider, bool OnlinePayme
 
 /// <summary>R6.3 — Cuenta receptora de la disciplina, sin tokens.</summary>
 public sealed record GatewayConnectionResponse(Guid Id, string Provider, string Status, string SellerAccountId, string SellerLabel, DateTimeOffset TokenExpiresAt,
-    DateTimeOffset? LastRefreshedAt, DateTimeOffset ActivatedAt, string ActivatedBy, DateTimeOffset? EndedAt, string? EndReason);
+    DateTimeOffset? LastRefreshedAt, DateTimeOffset ActivatedAt, string ActivatedBy, DateTimeOffset? EndedAt, string? EndReason,
+    string Health, int ConsecutiveFailures, DateTimeOffset? LastCheckedAt, string? LastCheckError, DateTimeOffset? HealthChangedAt);
 
+/// <summary>
+/// R6.5: <c>Operational</c> indica si la disciplina puede iniciar cobros ahora; <c>UnavailableReason</c> explica por qué no
+/// (sin cuenta, suspendida, validándose tras una reactivación o bloqueo global del proveedor).
+/// </summary>
 public sealed record GatewayConnectionStatusResponse(bool GatewayConfigured, string? Provider, bool Operational, bool CanManage,
-    GatewayConnectionResponse? Active, List<GatewayConnectionResponse> History);
+    GatewayConnectionResponse? Active, List<GatewayConnectionResponse> History, string? UnavailableReason = null, bool LinkingAllowed = true,
+    string ProviderBlock = "None");
+
+/// <summary>R6.5 — Configuración global de un proveedor (sólo superadministrador; SPEC-018).</summary>
+public sealed record GatewayProviderSettingResponse(Guid? Id, string Provider, bool CatalogEnabled, string GlobalBlock, int MonitorIntervalMinutes,
+    int FailureThreshold, DateTimeOffset? RevalidateSince, string Reason, string SetBy, DateTimeOffset? SetAt);
+
+public sealed record GatewayProviderStatusResponse(GatewayProviderSettingResponse Current, List<GatewayProviderSettingResponse> History);
+
+public sealed record SetGatewayProviderSettingRequest(bool CatalogEnabled, string? GlobalBlock, int MonitorIntervalMinutes, int FailureThreshold, string? Reason);
 
 public sealed record StartGatewayConnectionResponse(Guid ChallengeId, int ExpiresInSeconds, int ResendAfterSeconds, string MaskedEmail);
 
@@ -48,3 +62,5 @@ public sealed record RevokeGatewayConnectionRequest(string? Reason);
 public sealed record SimulatedAuthorizeRequest(string? State, string? RedirectUri, string? SellerAccountId, string? SellerLabel, bool Deny = false);
 
 public sealed record SimulatedAuthorizeResponse(string RedirectUrl);
+
+public sealed record SimulatedSellerHealthRequest(bool CanCollect);

@@ -275,7 +275,63 @@ public sealed class GatewayConnection
     public DateTimeOffset? EndedAt { get; set; }
     public string? EndedBy { get; set; }
     public string? EndReason { get; set; }
+    /// <summary>R6.5 (SPEC-018, E7): salud de la cuenta vigente, independiente de la vinculación.</summary>
+    public string Health { get; set; } = ConnectionHealth.Operational;
+    public int ConsecutiveFailures { get; set; }
+    public DateTimeOffset? LastCheckedAt { get; set; }
+    public string? LastCheckError { get; set; }
+    public DateTimeOffset? HealthChangedAt { get; set; }
     public long Version { get; set; }
+}
+
+/// <summary>Salud de una conexión vigente (E7). Sólo <see cref="Operational"/> inicia cobros.</summary>
+public static class ConnectionHealth
+{
+    public const string Operational = "Operational";
+    /// <summary>Fallas temporales consecutivas: se suspenden nuevos cobros hasta la próxima verificación exitosa.</summary>
+    public const string Suspended = "Suspended";
+    /// <summary>Configuración inválida confirmada por el proveedor (por ejemplo, la cuenta no puede cobrar).</summary>
+    public const string Blocked = "Blocked";
+}
+
+public static class ProviderBlocks
+{
+    public const string None = "None";
+    /// <summary>Impide nuevas vinculaciones; las conexiones válidas siguen cobrando (SPEC-018).</summary>
+    public const string Commercial = "Commercial";
+    /// <summary>Bloquea de inmediato los nuevos cobros de todas las disciplinas del proveedor.</summary>
+    public const string Operational = "Operational";
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { None, Commercial, Operational };
+}
+
+/// <summary>
+/// Configuración global de un proveedor (SPEC-018): catálogo, deshabilitación global y monitoreo. Sólo inserción: la versión más reciente
+/// rige y las anteriores son la historia (valor anterior, nuevo, fecha y responsable).
+/// </summary>
+public sealed class GatewayProviderSetting
+{
+    public const int DefaultMonitorIntervalMinutes = 15;
+    public const int DefaultFailureThreshold = 3;
+
+    public required Guid Id { get; init; }
+    public required string Provider { get; init; }
+    public required bool CatalogEnabled { get; init; }
+    public required string GlobalBlock { get; init; }
+    public required int MonitorIntervalMinutes { get; init; }
+    public required int FailureThreshold { get; init; }
+    /// <summary>Reactivación tras un bloqueo operativo global: cada conexión vuelve a cobrar recién después de validarse (AC-018-15/16).</summary>
+    /// <remarks>Fecha de esa reactivación; se conserva en las versiones siguientes mientras no vuelva a bloquearse.</remarks>
+    public DateTimeOffset? RevalidateSince { get; init; }
+    public required string Reason { get; init; }
+    public required string SetBy { get; init; }
+    public required DateTimeOffset SetAt { get; init; }
+
+    public static GatewayProviderSetting Default(string provider) => new()
+    {
+        Id = Guid.Empty, Provider = provider, CatalogEnabled = true, GlobalBlock = ProviderBlocks.None,
+        MonitorIntervalMinutes = DefaultMonitorIntervalMinutes, FailureThreshold = DefaultFailureThreshold, Reason = "default", SetBy = "system",
+        SetAt = DateTimeOffset.MinValue,
+    };
 }
 
 /// <summary>

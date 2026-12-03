@@ -17,6 +17,7 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
     /// <summary>Global: las notificaciones llegan sin club y se enrutan después de la consulta autoritativa.</summary>
     public DbSet<GatewayInboxEvent> Inbox => Set<GatewayInboxEvent>();
     public DbSet<GatewayConnection> Connections => Set<GatewayConnection>();
+    public DbSet<GatewayProviderSetting> ProviderSettings => Set<GatewayProviderSetting>();
     public DbSet<GatewayConnectionChallenge> ConnectionChallenges => Set<GatewayConnectionChallenge>();
     /// <summary>Global: el despachador recorre todos los clubes; cada mensaje conserva club y disciplina.</summary>
     public DbSet<PaymentsOutboxMessage> Outbox => Set<PaymentsOutboxMessage>();
@@ -127,6 +128,7 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
                 table.HasCheckConstraint("ck_connection_status", "\"Status\" IN ('Active', 'Replaced', 'Revoked', 'Expired')");
                 table.HasCheckConstraint("ck_connection_provider", "\"Provider\" IN ('Simulator', 'MercadoPago')");
                 table.HasCheckConstraint("ck_connection_end", "(\"Status\" = 'Active') = (\"EndedAt\" IS NULL)");
+                table.HasCheckConstraint("ck_connection_health", "\"Health\" IN ('Operational', 'Suspended', 'Blocked')");
             });
             entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.Provider).HasMaxLength(30); entity.Property(x => x.Status).HasMaxLength(30);
@@ -134,10 +136,25 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
             entity.Property(x => x.EncryptedAccessToken).HasMaxLength(4000); entity.Property(x => x.EncryptedRefreshToken).HasMaxLength(4000);
             entity.Property(x => x.ActivatedBy).HasMaxLength(200); entity.Property(x => x.EndedBy).HasMaxLength(200);
             entity.Property(x => x.EndReason).HasMaxLength(500); entity.Property(x => x.Version).IsConcurrencyToken();
+            entity.Property(x => x.Health).HasMaxLength(30).HasDefaultValue(ConnectionHealth.Operational);
+            entity.Property(x => x.LastCheckError).HasMaxLength(200);
             // SPEC-017: una única cuenta receptora vigente por disciplina.
             entity.HasIndex(x => new { x.ClubId, x.DisciplineId }).IsUnique().HasFilter("\"Status\" = 'Active'").HasDatabaseName("ux_connections_active");
             entity.HasIndex(x => new { x.Provider, x.SellerAccountId });
             Scope(entity);
+        });
+        modelBuilder.Entity<GatewayProviderSetting>(entity =>
+        {
+            entity.ToTable("provider_settings", table =>
+            {
+                table.HasCheckConstraint("ck_provider_setting_provider", "\"Provider\" IN ('Simulator', 'MercadoPago')");
+                table.HasCheckConstraint("ck_provider_setting_block", "\"GlobalBlock\" IN ('None', 'Commercial', 'Operational')");
+                table.HasCheckConstraint("ck_provider_setting_monitor", "\"MonitorIntervalMinutes\" BETWEEN 5 AND 1440 AND \"FailureThreshold\" BETWEEN 1 AND 10");
+            });
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Provider).HasMaxLength(30); entity.Property(x => x.GlobalBlock).HasMaxLength(30);
+            entity.Property(x => x.Reason).HasMaxLength(500); entity.Property(x => x.SetBy).HasMaxLength(200);
+            entity.HasIndex(x => new { x.Provider, x.SetAt }).IsUnique();
         });
         modelBuilder.Entity<GatewayConnectionChallenge>(entity =>
         {

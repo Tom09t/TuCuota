@@ -27,10 +27,12 @@ public static class GatewayConnectionPolicy
     public static readonly TimeSpan RenewBefore = TimeSpan.FromDays(30);
 }
 
-public enum ConnectionStartFailure { None, Throttled }
+public enum ConnectionStartFailure { None, Throttled, ProviderUnavailable }
 public sealed record ConnectionChallengeResult(ConnectionStartFailure Failure, Guid ChallengeId, int ExpiresInSeconds, int ResendAfterSeconds, string MaskedEmail);
 public sealed record ConnectionCompletion(bool Succeeded, string? Error, GatewayConnection? Connection);
 public sealed record ActiveConnection(Guid Id, string AccessToken);
+/// <summary>Disponibilidad para iniciar un cobro: la conexión utilizable o el motivo por el que no lo es (SPEC-018).</summary>
+public sealed record ConnectionAvailability(ActiveConnection? Connection, string? Reason);
 
 /// <summary>
 /// R6.3 — Cuenta receptora por disciplina (SPEC-017; E4–E6). Activar o cambiar la cuenta exige un OTP enviado al correo del administrador
@@ -48,6 +50,8 @@ public sealed partial class GatewayConnectionService(IPaymentGateway gateway, Pa
     {
         var now = clock.GetUtcNow();
         var masked = GuardianPortalSecurity.Mask(administratorEmail);
+        // SPEC-018: catálogo deshabilitado o bloqueo global impiden nuevas vinculaciones.
+        if (!AllowsLinking(await ProviderSettingAsync(ct))) return new(ConnectionStartFailure.ProviderUnavailable, Guid.Empty, 0, 0, masked);
         string code; GatewayConnectionChallenge challenge;
         await using (var transaction = await payments.Database.BeginTransactionAsync(ct))
         {
@@ -157,7 +161,8 @@ public sealed partial class GatewayConnectionService(IPaymentGateway gateway, Pa
         }
 
         string? failure = null; GatewaySellerCredentials? credentials = null; GatewaySellerAccount? account = null;
-        if (!string.IsNullOrEmpty(error) || string.IsNullOrWhiteSpace(code)) failure = error == "access_denied" ? "authorization_denied" : "authorization_failed";
+        if (!AllowsLinking(await ProviderSettingAsync(ct))) failure = "provider_unavailable";
+        else if (!string.IsNullOrEmpty(error) || string.IsNullOrWhiteSpace(code)) failure = error == "access_denied" ? "authorization_denied" : "authorization_failed";
         else
         {
             try
@@ -232,11 +237,152 @@ public sealed partial class GatewayConnectionService(IPaymentGateway gateway, Pa
     }
 
     /// <summary>Cuenta vigente para iniciar un cobro, con el token descifrado. <c>null</c> si la disciplina no tiene cuenta operativa.</summary>
-    public async Task<ActiveConnection?> GetActiveAsync(Guid clubId, Guid disciplineId, CancellationToken ct)
+    public async Task<ActiveConnection?> GetActiveAsync(Guid clubId, Guid disciplineId, CancellationToken ct) =>
+        (await AvailabilityAsync(clubId, disciplineId, ct)).Connection;
+
+    /// <summary>
+    /// SPEC-018: sólo cobra una cuenta vigente, operativa y de un proveedor sin bloqueo operativo global. Una recuperación de la cuenta
+    /// nunca levanta el bloqueo global.
+    /// </summary>
+    public async Task<ConnectionAvailability> AvailabilityAsync(Guid clubId, Guid disciplineId, CancellationToken ct)
     {
         var connection = await LoadAsync(clubId, disciplineId, x => x.Status == ConnectionStatuses.Active && x.Provider == gateway.Provider, ct);
-        if (connection is null || connection.TokenExpiresAt <= clock.GetUtcNow()) return null;
-        return new ActiveConnection(connection.Id, protector.Unprotect(connection.EncryptedAccessToken));
+        if (connection is null || connection.TokenExpiresAt <= clock.GetUtcNow()) return new(null, "gateway_connection_unavailable");
+        var setting = await ProviderSettingAsync(ct);
+        if (setting.GlobalBlock == ProviderBlocks.Operational) return new(null, "gateway_provider_blocked");
+        if (setting.RevalidateSince is { } since && (connection.LastCheckedAt is null || connection.LastCheckedAt < since))
+            return new(null, "gateway_connection_validating");
+        if (connection.Health != ConnectionHealth.Operational) return new(null, "gateway_connection_suspended");
+        return new(new ActiveConnection(connection.Id, protector.Unprotect(connection.EncryptedAccessToken)), null);
+    }
+
+    /// <summary>Configuración vigente del proveedor (versión más reciente) o los valores aprobados en E7.</summary>
+    public async Task<GatewayProviderSetting> ProviderSettingAsync(CancellationToken ct) =>
+        await payments.ProviderSettings.AsNoTracking().Where(x => x.Provider == gateway.Provider).OrderByDescending(x => x.SetAt).FirstOrDefaultAsync(ct)
+        ?? GatewayProviderSetting.Default(gateway.Provider);
+
+    /// <summary>Versiones de la configuración del proveedor, de la más reciente a la más antigua (SPEC-018: valor anterior, nuevo, fecha y responsable).</summary>
+    public Task<List<GatewayProviderSetting>> ProviderSettingHistoryAsync(CancellationToken ct) =>
+        payments.ProviderSettings.AsNoTracking().Where(x => x.Provider == gateway.Provider).OrderByDescending(x => x.SetAt).ToListAsync(ct);
+
+    /// <summary>
+    /// Superadministrador: catálogo, bloqueo global y parámetros de monitoreo. Cada cambio es una versión nueva (append-only). Levantar un bloqueo
+    /// operativo obliga a validar cada conexión antes de volver a cobrar; nunca genera cobros (AC-018-15–17).
+    /// </summary>
+    public async Task<GatewayProviderSetting> SetProviderSettingAsync(bool catalogEnabled, string globalBlock, int monitorIntervalMinutes, int failureThreshold,
+        string reason, string actorId, CancellationToken ct)
+    {
+        var previous = await ProviderSettingAsync(ct);
+        var now = clock.GetUtcNow();
+        if (now <= previous.SetAt) now = previous.SetAt.AddTicks(10);
+        var setting = new GatewayProviderSetting
+        {
+            Id = Guid.NewGuid(), Provider = gateway.Provider, CatalogEnabled = catalogEnabled, GlobalBlock = globalBlock,
+            MonitorIntervalMinutes = monitorIntervalMinutes, FailureThreshold = failureThreshold,
+            RevalidateSince = globalBlock == ProviderBlocks.Operational ? null
+                : previous.GlobalBlock == ProviderBlocks.Operational ? now : previous.RevalidateSince,
+            Reason = reason, SetBy = actorId, SetAt = now,
+        };
+        payments.ProviderSettings.Add(setting);
+        await payments.SaveChangesAsync(ct);
+        payments.ChangeTracker.Clear();
+        LogProviderSettingChanged(logger, gateway.Provider, globalBlock, catalogEnabled, actorId);
+        return setting;
+    }
+
+    private static bool AllowsLinking(GatewayProviderSetting setting) => setting.CatalogEnabled && setting.GlobalBlock == ProviderBlocks.None;
+
+    /// <summary>
+    /// R6.5 (E7) — Verifica sin cobrar las cuentas vigentes del club que superaron el intervalo, o que no se verificaron desde el último cambio
+    /// global (reactivación). Autorización revocada bloquea la conexión; configuración inválida la bloquea; fallas temporales consecutivas la
+    /// suspenden; la primera verificación exitosa la reactiva.
+    /// </summary>
+    public async Task<int> MonitorAsync(Guid clubId, CancellationToken ct)
+    {
+        var setting = await ProviderSettingAsync(ct);
+        var now = clock.GetUtcNow();
+        var threshold = now.AddMinutes(-setting.MonitorIntervalMinutes);
+        var since = setting.SetAt;
+        List<GatewayConnection> due;
+        await using (var transaction = await payments.Database.BeginTransactionAsync(ct))
+        {
+            await OnlineCheckoutService.ScopeAsync(payments, clubId, null, ct);
+            due = await payments.Connections.AsNoTracking().Where(x => x.Provider == gateway.Provider && x.Status == ConnectionStatuses.Active
+                && (x.LastCheckedAt == null || x.LastCheckedAt <= threshold || x.LastCheckedAt < since)).ToListAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        foreach (var connection in due)
+        {
+            var correlationId = $"monitor:{connection.Id:N}";
+            try
+            {
+                var check = await gateway.CheckSellerAsync(protector.Unprotect(connection.EncryptedAccessToken), ct);
+                await RecordHealthAsync(connection, check.CanCollect ? null : check.Reason ?? "seller_cannot_collect", temporary: false, setting, correlationId, ct);
+            }
+            catch (GatewayAuthorizationException)
+            {
+                await BlockAsync(connection.ClubId, connection.DisciplineId, connection.Id, "provider_authorization_rejected", correlationId, ct);
+            }
+            catch (Exception exception) when (exception is GatewayUnavailableException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                await RecordHealthAsync(connection, exception is GatewayUnavailableException ? exception.Message : exception.GetType().Name, temporary: true,
+                    setting, correlationId, ct);
+            }
+        }
+        return due.Count;
+    }
+
+    /// <summary>Error real al cobrar (SPEC-018): cuenta como falla temporal de la conexión, igual que una verificación fallida.</summary>
+    public async Task RecordTemporaryFailureAsync(Guid clubId, Guid disciplineId, Guid connectionId, string error, string correlationId, CancellationToken ct)
+    {
+        var connection = await LoadAsync(clubId, disciplineId, x => x.Id == connectionId && x.Status == ConnectionStatuses.Active, ct);
+        if (connection is not null) await RecordHealthAsync(connection, error, temporary: true, await ProviderSettingAsync(ct), correlationId, ct);
+    }
+
+    private async Task RecordHealthAsync(GatewayConnection snapshot, string? problem, bool temporary, GatewayProviderSetting setting, string correlationId,
+        CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        string? previousHealth, newHealth;
+        await using (var transaction = await payments.Database.BeginTransactionAsync(ct))
+        {
+            await OnlineCheckoutService.ScopeAsync(payments, snapshot.ClubId, snapshot.DisciplineId, ct);
+            var connection = await payments.Connections.FromSqlInterpolated(
+                $"SELECT * FROM payments.connections WHERE \"Id\" = {snapshot.Id} FOR UPDATE").SingleOrDefaultAsync(ct);
+            if (connection is null || connection.Status != ConnectionStatuses.Active) { await transaction.RollbackAsync(ct); return; }
+            previousHealth = connection.Health;
+            connection.LastCheckedAt = now; connection.LastCheckError = problem is null ? null : problem[..Math.Min(problem.Length, 200)];
+            if (problem is null) { connection.ConsecutiveFailures = 0; connection.Health = ConnectionHealth.Operational; }
+            else if (!temporary) connection.Health = ConnectionHealth.Blocked;
+            else
+            {
+                connection.ConsecutiveFailures++;
+                // Un error aislado nunca desconecta: sólo el umbral consecutivo suspende (E7).
+                if (connection.Health == ConnectionHealth.Operational && connection.ConsecutiveFailures >= setting.FailureThreshold)
+                    connection.Health = ConnectionHealth.Suspended;
+            }
+            newHealth = connection.Health;
+            if (newHealth != previousHealth)
+            {
+                connection.HealthChangedAt = now;
+                payments.AuditEvents.Add(Audit(connection.ClubId, connection.DisciplineId, $"system:{gateway.Provider}", null, correlationId,
+                    $"payment.connection.{newHealth.ToLowerInvariant()}", "GatewayConnection", connection.Id.ToString(), new { Health = previousHealth },
+                    new { Health = newHealth, connection.ConsecutiveFailures, Detail = connection.LastCheckError }));
+            }
+            connection.Version++;
+            await payments.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            payments.ChangeTracker.Clear();
+        }
+        if (newHealth == previousHealth) return;
+        // Un aviso por transición: las verificaciones siguientes en el mismo estado no repiten avisos (SPEC-018).
+        var text = newHealth switch
+        {
+            ConnectionHealth.Operational => $"La cuenta {snapshot.SellerLabel} volvió a funcionar. La disciplina ya puede recibir pagos online.",
+            ConnectionHealth.Suspended => $"La pasarela de pagos no respondió en las últimas verificaciones de la cuenta {snapshot.SellerLabel}. Los pagos online de la disciplina quedan suspendidos hasta que vuelva a responder; los pagos en curso no se pierden.",
+            _ => $"La cuenta {snapshot.SellerLabel} no puede cobrar ({problem}). Los pagos online de la disciplina quedan bloqueados hasta que se resuelva en la cuenta.",
+        };
+        await NotifyDisciplineAdministratorsAsync(snapshot.ClubId, snapshot.DisciplineId, text, ct);
     }
 
     /// <summary>Token de la cuenta con la que se creó un checkout, aunque después haya sido reemplazada (SPEC-017).</summary>
@@ -451,6 +597,9 @@ public sealed partial class GatewayConnectionService(IPaymentGateway gateway, Pa
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Gateway token renewal for connection {ConnectionId} deferred: {Error}")]
     private static partial void LogRenewalDeferred(ILogger logger, Guid connectionId, string error);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Gateway provider {Provider} setting changed: block {GlobalBlock}, catalog {CatalogEnabled}, by {Actor}")]
+    private static partial void LogProviderSettingChanged(ILogger logger, string provider, string globalBlock, bool catalogEnabled, string actor);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Gateway connection security notice failed.")]
     private static partial void LogNoticeFailed(ILogger logger, Exception exception);

@@ -24,6 +24,9 @@ public sealed record GatewaySellerCredentials(string AccessToken, string? Refres
 /// <summary>Datos de la cuenta que devuelve la consulta de verificación de titularidad (E5).</summary>
 public sealed record GatewaySellerAccount(string SellerAccountId, string Label);
 
+/// <summary>R6.5 — Resultado de verificar una cuenta receptora sin cobrar (SPEC-018). <c>Reason</c> explica por qué no puede cobrar.</summary>
+public sealed record GatewaySellerCheck(bool CanCollect, string? Reason);
+
 public sealed record GatewayCheckoutSession(string ProviderReference, string RedirectUrl, DateTimeOffset ExpiresAt);
 
 /// <summary>Resultado autoritativo de la pasarela para una sesión.</summary>
@@ -73,6 +76,12 @@ public interface IPaymentGateway
 
     /// <summary>Consulta de verificación de titularidad (E5): qué cuenta corresponde al token.</summary>
     Task<GatewaySellerAccount> GetSellerAccountAsync(string accessToken, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// R6.5 — Verificación periódica sin movimientos financieros: si la cuenta puede cobrar. <see cref="GatewayAuthorizationException"/>
+    /// si la autorización fue revocada; <see cref="GatewayUnavailableException"/> si el proveedor no responde (falla temporal).
+    /// </summary>
+    Task<GatewaySellerCheck> CheckSellerAsync(string accessToken, CancellationToken cancellationToken);
 
     /// <summary>Tópicos de notificación que el adaptador sabe resolver (<c>payment</c> en el simulador, <c>order</c> en Mercado Pago).</summary>
     IReadOnlySet<string> NotificationTopics { get; }
@@ -257,6 +266,19 @@ public sealed class SimulatedPaymentGateway(TimeProvider clock) : IPaymentGatewa
         return Task.FromResult(new GatewaySellerAccount(seller.Id, seller.Label));
     }
 
+    public Task<GatewaySellerCheck> CheckSellerAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        if (Unavailable) throw new GatewayUnavailableException("simulated gateway unavailable");
+        var seller = _sellers[SellerFor(accessToken)];
+        return Task.FromResult(seller.CanCollect ? new GatewaySellerCheck(true, null) : new GatewaySellerCheck(false, "seller_cannot_collect"));
+    }
+
+    /// <summary>Simula que la cuenta queda (o deja de estar) inhabilitada para cobrar en la pasarela.</summary>
+    public void SetSellerCanCollect(string sellerAccountId, bool canCollect)
+    {
+        if (_sellers.TryGetValue(sellerAccountId, out var seller)) seller.CanCollect = canCollect;
+    }
+
     /// <summary>Simula que la cuenta receptora desvincula a TuCuota desde la pasarela: todos sus tokens dejan de valer.</summary>
     public void RevokeSeller(string sellerAccountId)
     {
@@ -286,6 +308,7 @@ public sealed class SimulatedPaymentGateway(TimeProvider clock) : IPaymentGatewa
         public string Id { get; } = id;
         public string Label { get; } = label;
         public bool Revoked { get; set; }
+        public bool CanCollect { get; set; } = true;
     }
 
     private sealed class SimulatedCheckout(GatewayCheckoutRequest request, string seller)
