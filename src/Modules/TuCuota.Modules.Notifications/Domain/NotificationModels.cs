@@ -18,7 +18,9 @@ public static class NotificationCatalog
 {
     public static readonly NotificationType GuardianAccessCode = new("guardian.access-code", "Código de acceso al portal", NotificationCriticality.Critical);
     public static readonly NotificationType ExternalPaymentRegistered = new("payment.external.registered", "Pago registrado por el club", NotificationCriticality.Informative);
-    public static readonly IReadOnlyList<NotificationType> All = [GuardianAccessCode, ExternalPaymentRegistered];
+    /// <summary>R6.2: aviso del pago online aprobado, informativo como el del pago externo (D7).</summary>
+    public static readonly NotificationType OnlinePaymentApproved = new("payment.online.approved", "Pago online aprobado", NotificationCriticality.Informative);
+    public static readonly IReadOnlyList<NotificationType> All = [GuardianAccessCode, ExternalPaymentRegistered, OnlinePaymentApproved];
     public static NotificationType? Find(string code) => All.FirstOrDefault(x => string.Equals(x.Code, code, StringComparison.Ordinal));
 }
 

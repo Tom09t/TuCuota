@@ -21,6 +21,7 @@ namespace TuCuota.IntegrationTests;
 public sealed class OnlineCheckoutTests : IAsyncLifetime
 {
     private const string Password = "Integration-only-Password-42!";
+    private const string WebhookSecret = "integration-only-webhook-secret";
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18.7-alpine")
         .WithDatabase("tucuota_checkout").WithUsername("postgres").WithPassword("integration-admin-only").Build();
     private readonly MutableTimeProvider _time = new(DateTimeOffset.UtcNow);
@@ -153,6 +154,85 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, (await s.FutsalAdmin.GetAsync("/api/payments/online-estimate?amount=-1", ct)).StatusCode);
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-004;SPEC-013;SPEC-019")]
+    [Trait("ADR", "ADR-0011")]
+    public async Task SignedWebhooksAndSweepSettleWithoutGuardianPollingAndNotifyOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory();
+        var simulator = factory.Services.GetRequiredService<SimulatedPaymentGateway>();
+        var processor = factory.Services.GetRequiredService<TuCuota.Api.Payments.GatewayProcessor>();
+        var mailbox = (TuCuota.Api.Portal.TestEmailMailbox)factory.Services.GetRequiredService<TuCuota.Api.Portal.IEmailDelivery>();
+        var s = await SetUpAsync(factory, ct);
+        using var provider = Client(factory);
+
+        // Aprobación notificada por webhook: el responsable cerró la pantalla y nunca vuelve a consultar.
+        var first = (await CheckoutAsync(s.Guardian, "webhook-key-001", [s.SofiaFutsalFee], HttpStatusCode.Created))!;
+        Resolve(simulator, first, GatewayPaymentState.Approved);
+        var notification = simulator.BuildNotification(Reference(first))!;
+        Assert.Equal(HttpStatusCode.OK, (await DeliverAsync(provider, "simulator", notification)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await DeliverAsync(provider, "simulator", notification)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await DeliverAsync(provider, "simulator", notification with { Signature = notification.Signature[..^2] + "00" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await DeliverAsync(provider, "simulator", notification with { RequestId = Guid.NewGuid().ToString() })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await DeliverAsync(provider, "simulator", notification, bodyDataId: "otro-pago")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await DeliverAsync(provider, "mercadopago", notification)).StatusCode);
+        Assert.Equal(1L, await ScalarAsync("""SELECT count(*) FROM payments.gateway_inbox""", ct));
+        Assert.Equal("Pending", await FeeStatusAsync(s.SofiaFutsalFee, ct));
+
+        var run = await processor.RunOnceAsync(ct);
+        Assert.Equal(1, run.InboxProcessed); Assert.Equal(1, run.OutboxDispatched);
+        Assert.Equal("Paid", await FeeStatusAsync(s.SofiaFutsalFee, ct));
+        Assert.Equal("Approved", await CheckoutStatusAsync(first.Id, ct));
+        var notice = Assert.Single(mailbox.Messages, x => x.Type == "payment.online.approved");
+        Assert.Equal("ana@example.test", notice.To);
+        run = await processor.RunOnceAsync(ct);
+        Assert.Equal(new TuCuota.Api.Payments.GatewayProcessorRun(0, 0, 0, 0, 0, 0), run);
+        Assert.Single(mailbox.Messages, x => x.Type == "payment.online.approved");
+
+        // Pasarela caída al procesar: el evento se reintenta con espera y el estado no cambia mientras tanto.
+        var second = (await CheckoutAsync(s.Guardian, "webhook-key-002", [s.TomasFutsalFee], HttpStatusCode.Created))!;
+        Resolve(simulator, second, GatewayPaymentState.Approved);
+        Assert.Equal(HttpStatusCode.OK, (await DeliverAsync(provider, "simulator", simulator.BuildNotification(Reference(second))!)).StatusCode);
+        simulator.Unavailable = true;
+        Assert.Equal(1, (await processor.RunOnceAsync(ct)).InboxRetried);
+        Assert.Equal("Pending", await CheckoutStatusAsync(second.Id, ct));
+        simulator.Unavailable = false;
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).InboxProcessed);
+        _time.Advance(TimeSpan.FromSeconds(20));
+        Assert.Equal(1, (await processor.RunOnceAsync(ct)).InboxProcessed);
+        Assert.Equal("Approved", await CheckoutStatusAsync(second.Id, ct));
+
+        // Webhook perdido: el barrido consulta los checkouts abiertos sin consultas recientes.
+        var third = (await CheckoutAsync(s.Guardian, "webhook-key-003", [s.SofiaHockeyFee], HttpStatusCode.Created))!;
+        Resolve(simulator, third, GatewayPaymentState.Rejected);
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).Swept);
+        _time.Advance(TimeSpan.FromMinutes(3));
+        Assert.Equal(1, (await processor.RunOnceAsync(ct)).Swept);
+        Assert.Equal("Rejected", await CheckoutStatusAsync(third.Id, ct));
+
+        // Un pago que la pasarela no asocia a TuCuota se conserva como ignorado.
+        var requestId = Guid.NewGuid().ToString();
+        var foreign = new GatewayNotification("n-1", "payment", "payment.created", "999999", requestId, WebhookSignature.Sign(WebhookSecret, "999999", requestId, "1764790000000"));
+        Assert.Equal(HttpStatusCode.OK, (await DeliverAsync(provider, "simulator", foreign)).StatusCode);
+        Assert.Equal(1, (await processor.RunOnceAsync(ct)).InboxIgnored);
+        Assert.Equal(2L, await ScalarAsync("""SELECT count(*) FROM payments.payments WHERE "Origin" = 'Gateway'""", ct));
+        Assert.Equal(2, mailbox.Messages.Count(x => x.Type == "payment.online.approved"));
+    }
+
+    private static async Task<HttpResponseMessage> DeliverAsync(HttpClient client, string provider, GatewayNotification notification, string? bodyDataId = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/payments/webhooks/{provider}?data.id={Uri.EscapeDataString(notification.DataId)}&type={notification.Type}")
+        {
+            Content = JsonContent.Create(new { id = notification.NotificationId, type = notification.Type, action = notification.Action, data = new { id = bodyDataId ?? notification.DataId } }),
+        };
+        request.Headers.Add("x-signature", notification.Signature); request.Headers.Add("x-request-id", notification.RequestId);
+        return await client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+
+    private async Task<string> CheckoutStatusAsync(Guid id, CancellationToken ct) =>
+        (string)(await ScalarAsync($"""SELECT "Status" FROM payments.checkouts WHERE "Id" = '{id}'""", ct))!;
+
     private sealed record Scenario(HttpClient Super, HttpClient Delegate, HttpClient FutsalAdmin, HttpClient HockeyAdmin, HttpClient Guardian,
         Guid SofiaFutsalFee, Guid TomasFutsalFee, Guid SofiaHockeyFee, Guid LucasFutsalFee, Guid LucasHockeyFee, Guid ForeignFee);
 
@@ -245,6 +325,8 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         builder.UseSetting("TuCuota:DevelopmentAdministrator:Password", Password);
         builder.UseSetting("TuCuota:ApplyDevelopmentMigrations", "true"); builder.UseEnvironment("Development");
         builder.UseSetting("TuCuota:Payments:Gateway", "Simulator");
+        builder.UseSetting("TuCuota:Payments:WebhookSecret", WebhookSecret);
+        builder.UseSetting("TuCuota:Payments:BackgroundProcessing", "false");
         builder.ConfigureTestServices(services => { services.RemoveAll<TimeProvider>(); services.AddSingleton<TimeProvider>(_time); });
     });
     private static HttpClient Client(WebApplicationFactory<Program> factory) => factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });

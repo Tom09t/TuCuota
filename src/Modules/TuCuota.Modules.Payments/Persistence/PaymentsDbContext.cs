@@ -14,6 +14,10 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
     public DbSet<OnlineCheckoutItem> CheckoutItems => Set<OnlineCheckoutItem>();
     /// <summary>Configuración global del superadministrador: sin columnas de club ni filtros de tenant.</summary>
     public DbSet<GatewayCostRate> GatewayCostRates => Set<GatewayCostRate>();
+    /// <summary>Global: las notificaciones llegan sin club y se enrutan después de la consulta autoritativa.</summary>
+    public DbSet<GatewayInboxEvent> Inbox => Set<GatewayInboxEvent>();
+    /// <summary>Global: el despachador recorre todos los clubes; cada mensaje conserva club y disciplina.</summary>
+    public DbSet<PaymentsOutboxMessage> Outbox => Set<PaymentsOutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -112,6 +116,28 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
             entity.Property(x => x.Provider).HasMaxLength(30); entity.Property(x => x.Rate).HasPrecision(6, 4);
             entity.Property(x => x.SetBy).HasMaxLength(200); entity.Property(x => x.Notes).HasMaxLength(500);
             entity.HasIndex(x => new { x.Provider, x.EffectiveFrom }).IsUnique();
+        });
+        modelBuilder.Entity<GatewayInboxEvent>(entity =>
+        {
+            entity.ToTable("gateway_inbox", table =>
+                table.HasCheckConstraint("ck_gateway_inbox_status", "\"Status\" IN ('Received', 'Processed', 'Ignored', 'Failed')"));
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Provider).HasMaxLength(30); entity.Property(x => x.EventKey).HasMaxLength(200);
+            entity.Property(x => x.Type).HasMaxLength(100); entity.Property(x => x.Action).HasMaxLength(100);
+            entity.Property(x => x.ResourceId).HasMaxLength(200); entity.Property(x => x.Status).HasMaxLength(30);
+            entity.Property(x => x.LastError).HasMaxLength(500);
+            entity.HasIndex(x => new { x.Provider, x.EventKey }).IsUnique();
+            entity.HasIndex(x => new { x.Status, x.NextAttemptAt });
+        });
+        modelBuilder.Entity<PaymentsOutboxMessage>(entity =>
+        {
+            entity.ToTable("outbox", table =>
+                table.HasCheckConstraint("ck_payments_outbox_status", "\"Status\" IN ('Pending', 'Dispatched', 'Failed')"));
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Type).HasMaxLength(100); entity.Property(x => x.Status).HasMaxLength(30);
+            entity.Property(x => x.LastError).HasMaxLength(500);
+            entity.HasIndex(x => new { x.Type, x.ResourceId }).IsUnique();
+            entity.HasIndex(x => new { x.Status, x.NextAttemptAt });
         });
         modelBuilder.Entity<PaymentsAuditEvent>(entity =>
         {

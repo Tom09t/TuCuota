@@ -279,7 +279,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         Assert.Equal("guardian.access-code", access.Type); Assert.Contains(access.Code!, access.Body, StringComparison.Ordinal);
         await PostAsync<PortalMeResponse>(guardian, "/api/portal/access/verify", new PortalVerifyRequest("club-avisos", challenge.ChallengeId, access.Code!), HttpStatusCode.OK);
         var preferences = (await guardian.GetFromJsonAsync<List<PortalNotificationPreferenceResponse>>("/api/portal/notification-preferences", ct))!;
-        Assert.Equal(2, preferences.Count); Assert.True(preferences.Single(x => x.Type == "guardian.access-code").Critical);
+        Assert.Equal(3, preferences.Count); Assert.False(preferences.Single(x => x.Type == "payment.online.approved").Critical); Assert.True(preferences.Single(x => x.Type == "guardian.access-code").Critical);
         await SendAsync(guardian, HttpMethod.Put, "/api/portal/notification-preferences", new UpdatePortalNotificationPreferenceRequest("guardian.access-code", false), HttpStatusCode.UnprocessableEntity, portal: true);
 
         // Pago externo registrado: informativo, sólo a correos verificados (Beto nunca verificó el suyo).

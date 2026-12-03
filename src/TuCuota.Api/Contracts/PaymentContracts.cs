@@ -21,7 +21,7 @@ public sealed record OnlineCheckoutResponse(Guid Id, Guid DisciplineId, string P
 public sealed record SimulatedCheckoutResponse(string ProviderReference, string Status, string Currency, decimal Total, decimal MarketplaceFee,
     DateTimeOffset ExpiresAt, string ReturnUrl, IReadOnlyList<SimulatedCheckoutItemResponse> Items);
 public sealed record SimulatedCheckoutItemResponse(string Title, decimal Amount);
-public sealed record ResolveSimulatedCheckoutRequest(string Outcome, decimal? PaidAmount);
+public sealed record ResolveSimulatedCheckoutRequest(string Outcome, decimal? PaidAmount, bool? Notify = null);
 
 // E2 — Costo estimado de pasarela y desglose de neto.
 public sealed record SetGatewayCostRateRequest(string Provider, decimal Rate, string? Notes);

@@ -40,7 +40,8 @@ public static class OnlineCheckoutEndpoints
             var dev = app.MapGroup("/api/dev/gateway-simulator").AllowAnonymous();
             dev.MapGet("/{reference}", (string reference) => simulator.Find(reference) is { } view ? Results.Ok(ToResponse(view)) : Results.NotFound())
                 .WithName("GetSimulatedCheckout").Produces<SimulatedCheckoutResponse>().Produces(404);
-            dev.MapPost("/{reference}", async (string reference, ResolveSimulatedCheckoutRequest request, HttpContext context, IAntiforgery antiforgery) =>
+            dev.MapPost("/{reference}", async (string reference, ResolveSimulatedCheckoutRequest request, HttpContext context, IAntiforgery antiforgery,
+                PaymentsDbContext payments, TimeProvider clock, CancellationToken ct) =>
             {
                 if (!await GuardianPortalEndpoints.HasValidAntiforgeryAsync(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
                 GatewayPaymentState? state = request.Outcome switch
@@ -51,6 +52,9 @@ public static class OnlineCheckoutEndpoints
                 if (state is null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["outcome"] = ["Usá approve, reject, cancel o in_process."] });
                 if (simulator.Find(reference) is null) return Results.NotFound();
                 if (!simulator.Resolve(reference, state.Value, request.PaidAmount)) return Results.Conflict(new { code = "simulated_checkout_closed" });
+                // Como la pasarela real, el simulador avisa el cambio con una notificación firmada (R6.2).
+                if (request.Notify != false && simulator.BuildNotification(reference) is { } notification)
+                    await GatewayWebhookEndpoints.IngestAsync(simulator.Provider, notification, simulator.WebhookSecret, payments, clock, ct);
                 return Results.Ok(ToResponse(simulator.Find(reference)!));
             }).WithName("ResolveSimulatedCheckout").Produces<SimulatedCheckoutResponse>().ProducesValidationProblem().Produces(400).Produces(404).Produces(409);
         }

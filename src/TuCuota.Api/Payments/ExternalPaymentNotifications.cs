@@ -10,8 +10,8 @@ using TuCuota.Modules.Sports.Persistence;
 namespace TuCuota.Api.Payments;
 
 /// <summary>
-/// R5.5 — Aviso informativo "pago externo registrado" (D7) a los responsables con vínculo vigente y correo verificado
-/// de los jugadores alcanzados. Se ejecuta después del commit del pago, en un ámbito propio.
+/// R5.5 — Aviso informativo "pago externo registrado" (D7) y, desde R6.2, "pago online aprobado", a los responsables con vínculo
+/// vigente y correo verificado de los jugadores alcanzados. Se ejecuta después del commit del pago, en un ámbito propio.
 /// </summary>
 public sealed partial class ExternalPaymentNotifications(IServiceScopeFactory scopes, GuardianNotifier notifier, ILogger<ExternalPaymentNotifications> logger)
 {
@@ -20,6 +20,20 @@ public sealed partial class ExternalPaymentNotifications(IServiceScopeFactory sc
     public async Task NotifyAsync(Payment payment, IReadOnlyList<PaymentAllocation> allocations, CancellationToken cancellationToken)
     {
         try
+        {
+            await DeliverAsync(payment, allocations, cancellationToken);
+        }
+#pragma warning disable CA1031 // El aviso es posterior al commit del pago y nunca debe afectarlo.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            LogFailure(logger, payment.Id, exception);
+        }
+    }
+
+    /// <summary>Entrega sin capturar errores: la usa el outbox de pagos para reintentar.</summary>
+    public async Task DeliverAsync(Payment payment, IReadOnlyList<PaymentAllocation> allocations, CancellationToken cancellationToken)
+    {
         {
             await using var scope = scopes.CreateAsyncScope();
             scope.ServiceProvider.GetRequiredService<TenantContext>().SetDiscipline(payment.ClubId, payment.DisciplineId);
@@ -61,18 +75,16 @@ public sealed partial class ExternalPaymentNotifications(IServiceScopeFactory sc
                             .Select(a => a.Period.ToString("MM/yyyy", CultureInfo.InvariantCulture));
                         return $"{link.PlayerName}: cuotas {string.Join(", ", periods)}";
                     });
-                    var body = $"{clubName} registró un pago de {payment.Amount.ToString("N2", Argentina)} {payment.Currency} el {payment.PaidOn:dd/MM/yyyy}.\n"
+                    var online = payment.Origin == PaymentOrigins.Gateway;
+                    var body = (online
+                            ? $"Se aprobó el pago online de {payment.Amount.ToString("N2", Argentina)} {payment.Currency} en {clubName} el {payment.PaidOn:dd/MM/yyyy}.\n"
+                            : $"{clubName} registró un pago de {payment.Amount.ToString("N2", Argentina)} {payment.Currency} el {payment.PaidOn:dd/MM/yyyy}.\n")
                         + string.Join("\n", lines) + "\nPodés ver el detalle en el portal del responsable.";
-                    await notifier.NotifyAsync(payment.ClubId, clubName, NotificationCatalog.ExternalPaymentRegistered,
-                        [new GuardianRecipient(group.Key, emails[group.Key])], $"{clubName}: pago registrado", body, payment.Id.ToString(), cancellationToken);
+                    await notifier.NotifyAsync(payment.ClubId, clubName, online ? NotificationCatalog.OnlinePaymentApproved : NotificationCatalog.ExternalPaymentRegistered,
+                        [new GuardianRecipient(group.Key, emails[group.Key])], online ? $"{clubName}: pago online aprobado" : $"{clubName}: pago registrado", body,
+                        payment.Id.ToString(), cancellationToken);
                 }
             }
-        }
-#pragma warning disable CA1031 // El aviso es posterior al commit del pago y nunca debe afectarlo.
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            LogFailure(logger, payment.Id, exception);
         }
     }
 

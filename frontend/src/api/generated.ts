@@ -1141,6 +1141,12 @@ export async function estimateOnlineNet(baseUrl = '', init?: RequestInit): Promi
   return response.json() as Promise<OnlineNetEstimateResponse>;
 }
 
+export async function receiveGatewayNotification(provider: string, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/payments/webhooks/${provider}`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ReceiveGatewayNotification failed with HTTP ${response.status}.`);
+  return;
+}
+
 export async function getSystemStatus(baseUrl = '', init?: RequestInit): Promise<SystemStatusResponse> {
   const response = await fetch(`${baseUrl}/api/system`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetSystemStatus failed with HTTP ${response.status}.`);

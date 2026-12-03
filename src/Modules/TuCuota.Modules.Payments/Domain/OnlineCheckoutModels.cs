@@ -141,3 +141,83 @@ public static class ServiceChargePolicy
 
 public sealed record NetEstimate(decimal Amount, decimal ServiceCharge, decimal PayerTotal, decimal? GatewayRate, decimal? EstimatedGatewayCost,
     decimal? EstimatedNet);
+
+/// <summary>
+/// Referencia externa enviada a la pasarela (<c>external_reference</c>): identifica club, disciplina y checkout para enrutar una
+/// notificación sin datos personales. Sólo se lee desde la consulta autoritativa a la pasarela, nunca desde el webhook.
+/// </summary>
+public static class CheckoutReference
+{
+    private const string Prefix = "tc1";
+
+    public static string Format(Guid clubId, Guid disciplineId, Guid checkoutId) => $"{Prefix}.{clubId:N}.{disciplineId:N}.{checkoutId:N}";
+
+    public static bool TryParse(string? value, out Guid clubId, out Guid disciplineId, out Guid checkoutId)
+    {
+        clubId = disciplineId = checkoutId = Guid.Empty;
+        var parts = value?.Split('.') ?? [];
+        return parts.Length == 4 && parts[0] == Prefix
+            && Guid.TryParseExact(parts[1], "N", out clubId) && Guid.TryParseExact(parts[2], "N", out disciplineId)
+            && Guid.TryParseExact(parts[3], "N", out checkoutId);
+    }
+}
+
+public static class InboxStatuses
+{
+    public const string Received = "Received";
+    public const string Processed = "Processed";
+    /// <summary>Tópico no soportado o pago ajeno a TuCuota: se conserva y no se procesa.</summary>
+    public const string Ignored = "Ignored";
+    /// <summary>Superó los reintentos: queda para revisión operativa (R6.5/R6.7).</summary>
+    public const string Failed = "Failed";
+}
+
+/// <summary>
+/// Notificación de pasarela aceptada (firma válida). Tabla global: llega sin club y se enruta tras la consulta autoritativa.
+/// La unicidad por proveedor y clave descarta reenvíos.
+/// </summary>
+public sealed class GatewayInboxEvent
+{
+    public required Guid Id { get; init; }
+    public required string Provider { get; init; }
+    public required string EventKey { get; init; }
+    public required string Type { get; init; }
+    public required string Action { get; init; }
+    public required string ResourceId { get; init; }
+    public required DateTimeOffset ReceivedAt { get; init; }
+    public required string Status { get; set; }
+    public int Attempts { get; set; }
+    public DateTimeOffset NextAttemptAt { get; set; }
+    public DateTimeOffset? ProcessedAt { get; set; }
+    public string? LastError { get; set; }
+    public Guid? CheckoutId { get; set; }
+    public Guid? ClubId { get; set; }
+}
+
+public static class OutboxStatuses
+{
+    public const string Pending = "Pending";
+    public const string Dispatched = "Dispatched";
+    public const string Failed = "Failed";
+}
+
+public static class OutboxTypes
+{
+    public const string OnlinePaymentApproved = "payment.online.approved";
+}
+
+/// <summary>Efecto posterior a un commit financiero (aviso), escrito en la misma transacción y despachado con reintentos.</summary>
+public sealed class PaymentsOutboxMessage
+{
+    public required Guid Id { get; init; }
+    public required string Type { get; init; }
+    public required Guid ClubId { get; init; }
+    public required Guid DisciplineId { get; init; }
+    public required Guid ResourceId { get; init; }
+    public required DateTimeOffset CreatedAt { get; init; }
+    public required string Status { get; set; }
+    public int Attempts { get; set; }
+    public DateTimeOffset NextAttemptAt { get; set; }
+    public DateTimeOffset? DispatchedAt { get; set; }
+    public string? LastError { get; set; }
+}

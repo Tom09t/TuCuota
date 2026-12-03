@@ -53,6 +53,12 @@ builder.Services.AddRateLimiter(options => options.AddPolicy("administrative-log
 builder.Services.Configure<Microsoft.AspNetCore.RateLimiting.RateLimiterOptions>(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    // R6.2: los webhooks de la pasarela son anónimos; se limita el volumen por origen.
+    options.AddPolicy(TuCuota.Api.Payments.GatewayWebhookEndpoints.RateLimitPolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 300, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true,
+        }));
     options.AddPolicy(GuardianPortalEndpoints.RateLimitPolicy, context =>
         RateLimitPartition.GetFixedWindowLimiter(
             context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -76,9 +82,17 @@ builder.Services.Configure<TuCuota.Api.Payments.OnlineCheckoutOptions>(builder.C
 var gatewayProvider = builder.Configuration["TuCuota:Payments:Gateway"] ?? (builder.Environment.IsDevelopment() ? "Simulator" : null);
 if (string.Equals(gatewayProvider, TuCuota.Modules.Payments.Domain.GatewayProviders.Simulator, StringComparison.Ordinal))
 {
-    builder.Services.AddSingleton<TuCuota.Modules.Payments.Gateway.SimulatedPaymentGateway>();
+    var simulatorSecret = builder.Configuration["TuCuota:Payments:WebhookSecret"];
+    builder.Services.AddSingleton(sp =>
+    {
+        var simulator = new TuCuota.Modules.Payments.Gateway.SimulatedPaymentGateway(sp.GetRequiredService<TimeProvider>());
+        if (!string.IsNullOrEmpty(simulatorSecret)) simulator.WebhookSecret = simulatorSecret;
+        return simulator;
+    });
     builder.Services.AddSingleton<TuCuota.Modules.Payments.Gateway.IPaymentGateway>(sp => sp.GetRequiredService<TuCuota.Modules.Payments.Gateway.SimulatedPaymentGateway>());
     builder.Services.AddScoped<TuCuota.Api.Payments.OnlineCheckoutService>();
+    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayProcessor>();
+    builder.Services.AddHostedService<TuCuota.Api.Payments.GatewayProcessorService>();
 }
 else if (!string.IsNullOrWhiteSpace(gatewayProvider) && !string.Equals(gatewayProvider, "None", StringComparison.Ordinal))
 {
@@ -203,6 +217,7 @@ app.MapSettlementEndpoints();
 app.MapRegularizationEndpoints();
 app.MapPaymentEndpoints();
 app.MapOnlineCheckoutEndpoints();
+app.MapGatewayWebhookEndpoints();
 app.MapReportingEndpoints();
 app.MapGuardianLinkEndpoints();
 app.MapGuardianPortalEndpoints();

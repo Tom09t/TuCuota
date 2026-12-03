@@ -24,6 +24,14 @@ public sealed class OnlineCheckoutOptions
     /// <summary>Tiempo tras el cual un checkout que nunca obtuvo sesión de pasarela se da por fallido (no hubo forma de pagar).</summary>
     public int CreationTimeoutMinutes { get; set; } = 5;
     public string ReturnUrl { get; set; } = "/portal";
+    /// <summary>Secreto de firma de webhooks del proveedor. Con el simulador, si falta, se usa el que genera el simulador.</summary>
+    public string? WebhookSecret { get; set; }
+    /// <summary>R6.2: procesamiento en segundo plano de inbox, barrido y outbox.</summary>
+    public bool BackgroundProcessing { get; set; } = true;
+    public int ProcessorIntervalSeconds { get; set; } = 15;
+    /// <summary>Antigüedad mínima de la última consulta para que el barrido vuelva a consultar un checkout abierto.</summary>
+    public int SweepAfterSeconds { get; set; } = 120;
+    public int MaxAttempts { get; set; } = 10;
 }
 
 public enum CheckoutCreationFailure { None, FeeNotAvailable, MixedDisciplines, MixedCurrencies, FeeInCheckout, IdempotencyKeyReused, GatewayUnavailable }
@@ -128,7 +136,7 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Billi
         GatewayCheckoutSession? session = null; string? error = null;
         try
         {
-            session = await gateway.CreateCheckoutAsync(new GatewayCheckoutRequest(checkout.Id, checkout.ClubId, checkout.DisciplineId, checkout.Id.ToString("N"),
+            session = await gateway.CreateCheckoutAsync(new GatewayCheckoutRequest(checkout.Id, checkout.ClubId, checkout.DisciplineId, CheckoutReference.Format(checkout.ClubId, checkout.DisciplineId, checkout.Id),
                 checkout.Currency, items.Select(x => new GatewayCheckoutItem(x.FeeId, $"Cuota {x.Period:yyyy-MM}", x.Amount + x.ServiceCharge)).ToList(),
                 checkout.Total, checkout.ServiceCharge, checkout.ExpiresAt, $"checkout-{checkout.Id:N}", Options.ReturnUrl), ct);
         }
@@ -263,6 +271,12 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Billi
             checkout.Status = CheckoutStatuses.Approved; checkout.PaymentId = payment.Id; checkout.ProviderPaymentId = status.ProviderPaymentId;
             checkout.ResolvedAt = now; checkout.LastSyncedAt = now; checkout.LastSyncError = null; checkout.StatusDetail = status.Detail; checkout.Version++;
             foreach (var item in items) item.HoldActive = false;
+            // R6.2: el aviso al responsable se despacha desde el outbox, sólo si esta transacción confirma.
+            payments.Outbox.Add(new PaymentsOutboxMessage
+            {
+                Id = Guid.NewGuid(), Type = OutboxTypes.OnlinePaymentApproved, ClubId = checkout.ClubId, DisciplineId = checkout.DisciplineId,
+                ResourceId = payment.Id, CreatedAt = now, Status = OutboxStatuses.Pending, NextAttemptAt = now,
+            });
             payments.AuditEvents.Add(Audit(checkout, actorId, "gateway", null, correlationId, "payment.checkout.approved", previous,
                 new { checkout.Status, PaymentId = payment.Id, status.ProviderPaymentId, checkout.Total, checkout.FeesTotal, checkout.ServiceCharge }));
             await payments.SaveChangesAsync(ct);
