@@ -116,8 +116,6 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/late-charge-policy", policy)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(administrator, "/api/billing/late-charge-policy", policy)).StatusCode);
 
-        // La inscripción debe existir antes del día de generación simulado, sin depender del reloj real.
-        await SetSportsTimestampsAsync(enrollment.EnrollmentId, new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero), null, null);
         await Coordinator(factory.Services.GetRequiredService<IServiceScopeFactory>(), new DateTimeOffset(2026, 12, 3, 6, 0, 0, TimeSpan.Zero)).ScanAsync(ct);
         var due = Assert.Single((await clubDelegate.GetFromJsonAsync<List<FeeAmountDueResponse>>("/api/billing/fees/amount-due?asOf=2026-12-12", ct))!);
         Assert.True(due.InGracePeriod); Assert.Equal(0m, due.LateCharge);
