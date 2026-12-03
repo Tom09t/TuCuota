@@ -79,4 +79,37 @@ public sealed class FeeSettlementService(BillingDbContext db)
         }
         await db.SaveChangesAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// Reversión controlada (D4): devuelve a pendiente cada cuota cancelada por <paramref name="settlementId"/>. Bloquea las cuotas,
+    /// exige que sigan pagadas por esa misma liquidación y declara la reversión a la base, cuyo trigger sólo admite este cambio.
+    /// </summary>
+    /// <returns><c>false</c> si alguna cuota ya no está pagada por esa liquidación.</returns>
+    public async Task<bool> ReverseAsync(IReadOnlyCollection<Guid> feeIds, Guid settlementId, string reason, DateTimeOffset reversedAt,
+        FeeSettlementActor actor, CancellationToken cancellationToken)
+    {
+        if (db.Database.CurrentTransaction is null) throw new InvalidOperationException("Fee settlement reversal requires an open transaction.");
+        var ids = feeIds.Distinct().OrderBy(x => x).ToArray();
+        var fees = await db.Fees.FromSqlInterpolated($"SELECT * FROM billing.fees WHERE \"Id\" = ANY({ids}) ORDER BY \"Id\" FOR UPDATE")
+            .ToListAsync(cancellationToken);
+        if (fees.Count != ids.Length || fees.Any(x => x.Status != FeeStatuses.Paid || x.SettlementId != settlementId)) return false;
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.fee_reversal', {settlementId.ToString()}, true)", cancellationToken);
+        foreach (var fee in fees)
+        {
+            var previous = new { fee.Status, fee.SettledAt, fee.SettlementId, fee.SettlementOrigin, fee.Version };
+            fee.Status = FeeStatuses.Pending; fee.SettledAt = null; fee.SettlementId = null; fee.SettlementOrigin = null; fee.Version++;
+            db.AuditEvents.Add(new BillingAuditEvent
+            {
+                AuditId = Guid.NewGuid(), OccurredAt = reversedAt, ClubId = fee.ClubId, DisciplineId = fee.DisciplineId,
+                ActorId = actor.ActorId, ActorType = actor.ActorType, SessionId = actor.SessionId, Action = "fee.settlement.reversed",
+                ResourceType = "Fee", ResourceId = fee.Id.ToString(), Result = "succeeded",
+                PreviousValues = JsonSerializer.Serialize(previous),
+                NewValues = JsonSerializer.Serialize(new { fee.Status, fee.Version, ReversedSettlementId = settlementId, Reason = reason }),
+                CorrelationId = actor.CorrelationId, SchemaVersion = 1,
+            });
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.fee_reversal', {string.Empty}, true)", cancellationToken);
+        return true;
+    }
 }

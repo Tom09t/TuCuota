@@ -5,9 +5,9 @@ import { cancelCommercialContractVersion, ClubResponse, confirmCommercialContrac
 import { assignEnrollmentBenefit, BenefitResponse, createScholarshipType, listEnrollmentBenefits, listFeeAmountsDue, listLateChargePolicyVersions, listScholarshipTypes, replaceEnrollmentBenefit, updateLateChargePolicy } from './api/generated';
 import { changePlayerEnrollmentCategory, confirmSportsImport, createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createOccasionalParticipation, createPlayerEnrollment, createSportsCategory, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getBillingConfiguration, getCurrentDiscipline, getSportsImportBatch, getTenantClubIdentity, listCategoryPrices, listClubDisciplines, listClubs, listDisciplineAdministrators, listFeeGenerationRuns, listFees, listOccasionalParticipations, listPlayerEnrollments, listSportsCategories, listSportsImportBatches, listTenantDelegates, listTenantDisciplines, previewSportsImport, reactivateClub, requestPasswordRecovery, resetPassword, SportsImportBatchResponse, updateBillingConfiguration, updateCategoryPrice, updatePlayerEnrollmentStatus, updatePlayerProfile, updateSportsCategoryStatus, updateSportsImportRowExclusion, updateTenantClubIdentity } from './api/generated';
 import { confirmFeeRegularization, decideCommercialSettlement, FeeRegularizationResponse, listCommercialSettlements, listFeeRegularizations, listOwnCommercialSettlements, prepareFeeRegularization, reactivateCommercialResponsible, recordCommercialSettlementExternalPayment, reviewFeeRegularizationItem, SettlementResponse, suspendCommercialResponsible } from './api/generated';
-import { FeeAmountDueResponse, FinancialDashboardResponse, listPayments, registerExternalPayment } from './api/generated';
+import { FeeAmountDueResponse, FinancialDashboardResponse, listPayments, registerExternalPayment, reverseExternalPayment } from './api/generated';
 import type { DashboardTotalsResponse } from './api/generated';
-import { createGuardianLink, endGuardianPortalSession, getGuardianPortalAntiforgeryToken, getGuardianPortalSession, listGuardianLinks, listGuardianPortalFees, previewGuardianPortalPayment, requestGuardianPortalCode, revokeGuardianLink, startGuardianPortalAccess, verifyGuardianPortalCode } from './api/generated';
+import { createGuardianLink, endGuardianPortalSession, listGuardianNotificationPreferences, updateGuardianNotificationPreference, getGuardianPortalAntiforgeryToken, getGuardianPortalSession, listGuardianLinks, listGuardianPortalFees, previewGuardianPortalPayment, requestGuardianPortalCode, revokeGuardianLink, startGuardianPortalAccess, verifyGuardianPortalCode } from './api/generated';
 import type { PortalAccessStartResponse, PortalCodeResponse, PortalPaymentPreviewResponse } from './api/generated';
 import './styles.css';
 
@@ -241,6 +241,10 @@ function ExternalPayments({ canWrite }: { canWrite: boolean }) {
     onError: (error: Error) => { if (error.message.includes('HTTP')) setIdempotencyKey(crypto.randomUUID()); },
   });
   const toggle = (id: string) => { setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]); setIdempotencyKey(crypto.randomUUID()); };
+  const [reversalReason, setReversalReason] = useState('');
+  const reverse = useMutation({ mutationFn: async (id: string) => reverseExternalPayment(id, { reason: reversalReason }, '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: () => { setReversalReason(''); ['fees', 'fee-amounts-due', 'payments'].forEach(key => queryClient.invalidateQueries({ queryKey: [key] })); } });
+  const thisMonth = new Date().toISOString().slice(0, 7);
   return <section aria-labelledby="payments-title"><h2 id="payments-title">Pagos externos</h2><p>Registro de cobros en efectivo, transferencia u otros medios. Cada cuota se cancela por su importe completo; no se procesa dinero.</p>
     {canWrite && <form onSubmit={event => { event.preventDefault(); register.mutate(); }}>
       <fieldset><legend>Cuotas pendientes</legend>{pending.length === 0 && <p className="hint">No hay cuotas pendientes.</p>}
@@ -253,7 +257,12 @@ function ExternalPayments({ canWrite }: { canWrite: boolean }) {
       <button disabled={register.isPending || selected.length === 0}>Registrar pago externo</button>
     </form>}
     {register.isError && <p role="alert">No fue posible registrar el pago. Verificá que las cuotas sigan pendientes y vuelvan a intentarlo.</p>}
-    <h3>Historial de pagos</h3><ul>{payments.data?.map(item => <li key={item.id}><strong>{item.amount.toLocaleString('es-AR')} {item.currency} · {originLabels[item.origin] ?? item.origin}</strong><span>{item.paidOn} · {paymentMethods[item.method] ?? item.method}{item.methodDetail ? ` (${item.methodDetail})` : ''} · {item.allocations.length} cuota(s): {item.allocations.map(allocation => allocation.period).join(', ')}</span></li>)}</ul>
+    <h3>Historial de pagos</h3>
+    {canWrite && <label>Motivo para revertir un pago mal registrado<input minLength={3} maxLength={500} value={reversalReason} onChange={event => setReversalReason(event.target.value)} /></label>}
+    <ul>{payments.data?.map(item => <li key={item.id}><div><strong>{item.amount.toLocaleString('es-AR')} {item.currency} · {originLabels[item.origin] ?? item.origin}{item.reversal ? ' · REVERTIDO' : ''}</strong><span>{item.paidOn} · {paymentMethods[item.method] ?? item.method}{item.methodDetail ? ` (${item.methodDetail})` : ''} · {item.allocations.length} cuota(s): {item.allocations.map(allocation => allocation.period).join(', ')}{item.reversal ? ` · revertido el ${new Date(item.reversal.reversedAt).toLocaleDateString('es-AR')}: ${item.reversal.reason}` : ''}</span></div>
+      {canWrite && !item.reversal && item.origin === 'External' && item.registeredAt.slice(0, 7) === thisMonth && <button className="danger" disabled={reverse.isPending || reversalReason.trim().length < 3} onClick={() => reverse.mutate(item.id)}>Revertir</button>}</li>)}</ul>
+    <p className="hint">Sólo se revierten pagos registrados este mes. Las cuotas vuelven a quedar pendientes y el pago queda en el historial.</p>
+    {reverse.isError && <p role="alert">No fue posible revertir el pago. Puede que ya esté revertido o que haya pasado el mes de registro.</p>}
     {payments.isError && <p role="alert">No fue posible consultar los pagos.</p>}
   </section>;
 }
@@ -321,7 +330,7 @@ function GuardianLinks({ canWrite }: { canWrite: boolean }) {
   </section>;
 }
 
-type MailboxMessage = { sentAt: string; to: string; clubName: string; code: string; expiresAt: string };
+type MailboxMessage = { sentAt: string; type: string; to: string; clubName: string; subject: string; body: string; code: string | null };
 function TestMailbox() {
   const mailbox = useQuery({ queryKey: ['guardian-mailbox'], refetchInterval: 10000, queryFn: async () => {
     const response = await fetch('/api/dev/guardian-mailbox', { ...credentials, headers: { Accept: 'application/json' } });
@@ -331,9 +340,9 @@ function TestMailbox() {
   } });
   if (!mailbox.data) return null;
   return <section aria-labelledby="mailbox-title"><h2 id="mailbox-title">Buzón de prueba del portal</h2>
-    <p className="hint">Sólo para el piloto: todavía no se envían correos reales. Acá aparecen los códigos que pidió cada responsable.</p>
-    <ul>{mailbox.data.map(item => <li key={`${item.sentAt}-${item.to}`}><div><strong>{item.code}</strong><span>{item.to} · {item.clubName} · vence {new Date(item.expiresAt).toLocaleTimeString('es-AR')}</span></div></li>)}</ul>
-    {mailbox.data.length === 0 && <p>Todavía no se pidió ningún código.</p>}
+    <p className="hint">Sólo para el piloto: todavía no se envían correos reales. Acá aparecen los códigos de acceso y los avisos de pago que recibiría cada responsable.</p>
+    <ul>{mailbox.data.map(item => <li key={`${item.sentAt}-${item.to}-${item.type}`}><div><strong>{item.code ?? item.subject}</strong><span>{item.to} · {new Date(item.sentAt).toLocaleString('es-AR')}</span><span className="hint">{item.body}</span></div></li>)}</ul>
+    {mailbox.data.length === 0 && <p>Todavía no hay correos.</p>}
   </section>;
 }
 
@@ -355,6 +364,8 @@ function GuardianPortal() {
   const sendCode = useMutation({ mutationFn: async (destinationId: string) => requestGuardianPortalCode({ clubSlug, dni, destinationId }, '', { ...portalCredentials, headers: await portalCsrfHeaders(false) }), onSuccess: setChallenge });
   const verify = useMutation({ mutationFn: async () => verifyGuardianPortalCode({ clubSlug, challengeId: challenge!.challengeId, code }, '', { ...portalCredentials, headers: await portalCsrfHeaders(false) }), onSuccess: () => { setCode(''); setDestinations(null); setChallenge(null); queryClient.invalidateQueries({ queryKey: ['portal-me'] }); } });
   const previewPayment = useMutation({ mutationFn: async () => previewGuardianPortalPayment({ feeIds: selected }, '', { ...portalCredentials, headers: await portalCsrfHeaders(true) }), onSuccess: setPreview });
+  const preferences = useQuery({ queryKey: ['portal-preferences'], queryFn: () => listGuardianNotificationPreferences('', portalCredentials), enabled: me.isSuccess });
+  const savePreference = useMutation({ mutationFn: async ({ type, enabled }: { type: string; enabled: boolean }) => updateGuardianNotificationPreference({ type, enabled }, '', { ...portalCredentials, headers: await portalCsrfHeaders(true) }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['portal-preferences'] }) });
   const logout = useMutation({ mutationFn: async () => endGuardianPortalSession('', { ...portalCredentials, headers: await portalCsrfHeaders(true) }), onSuccess: () => { queryClient.clear(); location.reload(); } });
   const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
   const toggle = (feeId: string) => { setPreview(null); setSelected(current => current.includes(feeId) ? current.filter(id => id !== feeId) : [...current, feeId]); };
@@ -387,6 +398,9 @@ function GuardianPortal() {
         <tbody>{preview.items.map(item => <tr key={item.feeId}><td>{item.playerName}</td><td>{item.disciplineName}</td><td>{item.period.slice(0, 7)}</td><td>{money(item.amount)}</td><td>{money(item.lateCharge)}</td><td>{money(item.totalDue)}</td></tr>)}</tbody></table>
         <p><strong>Total: {money(preview.total)}</strong></p><p role="status">{preview.notice}</p></div>}
     </section>}
+    {preferences.data && <section aria-labelledby="portal-preferences-title"><h2 id="portal-preferences-title">Avisos por correo</h2>
+      <ul>{preferences.data.map(item => <li key={item.type}><label><input type="checkbox" checked={item.enabled} disabled={item.critical || savePreference.isPending} onChange={event => savePreference.mutate({ type: item.type, enabled: event.target.checked })} />{item.label}</label>{item.critical && <span className="hint">Obligatorio para ingresar</span>}</li>)}</ul>
+      {savePreference.isError && <p role="alert">No fue posible guardar la preferencia.</p>}</section>}
   </main>;
 }
 

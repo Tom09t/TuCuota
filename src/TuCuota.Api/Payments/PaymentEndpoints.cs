@@ -31,6 +31,96 @@ public static class PaymentEndpoints
         group.MapPost("/external", RegisterExternalPayment).RequireAuthorization("DisciplineAdministrator")
             .WithName("RegisterExternalPayment").Produces<PaymentResponse>(201).Produces<PaymentResponse>(200)
             .Produces(400).Produces(403).Produces(404).Produces(409).Produces(422);
+        group.MapPost("/{paymentId:guid}/reverse", (Guid paymentId, ReversePaymentRequest request, HttpContext context, IAntiforgery antiforgery,
+                BillingDbContext billing, PaymentsDbContext payments, TenantContext tenant, TimeProvider clock, CancellationToken ct) =>
+            tenant.DisciplineId is null ? Task.FromResult(Results.Forbid())
+                : ReverseAsync(paymentId, request, context, antiforgery, billing, payments, tenant, clock, ct))
+            .RequireAuthorization("DisciplineAdministrator").WithName("ReverseExternalPayment")
+            .Produces<PaymentResponse>().ProducesValidationProblem().Produces(400).Produces(403).Produces(404).Produces(409).Produces(422);
+        // D4: el superadministrador revierte por ruta global explícita, indicando club y disciplina.
+        app.MapPost("/api/clubs/{clubId:guid}/disciplines/{disciplineId:guid}/payments/{paymentId:guid}/reverse",
+            (Guid clubId, Guid disciplineId, Guid paymentId, ReversePaymentRequest request, HttpContext context, IAntiforgery antiforgery,
+                BillingDbContext billing, PaymentsDbContext payments, TenantContext tenant, TimeProvider clock, CancellationToken ct) =>
+            {
+                if (tenant.HasTenant) return Task.FromResult(Results.Forbid());
+                tenant.SetDiscipline(clubId, disciplineId);
+                return ReverseAsync(paymentId, request, context, antiforgery, billing, payments, tenant, clock, ct);
+            })
+            .RequireAuthorization("Superadministrator").WithName("ReverseExternalPaymentAsSuperadministrator")
+            .Produces<PaymentResponse>().ProducesValidationProblem().Produces(400).Produces(403).Produces(404).Produces(409).Produces(422);
+    }
+
+    /// <summary>
+    /// R5.6 — Reversión controlada de un pago externo (D4): motivo obligatorio, sólo dentro del mismo mes calendario de su registro
+    /// (Buenos Aires); las cuotas vuelven a pendientes y se conservan el pago, sus imputaciones y la reversión.
+    /// </summary>
+    private static async Task<IResult> ReverseAsync(Guid paymentId, ReversePaymentRequest request, HttpContext context, IAntiforgery antiforgery,
+        BillingDbContext billing, PaymentsDbContext payments, TenantContext tenant, TimeProvider clock, CancellationToken ct)
+    {
+        if (!await Validate(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
+        var reason = (request.Reason ?? string.Empty).Trim();
+        if (reason.Length is < 3 or > 500)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["Indicá el motivo de la reversión (3 a 500 caracteres)."] });
+        var actor = new FeeSettlementActor(context.User.FindFirstValue(ClaimTypes.NameIdentifier)!, context.User.FindFirstValue(ClaimTypes.Role)!,
+            context.User.FindFirstValue("session_id"), context.TraceIdentifier);
+
+        var connection = billing.Database.GetDbConnection();
+        await billing.Database.OpenConnectionAsync(ct);
+        try
+        {
+            await using var transaction = await billing.Database.BeginTransactionAsync(ct);
+            payments.Database.SetDbConnection(connection);
+            await payments.Database.UseTransactionAsync(transaction.GetDbTransaction(), ct);
+            await Scope(billing, tenant, ct);
+            // Serializa reversiones concurrentes del mismo pago.
+            var payment = await payments.Payments.FromSqlInterpolated($"SELECT * FROM payments.payments WHERE \"Id\" = {paymentId} FOR UPDATE")
+                .AsNoTracking().SingleOrDefaultAsync(ct);
+            if (payment is null) { await transaction.RollbackAsync(ct); return Results.NotFound(); }
+            if (payment.Origin != PaymentOrigins.External) { await transaction.RollbackAsync(ct); return Results.UnprocessableEntity(new { code = "only_external_payments" }); }
+            if (await payments.Reversals.AnyAsync(x => x.PaymentId == payment.Id, ct))
+            { await transaction.RollbackAsync(ct); return Results.Conflict(new { code = "payment_already_reversed" }); }
+            var now = clock.GetUtcNow();
+            if (MonthOf(payment.RegisteredAt) != MonthOf(now))
+            { await transaction.RollbackAsync(ct); return Results.UnprocessableEntity(new { code = "reversal_window_closed" }); }
+
+            var allocations = await payments.Allocations.AsNoTracking().Where(x => x.PaymentId == payment.Id).ToListAsync(ct);
+            if (!await new FeeSettlementService(billing).ReverseAsync(allocations.Select(x => x.FeeId).ToArray(), payment.Id, reason, now, actor, ct))
+            { await transaction.RollbackAsync(ct); return Results.Conflict(new { code = "fee_settlement_changed" }); }
+            var reversal = new PaymentReversal
+            {
+                Id = Guid.NewGuid(), ClubId = payment.ClubId, DisciplineId = payment.DisciplineId, PaymentId = payment.Id, Reason = reason,
+                ReversedBy = actor.ActorId, ReversedByRole = actor.ActorType, ReversedAt = now,
+            };
+            payments.Reversals.Add(reversal);
+            payments.AuditEvents.Add(new PaymentsAuditEvent
+            {
+                AuditId = Guid.NewGuid(), OccurredAt = now, ClubId = payment.ClubId, DisciplineId = payment.DisciplineId, ActorId = actor.ActorId,
+                ActorType = actor.ActorType, SessionId = actor.SessionId, Action = "payment.external.reversed", ResourceType = "Payment",
+                ResourceId = payment.Id.ToString(), Result = "succeeded",
+                PreviousValues = JsonSerializer.Serialize(new { payment.Status, payment.Amount, FeeIds = allocations.Select(x => x.FeeId) }),
+                NewValues = JsonSerializer.Serialize(new { Status = ReversedStatus, ReversalId = reversal.Id, Reason = reason }),
+                CorrelationId = actor.CorrelationId, SchemaVersion = 1,
+            });
+            await payments.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            return Results.Ok(ToResponse(payment, allocations, reversal));
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return Results.Conflict(new { code = "payment_already_reversed" });
+        }
+        finally
+        {
+            await billing.Database.CloseConnectionAsync();
+        }
+    }
+
+    public const string ReversedStatus = "Reversed";
+
+    private static (int Year, int Month) MonthOf(DateTimeOffset value)
+    {
+        var local = TimeZoneInfo.ConvertTime(value, ArgentinaTimeZone);
+        return (local.Year, local.Month);
     }
 
     private static async Task<IResult> ListPayments(PaymentsDbContext db, TenantContext tenant, CancellationToken ct)
@@ -40,13 +130,15 @@ public static class PaymentEndpoints
         var payments = await db.Payments.AsNoTracking().OrderByDescending(x => x.PaidOn).ThenByDescending(x => x.RegisteredAt).ToListAsync(ct);
         var ids = payments.Select(x => x.Id).ToArray();
         var allocations = await db.Allocations.AsNoTracking().Where(x => ids.Contains(x.PaymentId)).ToListAsync(ct);
+        var reversals = await db.Reversals.AsNoTracking().Where(x => ids.Contains(x.PaymentId)).ToDictionaryAsync(x => x.PaymentId, ct);
         await db.Database.CommitTransactionAsync(ct);
         var byPayment = allocations.ToLookup(x => x.PaymentId);
-        return Results.Ok(payments.Select(x => ToResponse(x, byPayment[x.Id])).ToList());
+        return Results.Ok(payments.Select(x => ToResponse(x, byPayment[x.Id], reversals.GetValueOrDefault(x.Id))).ToList());
     }
 
     private static async Task<IResult> RegisterExternalPayment(RegisterExternalPaymentRequest request, HttpContext context, IAntiforgery antiforgery,
-        BillingDbContext billing, PaymentsDbContext payments, TenantContext tenant, TimeProvider clock, CancellationToken ct)
+        BillingDbContext billing, PaymentsDbContext payments, TenantContext tenant, TimeProvider clock, ExternalPaymentNotifications notifications,
+        CancellationToken ct)
     {
         if (!tenant.HasTenant || tenant.DisciplineId is null) return Results.Forbid();
         if (!await Validate(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
@@ -110,6 +202,7 @@ public static class PaymentEndpoints
             await payments.SaveChangesAsync(ct);
             await settlement.SettleAsync(locked.Fees, payment.Id, FeeSettlementOrigins.External, now, actor, ct);
             await transaction.CommitAsync(ct);
+            await notifications.NotifyAsync(payment, allocations, ct);
             return Results.Created($"/api/payments/{payment.Id}", ToResponse(payment, allocations));
         }
         catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
@@ -135,7 +228,8 @@ public static class PaymentEndpoints
         if (existing is null) return null;
         if (!string.Equals(existing.RequestHash, hash, StringComparison.Ordinal)) return Results.Conflict(new { code = "idempotency_key_reused" });
         var allocations = await payments.Allocations.AsNoTracking().Where(x => x.PaymentId == existing.Id).ToListAsync(ct);
-        return Results.Ok(ToResponse(existing, allocations));
+        var reversal = await payments.Reversals.AsNoTracking().SingleOrDefaultAsync(x => x.PaymentId == existing.Id, ct);
+        return Results.Ok(ToResponse(existing, allocations, reversal));
     }
 
     private static Dictionary<string, string[]> ValidateRequest(RegisterExternalPaymentRequest request, string key, TimeProvider clock)
@@ -165,9 +259,11 @@ public static class PaymentEndpoints
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
     }
 
-    private static PaymentResponse ToResponse(Payment x, IEnumerable<PaymentAllocation> allocations) => new(x.Id, x.ClubId, x.DisciplineId, x.Origin,
-        x.Method, x.MethodDetail, x.PaidOn, x.Amount, x.Currency, x.Status, x.RegisteredBy, x.RegisteredByRole, x.RegisteredAt, x.Notes,
-        allocations.OrderBy(a => a.Period).ThenBy(a => a.FeeId).Select(a => new PaymentAllocationResponse(a.FeeId, a.EnrollmentId, a.Period, a.FeeAmount, a.LateCharge, a.Amount, a.Currency)).ToList());
+    private static PaymentResponse ToResponse(Payment x, IEnumerable<PaymentAllocation> allocations, PaymentReversal? reversal = null) => new(x.Id, x.ClubId,
+        x.DisciplineId, x.Origin, x.Method, x.MethodDetail, x.PaidOn, x.Amount, x.Currency, reversal is null ? x.Status : ReversedStatus, x.RegisteredBy,
+        x.RegisteredByRole, x.RegisteredAt, x.Notes,
+        allocations.OrderBy(a => a.Period).ThenBy(a => a.FeeId).Select(a => new PaymentAllocationResponse(a.FeeId, a.EnrollmentId, a.Period, a.FeeAmount, a.LateCharge, a.Amount, a.Currency)).ToList(),
+        reversal is null ? null : new PaymentReversalResponse(reversal.Id, reversal.Reason, reversal.ReversedBy, reversal.ReversedByRole, reversal.ReversedAt));
 
     private static async Task Scope(DbContext db, TenantContext tenant, CancellationToken ct)
     {

@@ -8,6 +8,7 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
 {
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<PaymentAllocation> Allocations => Set<PaymentAllocation>();
+    public DbSet<PaymentReversal> Reversals => Set<PaymentReversal>();
     public DbSet<PaymentsAuditEvent> AuditEvents => Set<PaymentsAuditEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -41,9 +42,20 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
             entity.Property(x => x.Amount).HasPrecision(19, 2); entity.Property(x => x.Currency).HasMaxLength(3);
             entity.Property(x => x.FeeAmount).HasPrecision(19, 2); entity.Property(x => x.LateCharge).HasPrecision(19, 2);
             entity.HasOne<Payment>().WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Restrict);
-            // Una cuota se imputa una sola vez mientras no existan reversiones aprobadas (R5 posterior).
-            entity.HasIndex(x => new { x.ClubId, x.DisciplineId, x.FeeId }).IsUnique();
+            // Una cuota tiene a lo sumo una imputación vigente (sin reversión); lo garantiza el trigger
+            // payments.ensure_single_active_allocation, además del bloqueo de la cuota en Billing.
+            entity.HasIndex(x => new { x.ClubId, x.DisciplineId, x.FeeId });
             entity.HasIndex(x => new { x.PaymentId, x.FeeId }).IsUnique();
+            Scope(entity);
+        });
+        modelBuilder.Entity<PaymentReversal>(entity =>
+        {
+            entity.ToTable("reversals", table => table.HasCheckConstraint("ck_reversal_reason", "length(btrim(\"Reason\")) >= 3"));
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Reason).HasMaxLength(500); entity.Property(x => x.ReversedBy).HasMaxLength(200);
+            entity.Property(x => x.ReversedByRole).HasMaxLength(100);
+            entity.HasOne<Payment>().WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => x.PaymentId).IsUnique();
             Scope(entity);
         });
         modelBuilder.Entity<PaymentsAuditEvent>(entity =>

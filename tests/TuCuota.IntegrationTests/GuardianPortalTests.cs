@@ -43,7 +43,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         await using var factory = CreateFactory();
-        var mailbox = (TestGuardianMailbox)factory.Services.GetRequiredService<IGuardianCodeDelivery>();
+        var mailbox = (TestEmailMailbox)factory.Services.GetRequiredService<IEmailDelivery>();
         using var super = Client(factory); await LoginAsync(super, "admin@example.test", null);
         var club = await PostAsync<ClubResponse>(super, "/api/clubs", new CreateClubRequest("Club Portal", "club-portal"));
         await SendAsync(super, HttpMethod.Post, $"/api/clubs/{club.Id}/delegates/first", new CreateFirstDelegateRequest("delegate-portal@example.test", Password), HttpStatusCode.Created);
@@ -111,16 +111,16 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         var challenge = await PostAsync<PortalCodeResponse>(guardian, "/api/portal/access/code",
             new PortalCodeRequest("club-portal", "40111222", start.Destinations[0].Id), HttpStatusCode.Accepted);
         var message = Assert.Single(mailbox.Messages);
-        Assert.Equal("ana@example.test", message.To); Assert.Matches("^[0-9]{6}$", message.Code);
+        Assert.Equal("ana@example.test", message.To); Assert.Matches("^[0-9]{6}$", message.Code!);
         Assert.Equal(HttpStatusCode.Unauthorized, (await guardian.GetAsync("/api/portal/fees", ct)).StatusCode);
 
         // AC-016-02 / AC-016-03: el código vale una sola vez.
-        var wrong = message.Code == "000000" ? "111111" : "000000";
+        var wrong = message.Code! == "000000" ? "111111" : "000000";
         await SendAsync(guardian, HttpMethod.Post, "/api/portal/access/verify", new PortalVerifyRequest("club-portal", challenge.ChallengeId, wrong), HttpStatusCode.BadRequest);
-        var me = await PostAsync<PortalMeResponse>(guardian, "/api/portal/access/verify", new PortalVerifyRequest("club-portal", challenge.ChallengeId, message.Code), HttpStatusCode.OK);
+        var me = await PostAsync<PortalMeResponse>(guardian, "/api/portal/access/verify", new PortalVerifyRequest("club-portal", challenge.ChallengeId, message.Code!), HttpStatusCode.OK);
         Assert.Equal("Ana Pérez", me.FullName); Assert.Equal("Club Portal", me.ClubName);
         using var thief = Client(factory);
-        await SendAsync(thief, HttpMethod.Post, "/api/portal/access/verify", new PortalVerifyRequest("club-portal", challenge.ChallengeId, message.Code), HttpStatusCode.BadRequest);
+        await SendAsync(thief, HttpMethod.Post, "/api/portal/access/verify", new PortalVerifyRequest("club-portal", challenge.ChallengeId, message.Code!), HttpStatusCode.BadRequest);
         Assert.True((await clubDelegate.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!
             .Where(x => x.GuardianId == anaSofia.GuardianId).All(x => x.GuardianEmailVerified));
 
@@ -176,7 +176,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
     {
         var ct = TestContext.Current.CancellationToken;
         await using var factory = CreateFactory();
-        var mailbox = (TestGuardianMailbox)factory.Services.GetRequiredService<IGuardianCodeDelivery>();
+        var mailbox = (TestEmailMailbox)factory.Services.GetRequiredService<IEmailDelivery>();
         using var super = Client(factory); await LoginAsync(super, "admin@example.test", null);
         var club = await PostAsync<ClubResponse>(super, "/api/clubs", new CreateClubRequest("Club Limites", "club-limites"));
         await SendAsync(super, HttpMethod.Post, $"/api/clubs/{club.Id}/delegates/first", new CreateFirstDelegateRequest("delegate-limites@example.test", Password), HttpStatusCode.Created);
@@ -195,7 +195,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
 
         // 5 intentos fallidos bloquean el código aunque después se ingrese el correcto.
         var first = await PostAsync<PortalCodeResponse>(guardian, "/api/portal/access/code", request, HttpStatusCode.Accepted);
-        var code = Assert.Single(mailbox.Messages).Code; var wrong = code == "000000" ? "111111" : "000000";
+        var code = Assert.Single(mailbox.Messages).Code!; var wrong = code == "000000" ? "111111" : "000000";
         for (var i = 0; i < 5; i++)
             await SendAsync(guardian, HttpMethod.Post, "/api/portal/access/verify", new PortalVerifyRequest("club-limites", first.ChallengeId, wrong), HttpStatusCode.BadRequest);
         await SendAsync(guardian, HttpMethod.Post, "/api/portal/access/verify", new PortalVerifyRequest("club-limites", first.ChallengeId, code), HttpStatusCode.BadRequest);
@@ -214,7 +214,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
             Assert.Equal(issued.ChallengeId, resend.ChallengeId);
             if (previous is not null)
             {
-                var stale = mailbox.Messages[1].Code;
+                var stale = mailbox.Messages[1].Code!;
                 await SendAsync(guardian, HttpMethod.Post, "/api/portal/access/verify", new PortalVerifyRequest("club-limites", previous.ChallengeId, stale), HttpStatusCode.BadRequest);
             }
             previous = issued;
@@ -225,7 +225,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         Assert.Equal(5, mailbox.Messages.Count);
 
         // El último código vigente sigue funcionando; la sesión cae a los 30 min sin actividad.
-        await SendAsync(guardian, HttpMethod.Post, "/api/portal/access/verify", new PortalVerifyRequest("club-limites", previous!.ChallengeId, mailbox.Messages[0].Code), HttpStatusCode.OK);
+        await SendAsync(guardian, HttpMethod.Post, "/api/portal/access/verify", new PortalVerifyRequest("club-limites", previous!.ChallengeId, mailbox.Messages[0].Code!), HttpStatusCode.OK);
         Assert.Equal(HttpStatusCode.OK, (await guardian.GetAsync("/api/portal/fees", ct)).StatusCode);
         _time.Advance(TimeSpan.FromMinutes(29));
         Assert.Equal(HttpStatusCode.OK, (await guardian.GetAsync("/api/portal/me", ct)).StatusCode);
@@ -241,7 +241,144 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         Assert.Contains("guardian.otp.failed", actions); Assert.Contains("guardian.portal.login", actions);
         var hashes = await access.GuardianOtpChallenges.Select(x => x.CodeHash).ToListAsync(ct);
         Assert.All(hashes, hash => Assert.Equal(64, hash.Length));
-        Assert.DoesNotContain(mailbox.Messages.Select(x => x.Code), hashes.Contains);
+        Assert.DoesNotContain(mailbox.Messages.Select(x => x.Code!), hashes.Contains);
+    }
+
+    [Fact]
+    [Trait("SPEC", "SPEC-013;SPEC-016")]
+    [Trait("AC", "AC-016-02;AC-016-04")]
+    public async Task MinimalNotificationsRespectCatalogVerificationAndPreferences()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory();
+        var mailbox = (TestEmailMailbox)factory.Services.GetRequiredService<IEmailDelivery>();
+        using var super = Client(factory); await LoginAsync(super, "admin@example.test", null);
+        var club = await PostAsync<ClubResponse>(super, "/api/clubs", new CreateClubRequest("Club Avisos", "club-avisos"));
+        await SendAsync(super, HttpMethod.Post, $"/api/clubs/{club.Id}/delegates/first", new CreateFirstDelegateRequest("delegate-avisos@example.test", Password), HttpStatusCode.Created);
+        using var clubDelegate = Client(factory); await LoginAsync(clubDelegate, "delegate-avisos@example.test", "club-avisos");
+        var discipline = await PostAsync<DisciplineResponse>(clubDelegate, "/api/tenant/disciplines", new CreateDisciplineRequest("Rugby", "rugby"));
+        await SendAsync(super, HttpMethod.Post, $"/api/clubs/{club.Id}/disciplines/{discipline.Id}/administrators/first",
+            new CreateFirstDisciplineAdministratorRequest("rugby-avisos@example.test", Password), HttpStatusCode.Created);
+        using var admin = Client(factory); await LoginAsync(admin, "rugby-avisos@example.test", "club-avisos");
+        var category = await PostAsync<SportsCategoryResponse>(admin, "/api/sports/categories", new CreateSportsCategoryRequest("M15"));
+        var enrollment = await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("43111222", "Bruno", "Díaz", category.Id));
+        await SendAsync(admin, HttpMethod.Put, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0), HttpStatusCode.OK);
+        await SendAsync(admin, HttpMethod.Put, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(5000m), HttpStatusCode.OK);
+        await new BillingGenerationCoordinator(factory.Services.GetRequiredService<IServiceScopeFactory>(),
+            new FixedTimeProvider(new DateTimeOffset(2027, 1, 3, 6, 0, 0, TimeSpan.Zero)), NullLogger<BillingGenerationCoordinator>.Instance).ScanAsync(ct);
+        var fee = Assert.Single((await admin.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", ct))!);
+        var ana = await PostAsync<GuardianLinkResponse>(admin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(enrollment.EnrollmentId, "Ana Díaz", "ana.avisos@example.test"));
+        await PostAsync<GuardianLinkResponse>(admin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(enrollment.EnrollmentId, "Beto Díaz", "beto.avisos@example.test"));
+
+        // Código de acceso: crítico, siempre se envía y no se puede desactivar.
+        using var guardian = Client(factory);
+        var start = await PostAsync<PortalAccessStartResponse>(guardian, "/api/portal/access/start", new PortalAccessStartRequest("club-avisos", "43111222"), HttpStatusCode.OK);
+        var challenge = await PostAsync<PortalCodeResponse>(guardian, "/api/portal/access/code",
+            new PortalCodeRequest("club-avisos", "43111222", start.Destinations.First(x => x.MaskedEmail.StartsWith('a')).Id), HttpStatusCode.Accepted);
+        var access = Assert.Single(mailbox.Messages);
+        Assert.Equal("guardian.access-code", access.Type); Assert.Contains(access.Code!, access.Body, StringComparison.Ordinal);
+        await PostAsync<PortalMeResponse>(guardian, "/api/portal/access/verify", new PortalVerifyRequest("club-avisos", challenge.ChallengeId, access.Code!), HttpStatusCode.OK);
+        var preferences = (await guardian.GetFromJsonAsync<List<PortalNotificationPreferenceResponse>>("/api/portal/notification-preferences", ct))!;
+        Assert.Equal(2, preferences.Count); Assert.True(preferences.Single(x => x.Type == "guardian.access-code").Critical);
+        await SendAsync(guardian, HttpMethod.Put, "/api/portal/notification-preferences", new UpdatePortalNotificationPreferenceRequest("guardian.access-code", false), HttpStatusCode.UnprocessableEntity, portal: true);
+
+        // Pago externo registrado: informativo, sólo a correos verificados (Beto nunca verificó el suyo).
+        var paidOn = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("America/Argentina/Buenos_Aires")).DateTime);
+        var payment = await PayAsync(admin, "notice-key-0001", new RegisterExternalPaymentRequest([fee.Id], "Cash", null, paidOn, 5000m, null));
+        var notice = mailbox.Messages[0];
+        Assert.Equal("payment.external.registered", notice.Type); Assert.Equal("ana.avisos@example.test", notice.To);
+        Assert.Contains("Bruno Díaz", notice.Body, StringComparison.Ordinal); Assert.Null(notice.Code);
+        Assert.Equal(2, mailbox.Messages.Count);
+
+        // El responsable desactiva el aviso informativo: el siguiente se omite y queda registrado como omitido.
+        var updated = await PostOrPutAsync(guardian, new UpdatePortalNotificationPreferenceRequest("payment.external.registered", false));
+        Assert.False(updated.Single(x => x.Type == "payment.external.registered").Enabled);
+        await SendAsync(admin, HttpMethod.Post, $"/api/payments/{payment.Id}/reverse", new ReversePaymentRequest("Carga duplicada"), HttpStatusCode.OK);
+        await PayAsync(admin, "notice-key-0002", new RegisterExternalPaymentRequest([fee.Id], "Cash", null, paidOn, 5000m, null));
+        Assert.Equal(2, mailbox.Messages.Count);
+
+        await using var connection = new NpgsqlConnection(_postgres.GetConnectionString());
+        await connection.OpenAsync(ct);
+        await using var command = new NpgsqlCommand("""SELECT "Type" || ':' || "Status" FROM notifications.deliveries WHERE "RecipientId" = @id ORDER BY "CreatedAt" """, connection);
+        command.Parameters.AddWithValue("id", ana.GuardianId);
+        var rows = new List<string>();
+        await using (var reader = await command.ExecuteReaderAsync(ct)) while (await reader.ReadAsync(ct)) rows.Add(reader.GetString(0));
+        Assert.Equal(ExpectedDeliveries, rows);
+    }
+
+    [Fact]
+    [Trait("SPEC", "SPEC-002;SPEC-003;SPEC-004;SPEC-008;SPEC-013;SPEC-016")]
+    [Trait("Gate", "R5")]
+    public async Task R5ClosureFlowFromRosterToFeeToPortalToExternalPaymentToReport()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory();
+        var mailbox = (TestEmailMailbox)factory.Services.GetRequiredService<IEmailDelivery>();
+        using var super = Client(factory); await LoginAsync(super, "admin@example.test", null);
+        var club = await PostAsync<ClubResponse>(super, "/api/clubs", new CreateClubRequest("Club Piloto", "club-piloto"));
+        await SendAsync(super, HttpMethod.Post, $"/api/clubs/{club.Id}/delegates/first", new CreateFirstDelegateRequest("delegate-piloto@example.test", Password), HttpStatusCode.Created);
+        using var clubDelegate = Client(factory); await LoginAsync(clubDelegate, "delegate-piloto@example.test", "club-piloto");
+        var discipline = await PostAsync<DisciplineResponse>(clubDelegate, "/api/tenant/disciplines", new CreateDisciplineRequest("Básquet", "basquet"));
+        await SendAsync(super, HttpMethod.Post, $"/api/clubs/{club.Id}/disciplines/{discipline.Id}/administrators/first",
+            new CreateFirstDisciplineAdministratorRequest("basquet-piloto@example.test", Password), HttpStatusCode.Created);
+        using var admin = Client(factory); await LoginAsync(admin, "basquet-piloto@example.test", "club-piloto");
+
+        // 1. Padrón.
+        var category = await PostAsync<SportsCategoryResponse>(admin, "/api/sports/categories", new CreateSportsCategoryRequest("U17"));
+        var enrollment = await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("44111222", "Valentina", "Ruiz", category.Id));
+        // 2. Cuota automática.
+        await SendAsync(admin, HttpMethod.Put, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0), HttpStatusCode.OK);
+        await SendAsync(admin, HttpMethod.Put, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(9500m), HttpStatusCode.OK);
+        await new BillingGenerationCoordinator(factory.Services.GetRequiredService<IServiceScopeFactory>(),
+            new FixedTimeProvider(new DateTimeOffset(2027, 1, 3, 6, 0, 0, TimeSpan.Zero)), NullLogger<BillingGenerationCoordinator>.Instance).ScanAsync(ct);
+        var fee = Assert.Single((await admin.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", ct))!);
+
+        // 3. Consulta del responsable por DNI + OTP.
+        await PostAsync<GuardianLinkResponse>(admin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(enrollment.EnrollmentId, "Laura Ruiz", "laura@example.test"));
+        using var guardian = Client(factory);
+        var start = await PostAsync<PortalAccessStartResponse>(guardian, "/api/portal/access/start", new PortalAccessStartRequest("club-piloto", "44.111.222"), HttpStatusCode.OK);
+        var challenge = await PostAsync<PortalCodeResponse>(guardian, "/api/portal/access/code", new PortalCodeRequest("club-piloto", "44111222", start.Destinations.Single().Id), HttpStatusCode.Accepted);
+        await PostAsync<PortalMeResponse>(guardian, "/api/portal/access/verify", new PortalVerifyRequest("club-piloto", challenge.ChallengeId, mailbox.Messages[0].Code!), HttpStatusCode.OK);
+        var debt = (await guardian.GetFromJsonAsync<PortalFeesResponse>("/api/portal/fees", ct))!;
+        Assert.Equal(9500m, debt.TotalDue);
+        var preview = await PostAsync<PortalPaymentPreviewResponse>(guardian, "/api/portal/payment-preview", new PortalPaymentPreviewRequest([fee.Id]), HttpStatusCode.OK, portal: true);
+        Assert.Equal(9500m, preview.Total);
+
+        // 4. Pago externo registrado por el club, con aviso al responsable.
+        var paidOn = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("America/Argentina/Buenos_Aires")).DateTime);
+        var payment = await PayAsync(admin, "closure-key-0001", new RegisterExternalPaymentRequest([fee.Id], "BankTransfer", "CBU 1234", paidOn, preview.Total, null));
+        Assert.Equal("payment.external.registered", mailbox.Messages[0].Type);
+        debt = (await guardian.GetFromJsonAsync<PortalFeesResponse>("/api/portal/fees", ct))!;
+        Assert.Equal(0m, debt.TotalDue); Assert.Equal("Paid", Assert.Single(Assert.Single(debt.Players).Fees).Status);
+
+        // 5. Reporte: la recaudación externa aparece en el tablero de la disciplina y en el consolidado del delegado.
+        var dashboard = (await clubDelegate.GetFromJsonAsync<FinancialDashboardResponse>("/api/reporting/dashboard", ct))!;
+        Assert.Equal(9500m, dashboard.Totals.CollectedExternal); Assert.Equal(0m, dashboard.Totals.CollectedOnline);
+
+        // Corrección: una reversión reabre la deuda y retira la recaudación, conservando la historia.
+        await SendAsync(admin, HttpMethod.Post, $"/api/payments/{payment.Id}/reverse", new ReversePaymentRequest("Transferencia rechazada"), HttpStatusCode.OK);
+        Assert.Equal(9500m, (await guardian.GetFromJsonAsync<PortalFeesResponse>("/api/portal/fees", ct))!.TotalDue);
+        Assert.Equal(0m, (await clubDelegate.GetFromJsonAsync<FinancialDashboardResponse>("/api/reporting/dashboard", ct))!.Totals.CollectedExternal);
+        Assert.Equal("Reversed", Assert.Single((await clubDelegate.GetFromJsonAsync<List<PaymentResponse>>("/api/payments", ct))!).Status);
+    }
+
+    private static readonly string[] ExpectedDeliveries =
+        ["guardian.access-code:Delivered", "payment.external.registered:Delivered", "payment.external.registered:SkippedByPreference"];
+
+    private static async Task<List<PortalNotificationPreferenceResponse>> PostOrPutAsync(HttpClient guardian, UpdatePortalNotificationPreferenceRequest body)
+    {
+        var response = await SendAsync(guardian, HttpMethod.Put, "/api/portal/notification-preferences", body, HttpStatusCode.OK, portal: true);
+        return (await response.Content.ReadFromJsonAsync<List<PortalNotificationPreferenceResponse>>(TestContext.Current.CancellationToken))!;
+    }
+
+    private static async Task<PaymentResponse> PayAsync(HttpClient client, string key, RegisterExternalPaymentRequest body)
+    {
+        var token = (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery", TestContext.Current.CancellationToken))!;
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/payments/external") { Content = JsonContent.Create(body) };
+        request.Headers.Add(token.HeaderName, token.Token); request.Headers.Add("Idempotency-Key", key);
+        var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<PaymentResponse>(TestContext.Current.CancellationToken))!;
     }
 
     private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>

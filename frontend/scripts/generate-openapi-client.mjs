@@ -14,6 +14,11 @@ if (!document.openapi?.startsWith('3.1.')) {
 
 const toTypeScriptType = (schema) => {
   if (schema.$ref) return schema.$ref.split('/').at(-1);
+  const union = schema.oneOf ?? schema.anyOf;
+  if (Array.isArray(union)) {
+    const parts = union.map((item) => (item.type === 'null' ? 'null' : toTypeScriptType(item)));
+    return [...new Set(parts)].join(' | ');
+  }
   if (Array.isArray(schema.type)) {
     const nonNull = schema.type.filter((type) => type !== 'null');
     const value = toTypeScriptType({ ...schema, type: nonNull[0] });

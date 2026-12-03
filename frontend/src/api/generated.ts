@@ -33,14 +33,14 @@ export interface AuthorizeContinuityRequest {
 export interface BenefitConflictResponse {
   code: string;
   message: string;
-  conflicting: string;
+  conflicting: null | BenefitResponse;
   currentVersion: number | null;
 }
 
 export interface BenefitMutationResponse {
   benefit: BenefitResponse;
-  replaced: string;
-  currentFeeAdjustment: string;
+  replaced: null | BenefitResponse;
+  currentFeeAdjustment: null | FeeAdjustmentResponse;
 }
 
 export interface BenefitResponse {
@@ -562,6 +562,15 @@ export interface PaymentResponse {
   registeredAt: string;
   notes: string | null;
   allocations: PaymentAllocationResponse[];
+  reversal?: null | PaymentReversalResponse;
+}
+
+export interface PaymentReversalResponse {
+  id: string;
+  reason: string;
+  reversedBy: string;
+  reversedByRole: string;
+  reversedAt: string;
 }
 
 export interface PersistenceStatusResponse {
@@ -643,6 +652,13 @@ export interface PortalMeResponse {
   sessionExpiresAt: string;
 }
 
+export interface PortalNotificationPreferenceResponse {
+  type: string;
+  label: string;
+  critical: boolean;
+  enabled: boolean;
+}
+
 export interface PortalPaymentPreviewItemResponse {
   feeId: string;
   enrollmentId: string;
@@ -718,6 +734,10 @@ export interface ResetPasswordRequest {
   clubSlug: string;
   token: string;
   newPassword: string;
+}
+
+export interface ReversePaymentRequest {
+  reason: string;
 }
 
 export interface ReviewRegularizationItemRequest {
@@ -878,6 +898,11 @@ export interface UpdatePlayerProfileRequest {
   guardianName?: string | null;
 }
 
+export interface UpdatePortalNotificationPreferenceRequest {
+  type: string;
+  enabled: boolean;
+}
+
 export interface UpdateSportsCategoryRequest {
   name: string;
 }
@@ -1034,6 +1059,12 @@ export async function listOwnCommercialSettlements(baseUrl = '', init?: RequestI
   const response = await fetch(`${baseUrl}/api/commercial/settlements`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ListOwnCommercialSettlements failed with HTTP ${response.status}.`);
   return response.json() as Promise<SettlementResponse[]>;
+}
+
+export async function reverseExternalPaymentAsSuperadministrator(clubId: string, disciplineId: string, paymentId: string, body: ReversePaymentRequest, baseUrl = '', init?: RequestInit): Promise<PaymentResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/payments/${paymentId}/reverse`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ReverseExternalPaymentAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PaymentResponse>;
 }
 
 export async function getSystemStatus(baseUrl = '', init?: RequestInit): Promise<SystemStatusResponse> {
@@ -1456,6 +1487,12 @@ export async function registerExternalPayment(body: RegisterExternalPaymentReque
   return response.json() as Promise<PaymentResponse>;
 }
 
+export async function reverseExternalPayment(paymentId: string, body: ReversePaymentRequest, baseUrl = '', init?: RequestInit): Promise<PaymentResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/${paymentId}/reverse`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ReverseExternalPayment failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PaymentResponse>;
+}
+
 export async function getFinancialDashboard(baseUrl = '', init?: RequestInit): Promise<FinancialDashboardResponse> {
   const response = await fetch(`${baseUrl}/api/reporting/dashboard`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetFinancialDashboard failed with HTTP ${response.status}.`);
@@ -1520,6 +1557,18 @@ export async function previewGuardianPortalPayment(body: PortalPaymentPreviewReq
   const response = await fetch(`${baseUrl}/api/portal/payment-preview`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`PreviewGuardianPortalPayment failed with HTTP ${response.status}.`);
   return response.json() as Promise<PortalPaymentPreviewResponse>;
+}
+
+export async function listGuardianNotificationPreferences(baseUrl = '', init?: RequestInit): Promise<PortalNotificationPreferenceResponse[]> {
+  const response = await fetch(`${baseUrl}/api/portal/notification-preferences`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListGuardianNotificationPreferences failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PortalNotificationPreferenceResponse[]>;
+}
+
+export async function updateGuardianNotificationPreference(body: UpdatePortalNotificationPreferenceRequest, baseUrl = '', init?: RequestInit): Promise<PortalNotificationPreferenceResponse[]> {
+  const response = await fetch(`${baseUrl}/api/portal/notification-preferences`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateGuardianNotificationPreference failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PortalNotificationPreferenceResponse[]>;
 }
 
 export async function endGuardianPortalSession(baseUrl = '', init?: RequestInit): Promise<void> {
