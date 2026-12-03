@@ -53,6 +53,12 @@ builder.Services.AddRateLimiter(options => options.AddPolicy("administrative-log
 builder.Services.Configure<Microsoft.AspNetCore.RateLimiting.RateLimiterOptions>(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    // R6.2: los webhooks de la pasarela son anónimos; se limita el volumen por origen.
+    options.AddPolicy(TuCuota.Api.Payments.GatewayWebhookEndpoints.RateLimitPolicy, context =>
+        RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 300, Window = TimeSpan.FromMinutes(1), QueueLimit = 0, AutoReplenishment = true,
+        }));
     options.AddPolicy(GuardianPortalEndpoints.RateLimitPolicy, context =>
         RateLimitPartition.GetFixedWindowLimiter(
             context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -70,6 +76,61 @@ else
     builder.Services.AddSingleton<IEmailDelivery, UnconfiguredEmailDelivery>();
 builder.Services.AddSingleton<GuardianNotifier>();
 builder.Services.AddSingleton<TuCuota.Api.Payments.ExternalPaymentNotifications>();
+builder.Services.AddScoped<TuCuota.Api.Reconciliation.IncidentService>();
+// R6.1: la pasarela se registra sólo si está configurada. Sin pasarela, el pago online queda deshabilitado (DEC-170).
+// El simulador es el valor por defecto en Desarrollo; Mercado Pago (E1) se agrega en R6.4.
+builder.Services.Configure<TuCuota.Api.Payments.OnlineCheckoutOptions>(builder.Configuration.GetSection("TuCuota:Payments"));
+var gatewayProvider = builder.Configuration["TuCuota:Payments:Gateway"] ?? (builder.Environment.IsDevelopment() ? "Simulator" : null);
+if (string.Equals(gatewayProvider, TuCuota.Modules.Payments.Domain.GatewayProviders.Simulator, StringComparison.Ordinal))
+{
+    var simulatorSecret = builder.Configuration["TuCuota:Payments:WebhookSecret"];
+    builder.Services.AddSingleton(sp =>
+    {
+        var simulator = new TuCuota.Modules.Payments.Gateway.SimulatedPaymentGateway(sp.GetRequiredService<TimeProvider>());
+        if (!string.IsNullOrEmpty(simulatorSecret)) simulator.WebhookSecret = simulatorSecret;
+        return simulator;
+    });
+    builder.Services.AddSingleton<TuCuota.Modules.Payments.Gateway.IPaymentGateway>(sp => sp.GetRequiredService<TuCuota.Modules.Payments.Gateway.SimulatedPaymentGateway>());
+    AddOnlinePayments(builder);
+}
+else if (string.Equals(gatewayProvider, TuCuota.Modules.Payments.Domain.GatewayProviders.MercadoPago, StringComparison.Ordinal))
+{
+    // R6.4: Checkout Pro (API de Orders). Credenciales fuera del repositorio; sin AllowLiveAccounts sólo opera con cuentas de prueba (DEC-170).
+    var mercadoPago = builder.Configuration.GetSection("TuCuota:Payments:MercadoPago").Get<TuCuota.Modules.Payments.Gateway.MercadoPagoOptions>()
+        ?? new TuCuota.Modules.Payments.Gateway.MercadoPagoOptions();
+    mercadoPago.PublicBaseUrl ??= builder.Configuration["TuCuota:Payments:PublicBaseUrl"];
+    if (string.IsNullOrWhiteSpace(builder.Configuration["TuCuota:Payments:WebhookSecret"]))
+        throw new InvalidOperationException("TuCuota:Payments:WebhookSecret is required for the Mercado Pago gateway.");
+    builder.Services.AddSingleton(mercadoPago);
+    builder.Services.AddSingleton<TuCuota.Modules.Payments.Gateway.IPaymentGateway>(sp => new TuCuota.Modules.Payments.Gateway.MercadoPagoGateway(
+        new HttpClient { BaseAddress = mercadoPago.ApiBaseUrl, Timeout = TimeSpan.FromSeconds(15) }, mercadoPago, sp.GetRequiredService<TimeProvider>()));
+    AddOnlinePayments(builder);
+}
+else if (!string.IsNullOrWhiteSpace(gatewayProvider) && !string.Equals(gatewayProvider, "None", StringComparison.Ordinal))
+{
+    throw new InvalidOperationException($"Payment gateway '{gatewayProvider}' is not implemented yet.");
+}
+// Servicios comunes a cualquier pasarela configurada (R6.1–R6.6).
+static void AddOnlinePayments(WebApplicationBuilder builder)
+{
+    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayTokenProtector>();
+    builder.Services.AddScoped<TuCuota.Api.Payments.GatewayConnectionService>();
+    builder.Services.AddScoped<TuCuota.Api.Payments.OnlineCheckoutService>();
+    builder.Services.AddScoped<TuCuota.Api.Payments.Evidence.PaymentsNotices>();
+    builder.Services.AddScoped<TuCuota.Api.Payments.Evidence.UncertainPaymentService>();
+    builder.Services.AddScoped<TuCuota.Api.Reconciliation.ReconciliationService>();
+    // R6.6 (E10): repositorio privado compatible con S3. Sin configuración no se aceptan evidencias ni resoluciones excepcionales.
+    var evidence = builder.Configuration.GetSection("TuCuota:Payments:Evidence").Get<TuCuota.Api.Payments.Evidence.EvidenceStorageOptions>();
+    if (evidence is { IsConfigured: true })
+    {
+        builder.Services.AddSingleton(evidence);
+        builder.Services.AddSingleton<TuCuota.Api.Payments.Evidence.IEvidenceStore, TuCuota.Api.Payments.Evidence.S3EvidenceStore>();
+        builder.Services.AddSingleton<TuCuota.Api.Payments.Evidence.EvidenceCipher>();
+        builder.Services.AddScoped<TuCuota.Api.Payments.Evidence.EvidenceService>();
+    }
+    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayProcessor>();
+    builder.Services.AddHostedService<TuCuota.Api.Payments.GatewayProcessorService>();
+}
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
@@ -137,6 +198,9 @@ builder.Services.AddDbContext<NotificationsDbContext>(options =>
 builder.Services.AddDbContext<PaymentsDbContext>(options =>
     options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
         npgsql.MigrationsHistoryTable("__ef_migrations_history", "payments")));
+builder.Services.AddDbContext<TuCuota.Modules.Reconciliation.Persistence.ReconciliationDbContext>(options =>
+    options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
+        npgsql.MigrationsHistoryTable("__ef_migrations_history", "reconciliation")));
 if (!string.IsNullOrWhiteSpace(connectionString))
 {
     healthChecks.AddCheck<PostgreSqlReadinessHealthCheck>("postgresql", tags: ["ready"]);
@@ -161,6 +225,7 @@ if (builder.Environment.IsDevelopment()
     await paymentsDb.Database.MigrateAsync();
     var notificationsDb = scope.ServiceProvider.GetRequiredService<NotificationsDbContext>();
     await notificationsDb.Database.MigrateAsync();
+    await scope.ServiceProvider.GetRequiredService<TuCuota.Modules.Reconciliation.Persistence.ReconciliationDbContext>().Database.MigrateAsync();
     await DevelopmentAdministratorBootstrap.ApplyAsync(scope.ServiceProvider, builder.Configuration);
 }
 
@@ -188,7 +253,12 @@ app.MapCommercialEndpoints();
 app.MapSettlementEndpoints();
 app.MapRegularizationEndpoints();
 app.MapPaymentEndpoints();
+app.MapOnlineCheckoutEndpoints();
+app.MapGatewayConnectionEndpoints();
+TuCuota.Api.Payments.Evidence.UncertainPaymentEndpoints.MapUncertainPaymentEndpoints(app);
+app.MapGatewayWebhookEndpoints();
 app.MapReportingEndpoints();
+TuCuota.Api.Reconciliation.ReconciliationEndpoints.MapReconciliationEndpoints(app);
 app.MapGuardianLinkEndpoints();
 app.MapGuardianPortalEndpoints();
 app.MapHealthChecks("/health/live", new HealthCheckOptions

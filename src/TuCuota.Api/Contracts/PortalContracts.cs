@@ -23,9 +23,13 @@ public sealed record PortalPlayerResponse(Guid EnrollmentId, string PlayerName, 
 public sealed record PortalFeesResponse(DateOnly AsOf, string Currency, decimal TotalDue, IReadOnlyList<PortalPlayerResponse> Players);
 public sealed record PortalPaymentPreviewRequest(IReadOnlyList<Guid> FeeIds);
 public sealed record PortalPaymentPreviewItemResponse(Guid FeeId, Guid EnrollmentId, string PlayerName, string DisciplineName,
-    DateOnly Period, DateOnly DueDate, decimal Amount, decimal LateCharge, decimal TotalDue);
+    DateOnly Period, DateOnly DueDate, decimal Amount, decimal LateCharge, decimal TotalDue, decimal ServiceCharge, decimal OnlineTotal);
+/// <summary>
+/// <c>Total</c> es la deuda seleccionada. <c>OnlineTotal</c> = <c>Total</c> + <c>ServiceCharge</c> (5%, E2) y sólo aplica al pago online;
+/// se paga online por disciplina (<c>SingleDiscipline</c>).
+/// </summary>
 public sealed record PortalPaymentPreviewResponse(DateOnly AsOf, string Currency, IReadOnlyList<PortalPaymentPreviewItemResponse> Items,
-    decimal Total, bool OnlinePaymentAvailable, string Notice);
+    decimal Total, bool OnlinePaymentAvailable, string Notice, decimal ServiceChargeRate, decimal ServiceCharge, decimal OnlineTotal, bool SingleDiscipline);
 public sealed record GuardianMailboxMessageResponse(DateTimeOffset SentAt, string Type, string To, string ClubName, string Subject, string Body, string? Code);
 public sealed record PortalNotificationPreferenceResponse(string Type, string Label, bool Critical, bool Enabled);
 public sealed record UpdatePortalNotificationPreferenceRequest(string Type, bool Enabled);

@@ -15,6 +15,13 @@ services:
     volumes:
       - postgres-development:/var/lib/postgresql
 
+  # R6.6 (E10): repositorio de evidencia compatible con S3, sólo para desarrollo (Apache-2.0). El bucket es una carpeta del volumen.
+  evidence:
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /data/tucuota-evidence && exec /usr/local/bin/versitygw --access development-only-access --secret development-only-secret --port :7070 posix /data"]
+    volumes:
+      - evidence-development:/data
+
   api:
     image: tucuota-api:development
     build:
@@ -24,9 +31,15 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__PostgreSql: Host=postgres;Port=5432;Database=tucuota;Username=tucuota_dev;Password=development-only
       TuCuota__ApplyDevelopmentMigrations: "true"
+      TuCuota__Payments__Evidence__ServiceUrl: http://evidence:7070
+      TuCuota__Payments__Evidence__Bucket: tucuota-evidence
+      TuCuota__Payments__Evidence__AccessKey: development-only-access
+      TuCuota__Payments__Evidence__SecretKey: development-only-secret
     depends_on:
       postgres:
         condition: service_healthy
+      evidence:
+        condition: service_started
     read_only: true
     tmpfs:
       - /tmp
@@ -61,3 +74,4 @@ services:
 
 volumes:
   postgres-development:
+  evidence-development:

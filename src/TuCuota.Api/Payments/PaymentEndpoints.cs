@@ -171,6 +171,10 @@ public static class PaymentEndpoints
             if (locked.Failure == FeeSettlementFailure.FeeNotPending) { await transaction.RollbackAsync(ct); return Results.Conflict(new { code = "fee_not_pending" }); }
             if (locked.Fees.Select(x => x.Currency).Distinct().Count() != 1)
             { await transaction.RollbackAsync(ct); return Results.UnprocessableEntity(new { code = "mixed_currencies" }); }
+            // SPEC-019: una cuota protegida por un checkout online abierto no se cobra por otra vía hasta conocer su resultado.
+            // El bloqueo de la cuota (FOR UPDATE) serializa esta verificación con la creación del checkout.
+            if (await payments.CheckoutItems.AnyAsync(x => feeIds.Contains(x.FeeId) && x.HoldActive, ct))
+            { await transaction.RollbackAsync(ct); return Results.Conflict(new { code = "fee_in_online_checkout" }); }
             if (request.Amount != locked.Total)
             {
                 await transaction.RollbackAsync(ct);

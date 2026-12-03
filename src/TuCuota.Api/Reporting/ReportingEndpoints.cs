@@ -8,6 +8,8 @@ using TuCuota.Modules.Billing.Domain;
 using TuCuota.Modules.Billing.Persistence;
 using TuCuota.Modules.Billing.Services;
 using TuCuota.Modules.Payments.Persistence;
+using TuCuota.Modules.Reconciliation.Domain;
+using TuCuota.Modules.Reconciliation.Persistence;
 using TuCuota.Modules.Reporting.Dashboards;
 using TuCuota.Modules.Sports.Persistence;
 
@@ -26,7 +28,7 @@ public static class ReportingEndpoints
     }
 
     private static async Task<IResult> GetDashboard(DateOnly? from, DateOnly? to, Guid? categoryId, Guid? disciplineId,
-        AccessDbContext access, SportsDbContext sports, BillingDbContext billing, PaymentsDbContext payments, TenantContext tenant,
+        AccessDbContext access, SportsDbContext sports, BillingDbContext billing, PaymentsDbContext payments, ReconciliationDbContext reconciliation, TenantContext tenant,
         BillingClock clock, CancellationToken ct)
     {
         if (!tenant.HasTenant) return Results.Forbid();
@@ -57,7 +59,7 @@ public static class ReportingEndpoints
         try
         {
             await using var transaction = await billing.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
-            foreach (var db in new DbContext[] { sports, payments })
+            foreach (var db in new DbContext[] { sports, payments, reconciliation })
             {
                 db.Database.SetDbConnection(connection);
                 await db.Database.UseTransactionAsync(transaction.GetDbTransaction(), ct);
@@ -82,7 +84,19 @@ public static class ReportingEndpoints
                 .Select(x => new { x.Id, x.CategoryId }).ToDictionaryAsync(x => x.Id, x => x.CategoryId, ct);
             var players = await sports.Enrollments.AsNoTracking().Where(x => ids.Contains(x.DisciplineId) && x.IsActive)
                 .Select(x => new ActivePlayerFact(x.Id, x.DisciplineId, x.CategoryId)).ToListAsync(ct);
+            // R6.7: liquidación conciliada de los cobros online (aprobado vs. liquidado, comisión y costo de pasarela).
+            var onlineIds = paymentRows.Where(x => x.Origin == DisciplineDashboardCalculator.GatewayOrigin).Select(x => x.Id).ToArray();
+            var checkouts = await payments.Checkouts.AsNoTracking().Where(x => x.PaymentId != null && onlineIds.Contains(x.PaymentId!.Value))
+                .Select(x => new { PaymentId = x.PaymentId!.Value, x.DisciplineId, x.Total, x.ServiceCharge }).ToListAsync(ct);
+            var settlements = await reconciliation.Settlements.AsNoTracking().Where(x => onlineIds.Contains(x.PaymentId))
+                .ToDictionaryAsync(x => x.PaymentId, ct);
             await transaction.RollbackAsync(ct);
+            var onlineFacts = checkouts.Select(x =>
+            {
+                var settlement = settlements.GetValueOrDefault(x.PaymentId);
+                return new OnlineSettlementFact(x.PaymentId, x.DisciplineId, x.Total, x.ServiceCharge, settlement?.Status == SettlementStatuses.Settled,
+                    settlement?.GatewayFee, settlement?.NetAmount);
+            });
 
             var feeFacts = fees.Select(fee => new FeeFact(fee.Id, fee.DisciplineId, fee.CategoryId, fee.Period, fee.DueDate, fee.BaseAmount, fee.Amount,
                 fee.Status == FeeStatuses.Paid,
@@ -91,7 +105,7 @@ public static class ReportingEndpoints
             var collectionFacts = allocations.Select(a => new CollectionFact(a.PaymentId, a.FeeId, a.DisciplineId,
                 allocatedCategories.GetValueOrDefault(a.FeeId), byPayment[a.PaymentId].Origin, byPayment[a.PaymentId].PaidOn, a.FeeAmount, a.LateCharge, a.Amount));
 
-            var result = DisciplineDashboardCalculator.Calculate(new DashboardFilter(start, end, categoryId, asOf), ids, feeFacts, collectionFacts, players);
+            var result = DisciplineDashboardCalculator.Calculate(new DashboardFilter(start, end, categoryId, asOf), ids, feeFacts, collectionFacts, players, onlineFacts);
             var names = disciplines.ToDictionary(x => x.Id, x => x.Name);
             return Results.Ok(new FinancialDashboardResponse(start, end, categoryId, asOf, clock.GetUtcNow(), "ARS", ToResponse(result.Totals),
                 result.Evolution.Select(ToResponse).ToList(),
@@ -106,7 +120,8 @@ public static class ReportingEndpoints
 
     private static DashboardTotalsResponse ToResponse(DashboardTotals x) => new(x.ActivePlayers, x.FeesIssued, x.NominalBaseAmount, x.NominalAmount,
         x.FeesPaid, x.FeesPending, x.FeesOverdue, x.PendingNotDue, x.OverdueAmount, x.OverdueLateCharges, x.OverdueTotal, x.Payments,
-        x.CollectedExternal, x.CollectedExternalLateCharges, x.CollectedOnline, x.CollectedOnlineLateCharges, x.PlatformCommission, x.GatewayCost, x.Net);
+        x.CollectedExternal, x.CollectedExternalLateCharges, x.CollectedOnline, x.CollectedOnlineLateCharges, x.PlatformCommission, x.GatewayCost, x.Net,
+        x.OnlineApproved, x.OnlineSettled, x.OnlinePendingSettlement, x.GatewayCostPendingPayments);
 
     private static MonthlyPointResponse ToResponse(MonthlyPoint x) => new(x.Month, x.Issued, x.CollectedExternal, x.CollectedOnline, x.Outstanding);
 }

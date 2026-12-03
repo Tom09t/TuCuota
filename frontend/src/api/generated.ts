@@ -256,6 +256,10 @@ export interface CreatePlayerEnrollmentRequest {
   guardianName?: string | null;
 }
 
+export interface CreatePortalCheckoutRequest {
+  feeIds: string[];
+}
+
 export interface CreateScholarshipTypeRequest {
   name: string;
   kind: string;
@@ -295,6 +299,10 @@ export interface DashboardTotalsResponse {
   platformCommission: number | null;
   gatewayCost: number | null;
   net: number;
+  onlineApproved: number;
+  onlineSettled: number;
+  onlinePendingSettlement: number;
+  gatewayCostPendingPayments: number;
 }
 
 export interface DecideSettlementRequest {
@@ -341,6 +349,23 @@ export interface EditContractVersionRequest {
 export interface EndBenefitRequest {
   endPeriod: string;
   expectedVersion: number;
+}
+
+export interface EvidenceAccessResponse {
+  downloadUrl: string;
+  expiresAt: string;
+}
+
+export interface EvidenceRetentionResponse {
+  years: number;
+  reason: string;
+  setBy: string;
+  setAt: string | null;
+}
+
+export interface EvidenceRetentionStatusResponse {
+  current: EvidenceRetentionResponse;
+  history: EvidenceRetentionResponse[];
 }
 
 export interface FeeAdjustmentResponse {
@@ -446,6 +471,85 @@ export interface FinancialDashboardResponse {
   disciplines: DisciplineDashboardResponse[];
 }
 
+export interface FinancialEvidenceResponse {
+  id: string;
+  checkoutId: string;
+  rootId: string;
+  previousVersionId: string | null;
+  version: number;
+  kind: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+  correctionReason: string | null;
+  uploadedBy: string;
+  uploadedByRole: string;
+  uploadedAt: string;
+  replacedAt: string | null;
+  replacedById: string | null;
+  fileDeletedAt: string | null;
+}
+
+export interface GatewayConnectionResponse {
+  id: string;
+  provider: string;
+  status: string;
+  sellerAccountId: string;
+  sellerLabel: string;
+  tokenExpiresAt: string;
+  lastRefreshedAt: string | null;
+  activatedAt: string;
+  activatedBy: string;
+  endedAt: string | null;
+  endReason: string | null;
+  health: string;
+  consecutiveFailures: number;
+  lastCheckedAt: string | null;
+  lastCheckError: string | null;
+  healthChangedAt: string | null;
+}
+
+export interface GatewayConnectionStatusResponse {
+  gatewayConfigured: boolean;
+  provider: string | null;
+  operational: boolean;
+  canManage: boolean;
+  active: null | GatewayConnectionResponse;
+  history: GatewayConnectionResponse[];
+  unavailableReason?: string | null;
+  linkingAllowed?: boolean;
+  providerBlock?: string;
+}
+
+export interface GatewayCostRateResponse {
+  id: string;
+  provider: string;
+  rate: number;
+  effectiveFrom: string;
+  setBy: string;
+  notes: string | null;
+}
+
+export interface GatewayProviderSettingResponse {
+  id: string | null;
+  provider: string;
+  catalogEnabled: boolean;
+  globalBlock: string;
+  monitorIntervalMinutes: number;
+  failureThreshold: number;
+  revalidateSince: string | null;
+  reason: string;
+  setBy: string;
+  setAt: string | null;
+  uncertainAlertHours: number;
+}
+
+export interface GatewayProviderStatusResponse {
+  current: GatewayProviderSettingResponse;
+  history: GatewayProviderSettingResponse[];
+}
+
 export interface GuardianLinkResponse {
   id: string;
   disciplineId: string;
@@ -470,6 +574,23 @@ export interface HttpValidationProblemDetails {
 }
 
 export interface IFormFile {
+}
+
+export interface InternalNotificationResponse {
+  id: string;
+  clubId: string;
+  disciplineId: string;
+  incidentId: string;
+  type: string;
+  title: string;
+  detail: string;
+  createdAt: string;
+  updatedAt: string;
+  readAt: string | null;
+  resolvedAt: string | null;
+  incidentStatus: string;
+  occurrences: number;
+  resolutionSource: string | null;
 }
 
 export interface LateChargePolicyResponse {
@@ -536,6 +657,75 @@ export interface OccasionalParticipationResponse {
   createdAt: string;
 }
 
+export interface OnlineCheckoutItemResponse {
+  feeId: string;
+  enrollmentId: string;
+  period: string;
+  feeAmount: number;
+  lateCharge: number;
+  amount: number;
+  serviceCharge: number;
+}
+
+export interface OnlineCheckoutResponse {
+  id: string;
+  disciplineId: string;
+  provider: string;
+  status: string;
+  statusDetail: string | null;
+  currency: string;
+  feesTotal: number;
+  serviceCharge: number;
+  serviceChargeRate: number;
+  total: number;
+  pricedOn: string;
+  createdAt: string;
+  expiresAt: string;
+  redirectUrl: string | null;
+  paymentId: string | null;
+  resolvedAt: string | null;
+  lastSyncedAt: string | null;
+  items: OnlineCheckoutItemResponse[];
+}
+
+export interface OnlineNetEstimateResponse {
+  provider: string;
+  onlinePaymentAvailable: boolean;
+  amount: number;
+  serviceChargeRate: number;
+  serviceCharge: number;
+  payerTotal: number;
+  gatewayRate: number | null;
+  estimatedGatewayCost: number | null;
+  estimatedNet: number | null;
+}
+
+export interface OnlineSettlementResponse {
+  id: string;
+  disciplineId: string;
+  checkoutId: string;
+  paymentId: string;
+  provider: string;
+  externalReference: string;
+  providerPaymentId: string | null;
+  recipient: string | null;
+  approvedAt: string;
+  paidOn: string;
+  expectedGross: number;
+  expectedPlatformFee: number;
+  feesAmount: number;
+  currency: string;
+  status: string;
+  settledGross: number | null;
+  gatewayFee: number | null;
+  platformFee: number | null;
+  netAmount: number | null;
+  expectedReleaseAt: string | null;
+  settledAt: string | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+
 export interface PaymentAllocationResponse {
   feeId: string;
   enrollmentId: string;
@@ -544,6 +734,16 @@ export interface PaymentAllocationResponse {
   lateCharge: number;
   amount: number;
   currency: string;
+}
+
+export interface PaymentDiscrepancyResponse {
+  id: string;
+  kind: string;
+  providerPaymentId: string | null;
+  amount: number | null;
+  detail: string;
+  detectedAt: string;
+  status: string;
 }
 
 export interface PaymentResponse {
@@ -669,6 +869,8 @@ export interface PortalPaymentPreviewItemResponse {
   amount: number;
   lateCharge: number;
   totalDue: number;
+  serviceCharge: number;
+  onlineTotal: number;
 }
 
 export interface PortalPaymentPreviewRequest {
@@ -682,6 +884,10 @@ export interface PortalPaymentPreviewResponse {
   total: number;
   onlinePaymentAvailable: boolean;
   notice: string;
+  serviceChargeRate: number;
+  serviceCharge: number;
+  onlineTotal: number;
+  singleDiscipline: boolean;
 }
 
 export interface PortalPlayerResponse {
@@ -704,6 +910,87 @@ export interface ReactivateResponsibleRequest {
   enableRegularization: boolean;
 }
 
+export interface ReconciliationDifferenceResponse {
+  id: string;
+  clubId: string;
+  disciplineId: string;
+  provider: string;
+  kind: string;
+  checkoutId: string;
+  paymentId: string | null;
+  operationReference: string;
+  recipient: string | null;
+  expectedAmount: number;
+  settledAmount: number | null;
+  differenceAmount: number;
+  detail: string | null;
+  status: string;
+  detectedAt: string;
+  lastSeenAt: string;
+  clearedAt: string | null;
+  alertedAt: string | null;
+  reviewStartedBy: string | null;
+  reviewStartedAt: string | null;
+  resolutionTypeId: string | null;
+  resolutionTypeName: string | null;
+  resolutionTypeDescription: string | null;
+  resolutionReason: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  reopenedFromId: string | null;
+  reopenReason: string | null;
+  reopenedById: string | null;
+}
+
+export interface ReconciliationRunItemResponse {
+  checkoutId: string;
+  outcome: string;
+  detail: string | null;
+  checkedAt: string;
+}
+
+export interface ReconciliationRunResponse {
+  id: string;
+  disciplineId: string;
+  provider: string;
+  trigger: string;
+  scheduledFor: string | null;
+  mode: string;
+  from: string | null;
+  to: string | null;
+  operation: string | null;
+  requestedBy: string | null;
+  requestedRole: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  result: string;
+  processed: number;
+  settled: number;
+  pending: number;
+  missing: number;
+  reversed: number;
+  errors: number;
+  differencesCreated: number;
+  differencesUpdated: number;
+  errorSummary: string | null;
+}
+
+export interface ReconciliationSettingResponse {
+  intervalHours: number;
+  alertDays: number;
+  changedBy: string;
+  changedAt: string;
+  reason: string | null;
+}
+
+export interface ReconciliationSettingsStatusResponse {
+  current: ReconciliationSettingResponse;
+  history: ReconciliationSettingResponse[];
+  allowedIntervals: number[];
+  minAlertDays: number;
+  maxAlertDays: number;
+}
+
 export interface RecordSettlementPaymentRequest {
   method: string;
   paidOn: string;
@@ -717,6 +1004,10 @@ export interface RegisterExternalPaymentRequest {
   paidOn: string;
   amount: number;
   notes: string | null;
+}
+
+export interface ReopenDifferenceRequest {
+  reason: string | null;
 }
 
 export interface ReplaceBenefitRequest {
@@ -736,6 +1027,37 @@ export interface ResetPasswordRequest {
   newPassword: string;
 }
 
+export interface ResolutionTypeChangeResponse {
+  resolutionTypeId: string;
+  changedBy: string;
+  changedAt: string;
+  before: string | null;
+  after: string;
+}
+
+export interface ResolutionTypeResponse {
+  id: string;
+  name: string;
+  description: string;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface ResolveDifferenceRequest {
+  resolutionTypeId: string | null;
+  reason: string | null;
+}
+
+export interface ResolveIncidentRequest {
+  note: string | null;
+}
+
+export interface ResolveUncertainPaymentRequest {
+  justification: string | null;
+  operationReference: string | null;
+  evidenceIds: string[] | null;
+}
+
 export interface ReversePaymentRequest {
   reason: string;
 }
@@ -747,8 +1069,18 @@ export interface ReviewRegularizationItemRequest {
   expectedVersion: number;
 }
 
+export interface RevokeGatewayConnectionRequest {
+  reason: string | null;
+}
+
 export interface RevokeGuardianLinkRequest {
   reason: string;
+}
+
+export interface SaveResolutionTypeRequest {
+  name: string;
+  description: string;
+  isActive?: boolean;
 }
 
 export interface ScholarshipRuleResponse {
@@ -767,6 +1099,32 @@ export interface ScholarshipTypeResponse {
   version: number;
   currentRule: ScholarshipRuleResponse;
   history: ScholarshipRuleResponse[];
+}
+
+export interface SetEvidenceRetentionRequest {
+  years: number;
+  reason: string | null;
+}
+
+export interface SetGatewayCostRateRequest {
+  provider: string;
+  rate: number;
+  notes: string | null;
+}
+
+export interface SetGatewayProviderSettingRequest {
+  catalogEnabled: boolean;
+  globalBlock: string | null;
+  monitorIntervalMinutes: number;
+  failureThreshold: number;
+  reason: string | null;
+  uncertainAlertHours?: number | null;
+}
+
+export interface SetReconciliationSettingRequest {
+  intervalHours: number;
+  alertDays: number;
+  reason: string | null;
 }
 
 export interface SettlementResponse {
@@ -834,6 +1192,21 @@ export interface SportsImportRowResponse {
   excludedAt: string | null;
 }
 
+export interface StartGatewayConnectionResponse {
+  challengeId: string;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+  maskedEmail: string;
+}
+
+export interface StartReconciliationRunRequest {
+  mode: string;
+  from?: string | null;
+  to?: string | null;
+  operation?: string | null;
+  disciplineId?: string | null;
+}
+
 export interface SuspendResponsibleRequest {
   reason: string;
 }
@@ -855,6 +1228,46 @@ export interface SystemStatusResponse {
   service: string;
   status: string;
   persistence: string;
+}
+
+export interface UncertainPaymentItemResponse {
+  feeId: string;
+  period: string;
+  amount: number;
+}
+
+export interface UncertainPaymentResponse {
+  checkoutId: string;
+  clubId: string;
+  disciplineId: string;
+  provider: string;
+  status: string;
+  statusDetail: string | null;
+  externalReference: string;
+  providerReference: string | null;
+  providerPaymentId: string | null;
+  total: number;
+  currency: string;
+  createdAt: string;
+  uncertainSince: string | null;
+  uncertainAlertedAt: string | null;
+  items: UncertainPaymentItemResponse[];
+  evidence: FinancialEvidenceResponse[];
+  resolution: null | UncertainResolutionResponse;
+  discrepancies: PaymentDiscrepancyResponse[];
+}
+
+export interface UncertainResolutionResponse {
+  id: string;
+  operationReference: string;
+  justification: string;
+  evidenceIds: string[];
+  feeIds: string[];
+  providerStateAtResolution: string;
+  resolvedBy: string;
+  resolvedAt: string;
+  flaggedAt: string | null;
+  flagReason: string | null;
 }
 
 export interface UpdateBillingConfigurationRequest {
@@ -913,6 +1326,15 @@ export interface UpdateSportsCategoryStatusRequest {
 
 export interface UpdateSportsImportRowExclusionRequest {
   isExcluded: boolean;
+}
+
+export interface VerifyGatewayConnectionRequest {
+  challengeId: string;
+  code: string | null;
+}
+
+export interface VerifyGatewayConnectionResponse {
+  authorizationUrl: string;
 }
 
 export async function updateSportsCategory(categoryId: string, body: UpdateSportsCategoryRequest, baseUrl = '', init?: RequestInit): Promise<void> {
@@ -1065,6 +1487,24 @@ export async function reverseExternalPaymentAsSuperadministrator(clubId: string,
   const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/payments/${paymentId}/reverse`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ReverseExternalPaymentAsSuperadministrator failed with HTTP ${response.status}.`);
   return response.json() as Promise<PaymentResponse>;
+}
+
+export async function estimateOnlineNet(baseUrl = '', init?: RequestInit): Promise<OnlineNetEstimateResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/online-estimate`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`EstimateOnlineNet failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineNetEstimateResponse>;
+}
+
+export async function downloadEvidence(token: string, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/payments/evidence/downloads/${token}`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`DownloadEvidence failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function receiveGatewayNotification(provider: string, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/payments/webhooks/${provider}`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ReceiveGatewayNotification failed with HTTP ${response.status}.`);
+  return;
 }
 
 export async function getSystemStatus(baseUrl = '', init?: RequestInit): Promise<SystemStatusResponse> {
@@ -1493,10 +1933,268 @@ export async function reverseExternalPayment(paymentId: string, body: ReversePay
   return response.json() as Promise<PaymentResponse>;
 }
 
+export async function listGuardianPortalCheckouts(baseUrl = '', init?: RequestInit): Promise<OnlineCheckoutResponse[]> {
+  const response = await fetch(`${baseUrl}/api/portal/checkouts`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListGuardianPortalCheckouts failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineCheckoutResponse[]>;
+}
+
+export async function createGuardianPortalCheckout(body: CreatePortalCheckoutRequest, baseUrl = '', init?: RequestInit): Promise<OnlineCheckoutResponse> {
+  const response = await fetch(`${baseUrl}/api/portal/checkouts`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateGuardianPortalCheckout failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineCheckoutResponse>;
+}
+
+export async function getGuardianPortalCheckout(checkoutId: string, baseUrl = '', init?: RequestInit): Promise<OnlineCheckoutResponse> {
+  const response = await fetch(`${baseUrl}/api/portal/checkouts/${checkoutId}`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetGuardianPortalCheckout failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineCheckoutResponse>;
+}
+
+export async function listGatewayCostRates(baseUrl = '', init?: RequestInit): Promise<GatewayCostRateResponse[]> {
+  const response = await fetch(`${baseUrl}/api/payments/gateway-cost-rates`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListGatewayCostRates failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayCostRateResponse[]>;
+}
+
+export async function setGatewayCostRate(body: SetGatewayCostRateRequest, baseUrl = '', init?: RequestInit): Promise<GatewayCostRateResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/gateway-cost-rates`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`SetGatewayCostRate failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayCostRateResponse>;
+}
+
+export async function getGatewayConnection(baseUrl = '', init?: RequestInit): Promise<GatewayConnectionStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/connection`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetGatewayConnection failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayConnectionStatusResponse>;
+}
+
+export async function startGatewayConnection(baseUrl = '', init?: RequestInit): Promise<StartGatewayConnectionResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/connection/challenges`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`StartGatewayConnection failed with HTTP ${response.status}.`);
+  return response.json() as Promise<StartGatewayConnectionResponse>;
+}
+
+export async function verifyGatewayConnection(body: VerifyGatewayConnectionRequest, baseUrl = '', init?: RequestInit): Promise<VerifyGatewayConnectionResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/connection/verify`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`VerifyGatewayConnection failed with HTTP ${response.status}.`);
+  return response.json() as Promise<VerifyGatewayConnectionResponse>;
+}
+
+export async function completeGatewayConnection(baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/payments/connection/callback`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CompleteGatewayConnection failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function revokeGatewayConnection(body: RevokeGatewayConnectionRequest, baseUrl = '', init?: RequestInit): Promise<GatewayConnectionStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/connection/revoke`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RevokeGatewayConnection failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayConnectionStatusResponse>;
+}
+
+export async function getGatewayProvider(baseUrl = '', init?: RequestInit): Promise<GatewayProviderStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/providers/current`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetGatewayProvider failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayProviderStatusResponse>;
+}
+
+export async function setGatewayProvider(body: SetGatewayProviderSettingRequest, baseUrl = '', init?: RequestInit): Promise<GatewayProviderStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/providers/current`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`SetGatewayProvider failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayProviderStatusResponse>;
+}
+
+export async function listUncertainPayments(baseUrl = '', init?: RequestInit): Promise<UncertainPaymentResponse[]> {
+  const response = await fetch(`${baseUrl}/api/payments/uncertain`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListUncertainPayments failed with HTTP ${response.status}.`);
+  return response.json() as Promise<UncertainPaymentResponse[]>;
+}
+
+export async function uploadUncertainPaymentEvidence(checkoutId: string, baseUrl = '', init?: RequestInit): Promise<FinancialEvidenceResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/uncertain/${checkoutId}/evidence`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UploadUncertainPaymentEvidence failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FinancialEvidenceResponse>;
+}
+
+export async function createEvidenceAccess(evidenceId: string, baseUrl = '', init?: RequestInit): Promise<EvidenceAccessResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/uncertain/evidence/${evidenceId}/access`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateEvidenceAccess failed with HTTP ${response.status}.`);
+  return response.json() as Promise<EvidenceAccessResponse>;
+}
+
+export async function listAllUncertainPayments(baseUrl = '', init?: RequestInit): Promise<UncertainPaymentResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/uncertain-payments`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListAllUncertainPayments failed with HTTP ${response.status}.`);
+  return response.json() as Promise<UncertainPaymentResponse[]>;
+}
+
+export async function uploadUncertainPaymentEvidenceAsSuperadministrator(clubId: string, disciplineId: string, checkoutId: string, baseUrl = '', init?: RequestInit): Promise<FinancialEvidenceResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/uncertain-payments/${clubId}/${disciplineId}/${checkoutId}/evidence`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UploadUncertainPaymentEvidenceAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FinancialEvidenceResponse>;
+}
+
+export async function createEvidenceAccessAsSuperadministrator(clubId: string, disciplineId: string, evidenceId: string, baseUrl = '', init?: RequestInit): Promise<EvidenceAccessResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/uncertain-payments/${clubId}/${disciplineId}/evidence/${evidenceId}/access`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateEvidenceAccessAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<EvidenceAccessResponse>;
+}
+
+export async function resolveUncertainPaymentAsUnpaid(clubId: string, disciplineId: string, checkoutId: string, body: ResolveUncertainPaymentRequest, baseUrl = '', init?: RequestInit): Promise<UncertainPaymentResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/uncertain-payments/${clubId}/${disciplineId}/${checkoutId}/resolve`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ResolveUncertainPaymentAsUnpaid failed with HTTP ${response.status}.`);
+  return response.json() as Promise<UncertainPaymentResponse>;
+}
+
+export async function getEvidenceRetention(baseUrl = '', init?: RequestInit): Promise<EvidenceRetentionStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/evidence-retention`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetEvidenceRetention failed with HTTP ${response.status}.`);
+  return response.json() as Promise<EvidenceRetentionStatusResponse>;
+}
+
+export async function setEvidenceRetention(body: SetEvidenceRetentionRequest, baseUrl = '', init?: RequestInit): Promise<EvidenceRetentionStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/evidence-retention`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`SetEvidenceRetention failed with HTTP ${response.status}.`);
+  return response.json() as Promise<EvidenceRetentionStatusResponse>;
+}
+
 export async function getFinancialDashboard(baseUrl = '', init?: RequestInit): Promise<FinancialDashboardResponse> {
   const response = await fetch(`${baseUrl}/api/reporting/dashboard`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetFinancialDashboard failed with HTTP ${response.status}.`);
   return response.json() as Promise<FinancialDashboardResponse>;
+}
+
+export async function listSettlements(baseUrl = '', init?: RequestInit): Promise<OnlineSettlementResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/settlements`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListSettlements failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineSettlementResponse[]>;
+}
+
+export async function listReconciliationDifferences(baseUrl = '', init?: RequestInit): Promise<ReconciliationDifferenceResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/differences`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListReconciliationDifferences failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationDifferenceResponse[]>;
+}
+
+export async function listReconciliationRuns(baseUrl = '', init?: RequestInit): Promise<ReconciliationRunResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/runs`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListReconciliationRuns failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationRunResponse[]>;
+}
+
+export async function startReconciliationRun(body: StartReconciliationRunRequest, baseUrl = '', init?: RequestInit): Promise<ReconciliationRunResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/runs`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`StartReconciliationRun failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationRunResponse[]>;
+}
+
+export async function listReconciliationRunItems(runId: string, baseUrl = '', init?: RequestInit): Promise<ReconciliationRunItemResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/runs/${runId}/items`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListReconciliationRunItems failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationRunItemResponse[]>;
+}
+
+export async function listActiveResolutionTypes(baseUrl = '', init?: RequestInit): Promise<ResolutionTypeResponse[]> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/resolution-types`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListActiveResolutionTypes failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ResolutionTypeResponse[]>;
+}
+
+export async function startDifferenceReview(id: string, baseUrl = '', init?: RequestInit): Promise<ReconciliationDifferenceResponse> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/differences/${id}/review`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`StartDifferenceReview failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationDifferenceResponse>;
+}
+
+export async function resolveDifference(id: string, body: ResolveDifferenceRequest, baseUrl = '', init?: RequestInit): Promise<ReconciliationDifferenceResponse> {
+  const response = await fetch(`${baseUrl}/api/reconciliation/differences/${id}/resolve`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ResolveDifference failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationDifferenceResponse>;
+}
+
+export async function listClubSettlements(clubId: string, baseUrl = '', init?: RequestInit): Promise<OnlineSettlementResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/settlements`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListClubSettlements failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineSettlementResponse[]>;
+}
+
+export async function listClubReconciliationDifferences(clubId: string, baseUrl = '', init?: RequestInit): Promise<ReconciliationDifferenceResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/differences`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListClubReconciliationDifferences failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationDifferenceResponse[]>;
+}
+
+export async function listClubReconciliationRuns(clubId: string, baseUrl = '', init?: RequestInit): Promise<ReconciliationRunResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/runs`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListClubReconciliationRuns failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationRunResponse[]>;
+}
+
+export async function startReconciliationRunAsSuperadministrator(clubId: string, body: StartReconciliationRunRequest, baseUrl = '', init?: RequestInit): Promise<ReconciliationRunResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/runs`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`StartReconciliationRunAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationRunResponse[]>;
+}
+
+export async function reopenDifference(clubId: string, id: string, body: ReopenDifferenceRequest, baseUrl = '', init?: RequestInit): Promise<ReconciliationDifferenceResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/differences/${id}/reopen`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ReopenDifference failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationDifferenceResponse>;
+}
+
+export async function listResolutionTypes(baseUrl = '', init?: RequestInit): Promise<ResolutionTypeResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/resolution-types`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListResolutionTypes failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ResolutionTypeResponse[]>;
+}
+
+export async function createResolutionType(body: SaveResolutionTypeRequest, baseUrl = '', init?: RequestInit): Promise<ResolutionTypeResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/resolution-types`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateResolutionType failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ResolutionTypeResponse>;
+}
+
+export async function listResolutionTypeChanges(baseUrl = '', init?: RequestInit): Promise<ResolutionTypeChangeResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/resolution-types/changes`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListResolutionTypeChanges failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ResolutionTypeChangeResponse[]>;
+}
+
+export async function updateResolutionType(id: string, body: SaveResolutionTypeRequest, baseUrl = '', init?: RequestInit): Promise<ResolutionTypeResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/resolution-types/${id}`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateResolutionType failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ResolutionTypeResponse>;
+}
+
+export async function getReconciliationSettings(baseUrl = '', init?: RequestInit): Promise<ReconciliationSettingsStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/settings`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetReconciliationSettings failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationSettingsStatusResponse>;
+}
+
+export async function setReconciliationSettings(body: SetReconciliationSettingRequest, baseUrl = '', init?: RequestInit): Promise<ReconciliationSettingsStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/settings`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`SetReconciliationSettings failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ReconciliationSettingsStatusResponse>;
+}
+
+export async function resolveIncident(clubId: string, incidentId: string, body: ResolveIncidentRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/admin/reconciliation/${clubId}/incidents/${incidentId}/resolve`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ResolveIncident failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function listInternalNotifications(baseUrl = '', init?: RequestInit): Promise<InternalNotificationResponse[]> {
+  const response = await fetch(`${baseUrl}/api/notifications/internal`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListInternalNotifications failed with HTTP ${response.status}.`);
+  return response.json() as Promise<InternalNotificationResponse[]>;
+}
+
+export async function markInternalNotificationRead(id: string, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/notifications/internal/${id}/read`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`MarkInternalNotificationRead failed with HTTP ${response.status}.`);
+  return;
 }
 
 export async function listGuardianLinks(baseUrl = '', init?: RequestInit): Promise<GuardianLinkResponse[]> {

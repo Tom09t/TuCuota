@@ -135,7 +135,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         // AC-004-01..03: selección y detalle previo sin pagar; una cuota ajena no se distingue de una inexistente.
         var selected = view.Players.Where(x => x.PlayerName == "Sofía Pérez").SelectMany(x => x.Fees).Select(x => x.FeeId).ToList();
         var preview = await PostAsync<PortalPaymentPreviewResponse>(guardian, "/api/portal/payment-preview", new PortalPaymentPreviewRequest(selected), HttpStatusCode.OK, portal: true);
-        Assert.Equal(2, preview.Items.Count); Assert.Equal(24000m, preview.Total); Assert.False(preview.OnlinePaymentAvailable);
+        Assert.Equal(2, preview.Items.Count); Assert.Equal(24000m, preview.Total); Assert.True(preview.OnlinePaymentAvailable); Assert.False(preview.SingleDiscipline);
         var foreignFee = (await futsalAdmin.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", ct))!.Single(x => x.EnrollmentId == otherFutsal.EnrollmentId);
         await SendAsync(guardian, HttpMethod.Post, "/api/portal/payment-preview", new PortalPaymentPreviewRequest([foreignFee.Id]), HttpStatusCode.UnprocessableEntity, portal: true);
 
@@ -279,7 +279,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         Assert.Equal("guardian.access-code", access.Type); Assert.Contains(access.Code!, access.Body, StringComparison.Ordinal);
         await PostAsync<PortalMeResponse>(guardian, "/api/portal/access/verify", new PortalVerifyRequest("club-avisos", challenge.ChallengeId, access.Code!), HttpStatusCode.OK);
         var preferences = (await guardian.GetFromJsonAsync<List<PortalNotificationPreferenceResponse>>("/api/portal/notification-preferences", ct))!;
-        Assert.Equal(2, preferences.Count); Assert.True(preferences.Single(x => x.Type == "guardian.access-code").Critical);
+        Assert.Equal(3, preferences.Count); Assert.False(preferences.Single(x => x.Type == "payment.online.approved").Critical); Assert.True(preferences.Single(x => x.Type == "guardian.access-code").Critical);
         await SendAsync(guardian, HttpMethod.Put, "/api/portal/notification-preferences", new UpdatePortalNotificationPreferenceRequest("guardian.access-code", false), HttpStatusCode.UnprocessableEntity, portal: true);
 
         // Pago externo registrado: informativo, sólo a correos verificados (Beto nunca verificó el suyo).
