@@ -70,6 +70,20 @@ else
     builder.Services.AddSingleton<IEmailDelivery, UnconfiguredEmailDelivery>();
 builder.Services.AddSingleton<GuardianNotifier>();
 builder.Services.AddSingleton<TuCuota.Api.Payments.ExternalPaymentNotifications>();
+// R6.1: la pasarela se registra sólo si está configurada. Sin pasarela, el pago online queda deshabilitado (DEC-170).
+// El simulador es el valor por defecto en Desarrollo; Mercado Pago (E1) se agrega en R6.4.
+builder.Services.Configure<TuCuota.Api.Payments.OnlineCheckoutOptions>(builder.Configuration.GetSection("TuCuota:Payments"));
+var gatewayProvider = builder.Configuration["TuCuota:Payments:Gateway"] ?? (builder.Environment.IsDevelopment() ? "Simulator" : null);
+if (string.Equals(gatewayProvider, TuCuota.Modules.Payments.Domain.GatewayProviders.Simulator, StringComparison.Ordinal))
+{
+    builder.Services.AddSingleton<TuCuota.Modules.Payments.Gateway.SimulatedPaymentGateway>();
+    builder.Services.AddSingleton<TuCuota.Modules.Payments.Gateway.IPaymentGateway>(sp => sp.GetRequiredService<TuCuota.Modules.Payments.Gateway.SimulatedPaymentGateway>());
+    builder.Services.AddScoped<TuCuota.Api.Payments.OnlineCheckoutService>();
+}
+else if (!string.IsNullOrWhiteSpace(gatewayProvider) && !string.Equals(gatewayProvider, "None", StringComparison.Ordinal))
+{
+    throw new InvalidOperationException($"Payment gateway '{gatewayProvider}' is not implemented yet.");
+}
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
@@ -188,6 +202,7 @@ app.MapCommercialEndpoints();
 app.MapSettlementEndpoints();
 app.MapRegularizationEndpoints();
 app.MapPaymentEndpoints();
+app.MapOnlineCheckoutEndpoints();
 app.MapReportingEndpoints();
 app.MapGuardianLinkEndpoints();
 app.MapGuardianPortalEndpoints();

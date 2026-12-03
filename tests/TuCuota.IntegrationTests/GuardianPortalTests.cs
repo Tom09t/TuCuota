@@ -135,7 +135,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         // AC-004-01..03: selección y detalle previo sin pagar; una cuota ajena no se distingue de una inexistente.
         var selected = view.Players.Where(x => x.PlayerName == "Sofía Pérez").SelectMany(x => x.Fees).Select(x => x.FeeId).ToList();
         var preview = await PostAsync<PortalPaymentPreviewResponse>(guardian, "/api/portal/payment-preview", new PortalPaymentPreviewRequest(selected), HttpStatusCode.OK, portal: true);
-        Assert.Equal(2, preview.Items.Count); Assert.Equal(24000m, preview.Total); Assert.False(preview.OnlinePaymentAvailable);
+        Assert.Equal(2, preview.Items.Count); Assert.Equal(24000m, preview.Total); Assert.True(preview.OnlinePaymentAvailable); Assert.False(preview.SingleDiscipline);
         var foreignFee = (await futsalAdmin.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", ct))!.Single(x => x.EnrollmentId == otherFutsal.EnrollmentId);
         await SendAsync(guardian, HttpMethod.Post, "/api/portal/payment-preview", new PortalPaymentPreviewRequest([foreignFee.Id]), HttpStatusCode.UnprocessableEntity, portal: true);
 

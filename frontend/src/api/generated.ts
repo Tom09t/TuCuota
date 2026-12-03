@@ -256,6 +256,10 @@ export interface CreatePlayerEnrollmentRequest {
   guardianName?: string | null;
 }
 
+export interface CreatePortalCheckoutRequest {
+  feeIds: string[];
+}
+
 export interface CreateScholarshipTypeRequest {
   name: string;
   kind: string;
@@ -446,6 +450,15 @@ export interface FinancialDashboardResponse {
   disciplines: DisciplineDashboardResponse[];
 }
 
+export interface GatewayCostRateResponse {
+  id: string;
+  provider: string;
+  rate: number;
+  effectiveFrom: string;
+  setBy: string;
+  notes: string | null;
+}
+
 export interface GuardianLinkResponse {
   id: string;
   disciplineId: string;
@@ -534,6 +547,49 @@ export interface OccasionalParticipationResponse {
   categoryName: string;
   participationDate: string;
   createdAt: string;
+}
+
+export interface OnlineCheckoutItemResponse {
+  feeId: string;
+  enrollmentId: string;
+  period: string;
+  feeAmount: number;
+  lateCharge: number;
+  amount: number;
+  serviceCharge: number;
+}
+
+export interface OnlineCheckoutResponse {
+  id: string;
+  disciplineId: string;
+  provider: string;
+  status: string;
+  statusDetail: string | null;
+  currency: string;
+  feesTotal: number;
+  serviceCharge: number;
+  serviceChargeRate: number;
+  total: number;
+  pricedOn: string;
+  createdAt: string;
+  expiresAt: string;
+  redirectUrl: string | null;
+  paymentId: string | null;
+  resolvedAt: string | null;
+  lastSyncedAt: string | null;
+  items: OnlineCheckoutItemResponse[];
+}
+
+export interface OnlineNetEstimateResponse {
+  provider: string;
+  onlinePaymentAvailable: boolean;
+  amount: number;
+  serviceChargeRate: number;
+  serviceCharge: number;
+  payerTotal: number;
+  gatewayRate: number | null;
+  estimatedGatewayCost: number | null;
+  estimatedNet: number | null;
 }
 
 export interface PaymentAllocationResponse {
@@ -669,6 +725,8 @@ export interface PortalPaymentPreviewItemResponse {
   amount: number;
   lateCharge: number;
   totalDue: number;
+  serviceCharge: number;
+  onlineTotal: number;
 }
 
 export interface PortalPaymentPreviewRequest {
@@ -682,6 +740,10 @@ export interface PortalPaymentPreviewResponse {
   total: number;
   onlinePaymentAvailable: boolean;
   notice: string;
+  serviceChargeRate: number;
+  serviceCharge: number;
+  onlineTotal: number;
+  singleDiscipline: boolean;
 }
 
 export interface PortalPlayerResponse {
@@ -767,6 +829,12 @@ export interface ScholarshipTypeResponse {
   version: number;
   currentRule: ScholarshipRuleResponse;
   history: ScholarshipRuleResponse[];
+}
+
+export interface SetGatewayCostRateRequest {
+  provider: string;
+  rate: number;
+  notes: string | null;
 }
 
 export interface SettlementResponse {
@@ -1065,6 +1133,12 @@ export async function reverseExternalPaymentAsSuperadministrator(clubId: string,
   const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/payments/${paymentId}/reverse`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ReverseExternalPaymentAsSuperadministrator failed with HTTP ${response.status}.`);
   return response.json() as Promise<PaymentResponse>;
+}
+
+export async function estimateOnlineNet(baseUrl = '', init?: RequestInit): Promise<OnlineNetEstimateResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/online-estimate`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`EstimateOnlineNet failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineNetEstimateResponse>;
 }
 
 export async function getSystemStatus(baseUrl = '', init?: RequestInit): Promise<SystemStatusResponse> {
@@ -1491,6 +1565,36 @@ export async function reverseExternalPayment(paymentId: string, body: ReversePay
   const response = await fetch(`${baseUrl}/api/payments/${paymentId}/reverse`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ReverseExternalPayment failed with HTTP ${response.status}.`);
   return response.json() as Promise<PaymentResponse>;
+}
+
+export async function listGuardianPortalCheckouts(baseUrl = '', init?: RequestInit): Promise<OnlineCheckoutResponse[]> {
+  const response = await fetch(`${baseUrl}/api/portal/checkouts`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListGuardianPortalCheckouts failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineCheckoutResponse[]>;
+}
+
+export async function createGuardianPortalCheckout(body: CreatePortalCheckoutRequest, baseUrl = '', init?: RequestInit): Promise<OnlineCheckoutResponse> {
+  const response = await fetch(`${baseUrl}/api/portal/checkouts`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateGuardianPortalCheckout failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineCheckoutResponse>;
+}
+
+export async function getGuardianPortalCheckout(checkoutId: string, baseUrl = '', init?: RequestInit): Promise<OnlineCheckoutResponse> {
+  const response = await fetch(`${baseUrl}/api/portal/checkouts/${checkoutId}`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetGuardianPortalCheckout failed with HTTP ${response.status}.`);
+  return response.json() as Promise<OnlineCheckoutResponse>;
+}
+
+export async function listGatewayCostRates(baseUrl = '', init?: RequestInit): Promise<GatewayCostRateResponse[]> {
+  const response = await fetch(`${baseUrl}/api/payments/gateway-cost-rates`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListGatewayCostRates failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayCostRateResponse[]>;
+}
+
+export async function setGatewayCostRate(body: SetGatewayCostRateRequest, baseUrl = '', init?: RequestInit): Promise<GatewayCostRateResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/gateway-cost-rates`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`SetGatewayCostRate failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayCostRateResponse>;
 }
 
 export async function getFinancialDashboard(baseUrl = '', init?: RequestInit): Promise<FinancialDashboardResponse> {

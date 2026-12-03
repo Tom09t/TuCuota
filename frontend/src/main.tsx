@@ -9,6 +9,8 @@ import { FeeAmountDueResponse, FinancialDashboardResponse, listPayments, registe
 import type { DashboardTotalsResponse } from './api/generated';
 import { createGuardianLink, endGuardianPortalSession, listGuardianNotificationPreferences, updateGuardianNotificationPreference, getGuardianPortalAntiforgeryToken, getGuardianPortalSession, listGuardianLinks, listGuardianPortalFees, previewGuardianPortalPayment, requestGuardianPortalCode, revokeGuardianLink, startGuardianPortalAccess, verifyGuardianPortalCode } from './api/generated';
 import type { PortalAccessStartResponse, PortalCodeResponse, PortalPaymentPreviewResponse } from './api/generated';
+import { createGuardianPortalCheckout, getGuardianPortalCheckout, listGuardianPortalCheckouts } from './api/generated';
+import type { OnlineCheckoutResponse, OnlineNetEstimateResponse } from './api/generated';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -65,17 +67,33 @@ function BillingFoundation({ canWrite }: { canWrite: boolean }) {
   const runs = useQuery({ queryKey: ['fee-generation-runs'], queryFn: () => listFeeGenerationRuns('', credentials) });
   useEffect(() => { if (configuration.data) { setGenerationDay(configuration.data.generationDay); setDueDay(configuration.data.dueDay); } }, [configuration.data]);
   const saveConfiguration = useMutation({ mutationFn: async () => updateBillingConfiguration({ generationDay, dueDay, expectedVersion: configuration.data?.version ?? 0 }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['billing-configuration'] }) });
+  const estimate = useQuery({ queryKey: ['online-estimate', amount], enabled: canWrite && Number(amount) > 0, queryFn: async (): Promise<OnlineNetEstimateResponse> => {
+    const response = await fetch(`/api/payments/online-estimate?amount=${encodeURIComponent(amount)}`, { ...credentials, headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new Error(`EstimateOnlineNet failed with HTTP ${response.status}.`);
+    return response.json();
+  } });
   const savePrice = useMutation({ mutationFn: async () => updateCategoryPrice(categoryId, { amount: Number(amount) }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setAmount(''); queryClient.invalidateQueries({ queryKey: ['category-prices'] }); } });
   const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
   return <section aria-labelledby="billing-title"><h2 id="billing-title">Cuotas</h2><p>Obligaciones en ARS generadas automáticamente; no se realizan cobros.</p>
     {canWrite && <><h3>Calendario de la disciplina</h3><form onSubmit={submit(() => saveConfiguration.mutate())}><label>Día de generación<input type="number" min={1} max={31} required value={generationDay} onChange={event => setGenerationDay(Number(event.target.value))} /></label><label>Día de vencimiento<input type="number" min={generationDay} max={31} required value={dueDay} onChange={event => setDueDay(Number(event.target.value))} /></label><button disabled={saveConfiguration.isPending}>Guardar calendario</button></form><p className="hint">El vencimiento no puede ser anterior a la generación. Si el día no existe, se usa el último día del mes. Zona: America/Argentina/Buenos_Aires.</p>
-      <h3>Importe por categoría</h3><form onSubmit={submit(() => savePrice.mutate())}><label>Categoría<select required value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Seleccionar</option>{categories.data?.filter(item => item.isActive).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Importe ARS<input type="number" min={0} step="0.01" required value={amount} onChange={event => setAmount(event.target.value)} /></label><button disabled={savePrice.isPending}>Programar importe</button></form><p className="hint">El primer importe rige en el mes actual; los cambios posteriores, desde el mes siguiente.</p></>}
+      <h3>Importe por categoría</h3><form onSubmit={submit(() => savePrice.mutate())}><label>Categoría<select required value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Seleccionar</option>{categories.data?.filter(item => item.isActive).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Importe ARS<input type="number" min={0} step="0.01" required value={amount} onChange={event => setAmount(event.target.value)} /></label><button disabled={savePrice.isPending}>Programar importe</button></form>{estimate.data && <NetEstimate estimate={estimate.data} />}<p className="hint">El primer importe rige en el mes actual; los cambios posteriores, desde el mes siguiente.</p></>}
     {(saveConfiguration.isError || savePrice.isError) && <p role="alert">No fue posible guardar. Actualizá la vista y verificá el ámbito y la versión.</p>}
     <h3>Versiones de importes</h3><ul>{prices.data?.map(item => <li key={item.id}><strong>{item.amount.toLocaleString('es-AR')} {item.currency}</strong><span>Categoría {item.categoryId} · desde {item.effectiveFrom}</span></li>)}</ul>
     <h3>Cuotas generadas</h3><ul>{fees.data?.map(item => <li key={item.id}><strong>{item.amount.toLocaleString('es-AR')} {item.currency}</strong><span>Período {item.period} · vence {item.dueDate} · {item.status}</span></li>)}</ul>
     <h3>Ejecuciones automáticas</h3><ul>{runs.data?.map(item => <li key={item.id}><strong>{item.period} · {item.status}</strong><span>{item.generatedCount} cuotas{item.errorCode ? ` · error: ${item.errorCode}` : ''}</span></li>)}</ul>
     {(prices.isError || fees.isError || runs.isError) && <p role="alert">No fue posible consultar la información de cuotas.</p>}
   </section>;
+}
+
+/** E2: el responsable paga el importe más 5% de servicio; la disciplina absorbe el costo estimado de la pasarela. */
+function NetEstimate({ estimate }: { estimate: OnlineNetEstimateResponse }) {
+  return <div className="estimate" aria-live="polite"><h4>Si se paga online</h4><table><tbody>
+    <tr><td>Importe de la cuota</td><td>{money(estimate.amount)}</td></tr>
+    <tr><td>Cargo de servicio ({Math.round(estimate.serviceChargeRate * 100)}%, lo paga el responsable)</td><td>{money(estimate.serviceCharge)}</td></tr>
+    <tr><td>Total que paga el responsable</td><td>{money(estimate.payerTotal)}</td></tr>
+    <tr><td>Costo estimado de la pasarela{estimate.gatewayRate != null ? ` (${(estimate.gatewayRate * 100).toLocaleString('es-AR', { maximumFractionDigits: 2 })}% del total)` : ''}</td><td>{estimate.estimatedGatewayCost != null ? `− ${money(estimate.estimatedGatewayCost)}` : 'Sin tasa configurada'}</td></tr>
+    <tr><td><strong>Neto estimado para la disciplina</strong></td><td><strong>{estimate.estimatedNet != null ? money(estimate.estimatedNet) : '—'}</strong></td></tr>
+  </tbody></table><p className="hint">Estimación: el costo real lo informa la pasarela en cada pago. Los pagos en el club no tienen cargo de servicio.</p></div>;
 }
 
 function currentMonth() { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`; }
@@ -352,18 +370,66 @@ async function portalCsrfHeaders(authenticated: boolean) {
   return { [token.headerName]: token.token };
 }
 const statusLabels: Record<string, string> = { Pending: 'Pendiente', Overdue: 'Vencida', Paid: 'Pagada' };
+const checkoutLabels: Record<string, string> = { Created: 'Iniciando', Pending: 'En curso', Approved: 'Aprobado', Rejected: 'Rechazado', Expired: 'Vencido', Cancelled: 'Cancelado', Failed: 'No iniciado', Uncertain: 'En revisión' };
+const checkoutMessages: Record<string, string> = {
+  Pending: 'Estamos esperando la confirmación de la pasarela. Cerrar esta página no cancela el pago.',
+  Approved: 'Pago aprobado. Las cuotas quedaron pagadas.',
+  Rejected: 'La pasarela rechazó el pago. Las cuotas siguen pendientes y podés intentar de nuevo.',
+  Expired: 'El pago venció sin completarse. Las cuotas siguen pendientes.',
+  Cancelled: 'El pago se canceló. Las cuotas siguen pendientes.',
+  Failed: 'No fue posible iniciar el pago. Las cuotas siguen pendientes.',
+  Uncertain: 'No pudimos confirmar el resultado. Las cuotas quedan reservadas mientras el club lo revisa.',
+};
+
+/** Contrato del simulador: sólo existe en Desarrollo, por eso no forma parte del OpenAPI publicado. */
+type SimulatedCheckoutResponse = { providerReference: string; status: string; currency: string; total: number; marketplaceFee: number; expiresAt: string; returnUrl: string; items: { title: string; amount: number }[] };
+
+/** R6.1 — Página de la pasarela simulada (sólo Desarrollo): reemplaza a Checkout Pro hasta R6.4. */
+function GatewaySimulator() {
+  const reference = location.pathname.split('/')[2] ?? '';
+  const session = useQuery({ queryKey: ['gateway-simulator', reference], queryFn: async (): Promise<SimulatedCheckoutResponse> => {
+    const response = await fetch(`/api/dev/gateway-simulator/${encodeURIComponent(reference)}`, { ...portalCredentials, headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new Error(`Simulator failed with HTTP ${response.status}.`);
+    return response.json();
+  } });
+  const resolve = useMutation({ mutationFn: async (outcome: string) => {
+    const response = await fetch(`/api/dev/gateway-simulator/${encodeURIComponent(reference)}`, { ...portalCredentials, method: 'POST', body: JSON.stringify({ outcome, paidAmount: null }), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...await portalCsrfHeaders(false) } });
+    if (!response.ok) throw new Error(`Simulator failed with HTTP ${response.status}.`);
+    return response.json() as Promise<SimulatedCheckoutResponse>;
+  }, onSuccess: data => location.assign(data.returnUrl) });
+  return <main><header><p className="eyebrow">Pasarela simulada · sin dinero real</p><h1>Confirmá el pago</h1><p>Esta página reemplaza a Mercado Pago en Desarrollo.</p></header>
+    <section aria-labelledby="simulator-title"><h2 id="simulator-title">Detalle</h2>
+      {session.isError && <p role="alert">La sesión de pago no existe o venció.</p>}
+      {session.data && <><ul>{session.data.items.map((item, index) => <li key={index}><span>{item.title}</span><strong>{money(item.amount)}</strong></li>)}</ul>
+        <p><strong>Total: {money(session.data.total)}</strong> · comisión de la plataforma {money(session.data.marketplaceFee)} · vence {new Date(session.data.expiresAt).toLocaleTimeString('es-AR')}</p>
+        {session.data.status === 'Open' ? <div><button disabled={resolve.isPending} onClick={() => resolve.mutate('approve')}>Aprobar pago</button>
+          <button className="secondary" disabled={resolve.isPending} onClick={() => resolve.mutate('reject')}>Rechazar</button>
+          <button className="secondary" disabled={resolve.isPending} onClick={() => resolve.mutate('cancel')}>Cancelar</button></div>
+          : <p>Estado: {session.data.status}. <a href={session.data.returnUrl}>Volver al portal</a></p>}
+        {resolve.isError && <p role="alert">La sesión ya no admite cambios.</p>}</>}
+    </section></main>;
+}
 
 function GuardianPortal() {
   const initialSlug = location.pathname.split('/')[2] ?? '';
   const [clubSlug, setClubSlug] = useState(initialSlug); const [dni, setDni] = useState(''); const [code, setCode] = useState('');
   const [destinations, setDestinations] = useState<PortalAccessStartResponse | null>(null); const [challenge, setChallenge] = useState<PortalCodeResponse | null>(null);
   const [selected, setSelected] = useState<string[]>([]); const [preview, setPreview] = useState<PortalPaymentPreviewResponse | null>(null);
+  const [checkoutKey, setCheckoutKey] = useState(() => crypto.randomUUID());
+  const [returnedCheckout] = useState(() => new URLSearchParams(location.search).get('checkout'));
   const me = useQuery({ queryKey: ['portal-me'], queryFn: () => getGuardianPortalSession('', portalCredentials) });
   const fees = useQuery({ queryKey: ['portal-fees'], queryFn: () => listGuardianPortalFees('', portalCredentials), enabled: me.isSuccess });
   const start = useMutation({ mutationFn: async () => startGuardianPortalAccess({ clubSlug, dni }, '', { ...portalCredentials, headers: await portalCsrfHeaders(false) }), onSuccess: data => { setDestinations(data); setChallenge(null); } });
   const sendCode = useMutation({ mutationFn: async (destinationId: string) => requestGuardianPortalCode({ clubSlug, dni, destinationId }, '', { ...portalCredentials, headers: await portalCsrfHeaders(false) }), onSuccess: setChallenge });
   const verify = useMutation({ mutationFn: async () => verifyGuardianPortalCode({ clubSlug, challengeId: challenge!.challengeId, code }, '', { ...portalCredentials, headers: await portalCsrfHeaders(false) }), onSuccess: () => { setCode(''); setDestinations(null); setChallenge(null); queryClient.invalidateQueries({ queryKey: ['portal-me'] }); } });
-  const previewPayment = useMutation({ mutationFn: async () => previewGuardianPortalPayment({ feeIds: selected }, '', { ...portalCredentials, headers: await portalCsrfHeaders(true) }), onSuccess: setPreview });
+  const previewPayment = useMutation({ mutationFn: async () => previewGuardianPortalPayment({ feeIds: selected }, '', { ...portalCredentials, headers: await portalCsrfHeaders(true) }), onSuccess: data => { setPreview(data); setCheckoutKey(crypto.randomUUID()); } });
+  const payOnline = useMutation({ mutationFn: async () => createGuardianPortalCheckout({ feeIds: selected }, '', { ...portalCredentials, headers: { ...await portalCsrfHeaders(true), 'Idempotency-Key': checkoutKey } }),
+    onSuccess: checkout => { if (checkout.status === 'Pending' && checkout.redirectUrl) location.assign(checkout.redirectUrl); } });
+  const checkout = useQuery({ queryKey: ['portal-checkout', returnedCheckout], enabled: me.isSuccess && !!returnedCheckout,
+    queryFn: () => getGuardianPortalCheckout(returnedCheckout!, '', portalCredentials),
+    refetchInterval: query => query.state.data?.status === 'Pending' ? 5000 : false });
+  useEffect(() => { if (checkout.data && checkout.data.status !== 'Pending') { queryClient.invalidateQueries({ queryKey: ['portal-fees'] }); queryClient.invalidateQueries({ queryKey: ['portal-checkouts'] }); } }, [checkout.data]);
+  const checkouts = useQuery({ queryKey: ['portal-checkouts'], queryFn: () => listGuardianPortalCheckouts('', portalCredentials), enabled: me.isSuccess });
   const preferences = useQuery({ queryKey: ['portal-preferences'], queryFn: () => listGuardianNotificationPreferences('', portalCredentials), enabled: me.isSuccess });
   const savePreference = useMutation({ mutationFn: async ({ type, enabled }: { type: string; enabled: boolean }) => updateGuardianNotificationPreference({ type, enabled }, '', { ...portalCredentials, headers: await portalCsrfHeaders(true) }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['portal-preferences'] }) });
   const logout = useMutation({ mutationFn: async () => endGuardianPortalSession('', { ...portalCredentials, headers: await portalCsrfHeaders(true) }), onSuccess: () => { queryClient.clear(); location.reload(); } });
@@ -396,8 +462,16 @@ function GuardianPortal() {
       {previewPayment.isError && <p role="alert">Alguna cuota elegida ya no está disponible. Actualizá la página.</p>}
       {preview && <div><h3>Detalle previo</h3><table><thead><tr><th>Jugador</th><th>Disciplina</th><th>Período</th><th>Cuota</th><th>Recargo</th><th>Total</th></tr></thead>
         <tbody>{preview.items.map(item => <tr key={item.feeId}><td>{item.playerName}</td><td>{item.disciplineName}</td><td>{item.period.slice(0, 7)}</td><td>{money(item.amount)}</td><td>{money(item.lateCharge)}</td><td>{money(item.totalDue)}</td></tr>)}</tbody></table>
-        <p><strong>Total: {money(preview.total)}</strong></p><p role="status">{preview.notice}</p></div>}
+        <p><strong>Total: {money(preview.total)}</strong></p><p role="status">{preview.notice}</p>
+        {preview.onlinePaymentAvailable && preview.singleDiscipline && <div><p>Pago online: {money(preview.total)} + cargo de servicio {money(preview.serviceCharge)} = <strong>{money(preview.onlineTotal)}</strong></p>
+          <button disabled={payOnline.isPending} onClick={() => payOnline.mutate()}>Pagar online {money(preview.onlineTotal)}</button>
+          {payOnline.isError && <p role="alert">No fue posible iniciar el pago. Puede que alguna cuota ya tenga un pago en curso o que la pasarela no responda; probá de nuevo en unos minutos.</p>}</div>}</div>}
     </section>}
+    {checkout.data && <section aria-labelledby="portal-checkout-title" role="status"><h2 id="portal-checkout-title">Tu pago online</h2>
+      <p>{checkoutMessages[checkout.data.status] ?? checkout.data.status} · {money(checkout.data.total)}</p>
+      {checkout.data.status === 'Pending' && checkout.data.redirectUrl && <a href={checkout.data.redirectUrl}>Volver a la pasarela de pago</a>}</section>}
+    {checkouts.data && checkouts.data.length > 0 && <section aria-labelledby="portal-checkouts-title"><h2 id="portal-checkouts-title">Pagos online recientes</h2>
+      <ul>{checkouts.data.map((item: OnlineCheckoutResponse) => <li key={item.id}><span>{new Date(item.createdAt).toLocaleString('es-AR')} · {item.items.length} cuota(s) · {money(item.total)}</span><strong>{checkoutLabels[item.status] ?? item.status}</strong></li>)}</ul></section>}
     {preferences.data && <section aria-labelledby="portal-preferences-title"><h2 id="portal-preferences-title">Avisos por correo</h2>
       <ul>{preferences.data.map(item => <li key={item.type}><label><input type="checkbox" checked={item.enabled} disabled={item.critical || savePreference.isPending} onChange={event => savePreference.mutate({ type: item.type, enabled: event.target.checked })} />{item.label}</label>{item.critical && <span className="hint">Obligatorio para ingresar</span>}</li>)}</ul>
       {savePreference.isError && <p role="alert">No fue posible guardar la preferencia.</p>}</section>}
@@ -482,4 +556,4 @@ function App() {
         : <section aria-labelledby="discipline-scope-title"><h2 id="discipline-scope-title">Ámbito de disciplina</h2>{currentDiscipline.data && <p><strong>{currentDiscipline.data.name}</strong> · /{currentDiscipline.data.slug}</p>}<h3>Agregar administrador</h3><form onSubmit={submit(() => addDisciplineAdministrator.mutate())}><label>Correo<input type="email" required value={disciplineAdminEmail} onChange={event => setDisciplineAdminEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={disciplineAdminPassword} onChange={event => setDisciplineAdminPassword(event.target.value)} /></label><button disabled={addDisciplineAdministrator.isPending}>Agregar administrador</button></form><h3>Administradores</h3><label>Motivo para la baja<input minLength={3} maxLength={500} value={disciplineAdminReason} onChange={event => setDisciplineAdminReason(event.target.value)} /></label><ul>{disciplineAdministrators.data?.map(item => <li key={item.id}><div><strong>{item.email}</strong><span>{item.isActive ? 'Activo' : 'Inactivo'}</span></div>{item.isActive && <button className="danger" disabled={deactivateDisciplineAdministrator.isPending || disciplineAdminReason.length < 3} onClick={() => deactivateDisciplineAdministrator.mutate(item.id)}>Desactivar</button>}</li>)}</ul>{deactivateDisciplineAdministrator.isError && <p role="alert">No se puede desactivar al último administrador activo.</p>}{addDisciplineAdministrator.isError && <p role="alert">No fue posible agregar el administrador.</p>}{(currentDiscipline.isError || disciplineAdministrators.isError) && <p role="alert">No fue posible consultar el ámbito asignado.</p>}</section>}
     </>}<p className="scope">Sin datos reales, Producción ni operaciones financieras.</p></main>;
 }
-createRoot(document.getElementById('root')!).render(<StrictMode><QueryClientProvider client={queryClient}>{location.pathname.startsWith('/portal') ? <GuardianPortal /> : <App />}</QueryClientProvider></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode><QueryClientProvider client={queryClient}>{location.pathname.startsWith('/portal') ? <GuardianPortal /> : location.pathname.startsWith('/simulador-pago/') ? <GatewaySimulator /> : <App />}</QueryClientProvider></StrictMode>);

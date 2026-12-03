@@ -1,0 +1,143 @@
+namespace TuCuota.Modules.Payments.Domain;
+
+public static class GatewayProviders
+{
+    /// <summary>Simulador determinístico del puerto de pasarela, sólo para desarrollo y pruebas (R6.1).</summary>
+    public const string Simulator = "Simulator";
+    public const string MercadoPago = "MercadoPago";
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { Simulator, MercadoPago };
+}
+
+/// <summary>
+/// Estados de un checkout online (SPEC-004, SPEC-019). Sólo <see cref="Approved"/> cancela cuotas; ningún tiempo interno equivale a
+/// cancelación del proveedor: un checkout vencido sigue <see cref="Pending"/> hasta que la pasarela confirme su resultado.
+/// </summary>
+public static class CheckoutStatuses
+{
+    /// <summary>Registrado y con cuotas protegidas; todavía no se obtuvo la sesión de la pasarela.</summary>
+    public const string Created = "Created";
+    /// <summary>La pasarela entregó la sesión; el responsable puede pagar.</summary>
+    public const string Pending = "Pending";
+    /// <summary>Cobro confirmado por consulta autoritativa e imputado a las cuotas.</summary>
+    public const string Approved = "Approved";
+    public const string Rejected = "Rejected";
+    public const string Expired = "Expired";
+    public const string Cancelled = "Cancelled";
+    /// <summary>La pasarela no llegó a entregar una sesión de pago; nunca hubo forma de pagar.</summary>
+    public const string Failed = "Failed";
+    /// <summary>Resultado contradictorio o no imputable: las cuotas siguen protegidas hasta su resolución (SPEC-019).</summary>
+    public const string Uncertain = "Uncertain";
+
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
+        { Created, Pending, Approved, Rejected, Expired, Cancelled, Failed, Uncertain };
+
+    /// <summary>Estados que mantienen protegidas las cuotas del checkout.</summary>
+    public static readonly IReadOnlySet<string> Holding = new HashSet<string>(StringComparer.Ordinal) { Created, Pending, Uncertain };
+
+    /// <summary>Estados finales que liberan las cuotas sin cancelarlas.</summary>
+    public static readonly IReadOnlySet<string> Releasing = new HashSet<string>(StringComparer.Ordinal) { Rejected, Expired, Cancelled, Failed };
+
+    private static readonly Dictionary<string, string[]> Transitions = new(StringComparer.Ordinal)
+    {
+        [Created] = [Pending, Failed],
+        [Pending] = [Approved, Rejected, Expired, Cancelled, Uncertain],
+        [Uncertain] = [],
+        [Approved] = [],
+        [Rejected] = [],
+        [Expired] = [],
+        [Cancelled] = [],
+        [Failed] = [],
+    };
+
+    public static bool CanTransition(string from, string to) => Transitions.TryGetValue(from, out var next) && next.Contains(to, StringComparer.Ordinal);
+}
+
+/// <summary>
+/// Operación online de un responsable sobre cuotas completas de una única disciplina (SPEC-017). El importe se congela al crearla (E3):
+/// cada ítem conserva cuota y recargo a esa fecha, y el cargo de servicio del 5% a cargo del responsable (E2).
+/// </summary>
+public sealed class OnlineCheckout
+{
+    public required Guid Id { get; init; }
+    public required Guid ClubId { get; init; }
+    public required Guid DisciplineId { get; init; }
+    public required Guid GuardianId { get; init; }
+    public required string Provider { get; init; }
+    public required string Status { get; set; }
+    public required string Currency { get; init; }
+    /// <summary>Cuotas más recargos: lo que se imputa a las cuotas y percibe la disciplina antes del costo de pasarela.</summary>
+    public required decimal FeesTotal { get; init; }
+    /// <summary>Cargo de servicio de la plataforma (E2), informado a la pasarela como comisión del marketplace.</summary>
+    public required decimal ServiceCharge { get; init; }
+    public required decimal ServiceChargeRate { get; init; }
+    /// <summary>Total que paga el responsable: <c>FeesTotal</c> + <c>ServiceCharge</c>.</summary>
+    public required decimal Total { get; init; }
+    public required DateOnly PricedOn { get; init; }
+    public required DateTimeOffset CreatedAt { get; init; }
+    public required DateTimeOffset ExpiresAt { get; init; }
+    public string? ProviderReference { get; set; }
+    public string? RedirectUrl { get; set; }
+    public string? ProviderPaymentId { get; set; }
+    public Guid? PaymentId { get; set; }
+    public DateTimeOffset? ResolvedAt { get; set; }
+    public DateTimeOffset? LastSyncedAt { get; set; }
+    public string? LastSyncError { get; set; }
+    public string? StatusDetail { get; set; }
+    public required string IdempotencyKey { get; init; }
+    public required string RequestHash { get; init; }
+    public long Version { get; set; }
+}
+
+public sealed class OnlineCheckoutItem
+{
+    public required Guid Id { get; init; }
+    public required Guid CheckoutId { get; init; }
+    public required Guid ClubId { get; init; }
+    public required Guid DisciplineId { get; init; }
+    public required Guid FeeId { get; init; }
+    public required Guid EnrollmentId { get; init; }
+    public required DateOnly Period { get; init; }
+    public required decimal FeeAmount { get; init; }
+    public required decimal LateCharge { get; init; }
+    /// <summary><c>FeeAmount</c> + <c>LateCharge</c>.</summary>
+    public required decimal Amount { get; init; }
+    public required decimal ServiceCharge { get; init; }
+    /// <summary>Protección de la cuota mientras el checkout está abierto. Un índice único parcial impide dos protecciones vigentes.</summary>
+    public required bool HoldActive { get; set; }
+}
+
+/// <summary>Tasa estimada del costo de pasarela por proveedor (E2). Global, prospectiva y auditada; nunca reescribe pagos.</summary>
+public sealed class GatewayCostRate
+{
+    public required Guid Id { get; init; }
+    public required string Provider { get; init; }
+    /// <summary>Fracción del total cobrado, con IVA incluido (por ejemplo 0,0761).</summary>
+    public required decimal Rate { get; init; }
+    public required DateTimeOffset EffectiveFrom { get; init; }
+    public required string SetBy { get; init; }
+    public required DateTimeOffset SetAt { get; init; }
+    public string? Notes { get; init; }
+}
+
+/// <summary>Cálculo del cargo de servicio a cargo del responsable (E2, aprobada 2026-12-03).</summary>
+public static class ServiceChargePolicy
+{
+    public const decimal Rate = 0.05m;
+
+    public static decimal For(decimal amount) => decimal.Round(amount * Rate, 2, MidpointRounding.AwayFromZero);
+
+    /// <summary>
+    /// Desglose estimado para quien configura importes: el responsable paga importe + cargo; la pasarela descuenta su costo sobre ese
+    /// total; el cargo va a la plataforma y la disciplina recibe el resto.
+    /// </summary>
+    public static NetEstimate Estimate(decimal amount, decimal? gatewayRate)
+    {
+        var charge = For(amount);
+        var payerTotal = amount + charge;
+        decimal? cost = gatewayRate is decimal rate ? decimal.Round(payerTotal * rate, 2, MidpointRounding.AwayFromZero) : null;
+        return new NetEstimate(amount, charge, payerTotal, gatewayRate, cost, cost is decimal c ? amount - c : null);
+    }
+}
+
+public sealed record NetEstimate(decimal Amount, decimal ServiceCharge, decimal PayerTotal, decimal? GatewayRate, decimal? EstimatedGatewayCost,
+    decimal? EstimatedNet);

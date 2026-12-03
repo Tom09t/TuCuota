@@ -16,6 +16,8 @@ using TuCuota.Modules.Billing.Persistence;
 using TuCuota.Modules.Billing.Services;
 using TuCuota.Modules.Notifications.Domain;
 using TuCuota.Modules.Notifications.Persistence;
+using TuCuota.Modules.Payments.Domain;
+using TuCuota.Modules.Payments.Gateway;
 using TuCuota.Modules.Sports.Persistence;
 
 namespace TuCuota.Api.Portal;
@@ -30,6 +32,7 @@ public static class GuardianPortalEndpoints
     private const string InvalidCode = "invalid_or_expired_code";
     private const int MaxPreviewFees = 60;
     private const string Notice = "El pago online todavía no está habilitado. Podés abonar estas cuotas en el club.";
+    private const string OnlineNotice = "El pago online suma un cargo de servicio del 5%. En el club podés abonar sin ese cargo.";
 
     public static void MapGuardianPortalEndpoints(this WebApplication app)
     {
@@ -256,10 +259,18 @@ public static class GuardianPortalEndpoints
         {
             var due = LateChargeCalculator.Calculate(f.DueDate, f.Amount, LateChargePolicySnapshot.From(f), asOf);
             var e = enrollments[f.EnrollmentId];
+            var charge = ServiceChargePolicy.For(due.TotalDue);
             return new PortalPaymentPreviewItemResponse(f.Id, f.EnrollmentId, e.PlayerName, view.DisciplineNames.GetValueOrDefault(e.DisciplineId, ""),
-                f.Period, f.DueDate, due.FeeAmount, due.LateCharge, due.TotalDue);
+                f.Period, f.DueDate, due.FeeAmount, due.LateCharge, due.TotalDue, charge, due.TotalDue + charge);
         }).ToList();
-        return Results.Ok(new PortalPaymentPreviewResponse(asOf, "ARS", items, items.Sum(x => x.TotalDue), false, Notice));
+        var singleDiscipline = view.Fees.Select(f => f.DisciplineId).Distinct().Count() == 1;
+        var online = context.RequestServices.GetService<IPaymentGateway>() is not null;
+        var notice = !online ? Notice
+            : singleDiscipline ? OnlineNotice
+            : "Para pagar online elegí cuotas de una sola disciplina. También podés abonarlas en el club.";
+        var total = items.Sum(x => x.TotalDue); var serviceCharge = items.Sum(x => x.ServiceCharge);
+        return Results.Ok(new PortalPaymentPreviewResponse(asOf, "ARS", items, total, online, notice, ServiceChargePolicy.Rate, serviceCharge,
+            total + serviceCharge, singleDiscipline));
     }
 
     private static async Task<IResult> SignOutAsync(HttpContext context, IAntiforgery antiforgery, AccessDbContext access, TimeProvider clock,
@@ -321,11 +332,11 @@ public static class GuardianPortalEndpoints
         await notifications.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.club_id', {clubId.ToString()}, true)", ct);
     }
 
-    private sealed record LinkedEnrollment(Guid EnrollmentId, Guid DisciplineId, string PlayerName, string CategoryName);
-    private sealed record PortalView(List<LinkedEnrollment> Enrollments, List<Fee> Fees, Dictionary<Guid, string> DisciplineNames);
+    internal sealed record LinkedEnrollment(Guid EnrollmentId, Guid DisciplineId, string PlayerName, string CategoryName);
+    internal sealed record PortalView(List<LinkedEnrollment> Enrollments, List<Fee> Fees, Dictionary<Guid, string> DisciplineNames);
 
     /// <summary>Lee vínculos vigentes (Sports) y cuotas (Billing) en una única instantánea; las disciplinas salen de Access.</summary>
-    private static async Task<PortalView> LoadViewAsync(AccessDbContext access, SportsDbContext sports, BillingDbContext billing, Guid clubId,
+    internal static async Task<PortalView> LoadViewAsync(AccessDbContext access, SportsDbContext sports, BillingDbContext billing, Guid clubId,
         Guid guardianId, DateOnly? paidSince, Guid[]? feeIds, CancellationToken ct)
     {
         var disciplineNames = await access.Disciplines.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
@@ -371,7 +382,7 @@ public static class GuardianPortalEndpoints
             due.IsOverdue ? "Overdue" : "Pending", null);
     }
 
-    private static (Guid ClubId, Guid GuardianId, Guid SessionId) Identity(HttpContext context) => (
+    internal static (Guid ClubId, Guid GuardianId, Guid SessionId) Identity(HttpContext context) => (
         Guid.Parse(context.User.FindFirstValue("club_id")!), Guid.Parse(context.User.FindFirstValue("guardian_id")!),
         Guid.Parse(context.User.FindFirstValue("session_id")!));
 
@@ -407,7 +418,7 @@ public static class GuardianPortalEndpoints
         return normalized.Length is > 0 and <= 32 && normalized.All(char.IsAsciiDigit) ? normalized : null;
     }
 
-    private static async Task<bool> HasValidAntiforgeryAsync(IAntiforgery antiforgery, HttpContext context)
+    internal static async Task<bool> HasValidAntiforgeryAsync(IAntiforgery antiforgery, HttpContext context)
     { try { await antiforgery.ValidateRequestAsync(context); return true; } catch (AntiforgeryValidationException) { return false; } }
 
     private static FunctionalAuditEvent PortalAudit(HttpContext context, Guid clubId, string actorId, string? sessionId, string action,

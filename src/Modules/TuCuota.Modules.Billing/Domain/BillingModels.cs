@@ -82,6 +82,7 @@ public static class FeeStatuses
 public static class FeeSettlementOrigins
 {
     public const string External = "External";
+    public const string Gateway = "Gateway";
 }
 
 public sealed class BillingAuditEvent

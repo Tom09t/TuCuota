@@ -10,6 +10,10 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
     public DbSet<PaymentAllocation> Allocations => Set<PaymentAllocation>();
     public DbSet<PaymentReversal> Reversals => Set<PaymentReversal>();
     public DbSet<PaymentsAuditEvent> AuditEvents => Set<PaymentsAuditEvent>();
+    public DbSet<OnlineCheckout> Checkouts => Set<OnlineCheckout>();
+    public DbSet<OnlineCheckoutItem> CheckoutItems => Set<OnlineCheckoutItem>();
+    /// <summary>Configuración global del superadministrador: sin columnas de club ni filtros de tenant.</summary>
+    public DbSet<GatewayCostRate> GatewayCostRates => Set<GatewayCostRate>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -57,6 +61,57 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
             entity.HasOne<Payment>().WithMany().HasForeignKey(x => x.PaymentId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => x.PaymentId).IsUnique();
             Scope(entity);
+        });
+        modelBuilder.Entity<OnlineCheckout>(entity =>
+        {
+            entity.ToTable("checkouts", table =>
+            {
+                table.HasCheckConstraint("ck_checkout_status", "\"Status\" IN ('Created', 'Pending', 'Approved', 'Rejected', 'Expired', 'Cancelled', 'Failed', 'Uncertain')");
+                table.HasCheckConstraint("ck_checkout_provider", "\"Provider\" IN ('Simulator', 'MercadoPago')");
+                table.HasCheckConstraint("ck_checkout_amounts", "\"FeesTotal\" > 0 AND \"ServiceCharge\" >= 0 AND \"Total\" = \"FeesTotal\" + \"ServiceCharge\"");
+                table.HasCheckConstraint("ck_checkout_expiry", "\"ExpiresAt\" > \"CreatedAt\"");
+                table.HasCheckConstraint("ck_checkout_payment", "(\"Status\" = 'Approved') = (\"PaymentId\" IS NOT NULL)");
+            });
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Provider).HasMaxLength(30); entity.Property(x => x.Status).HasMaxLength(30);
+            entity.Property(x => x.Currency).HasMaxLength(3);
+            entity.Property(x => x.FeesTotal).HasPrecision(19, 2); entity.Property(x => x.ServiceCharge).HasPrecision(19, 2);
+            entity.Property(x => x.ServiceChargeRate).HasPrecision(6, 4); entity.Property(x => x.Total).HasPrecision(19, 2);
+            entity.Property(x => x.ProviderReference).HasMaxLength(200); entity.Property(x => x.RedirectUrl).HasMaxLength(1000);
+            entity.Property(x => x.ProviderPaymentId).HasMaxLength(200); entity.Property(x => x.LastSyncError).HasMaxLength(500);
+            entity.Property(x => x.StatusDetail).HasMaxLength(200);
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(100); entity.Property(x => x.RequestHash).HasMaxLength(64);
+            entity.Property(x => x.Version).IsConcurrencyToken();
+            entity.HasIndex(x => new { x.ClubId, x.GuardianId, x.IdempotencyKey }).IsUnique();
+            entity.HasIndex(x => new { x.Provider, x.ProviderReference }).IsUnique().HasFilter("\"ProviderReference\" IS NOT NULL");
+            entity.HasIndex(x => new { x.ClubId, x.DisciplineId, x.Status });
+            entity.HasIndex(x => x.PaymentId).IsUnique().HasFilter("\"PaymentId\" IS NOT NULL");
+            Scope(entity);
+        });
+        modelBuilder.Entity<OnlineCheckoutItem>(entity =>
+        {
+            entity.ToTable("checkout_items", table => table.HasCheckConstraint("ck_checkout_item_amount",
+                "\"FeeAmount\" >= 0 AND \"LateCharge\" >= 0 AND \"Amount\" = \"FeeAmount\" + \"LateCharge\" AND \"ServiceCharge\" >= 0"));
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.FeeAmount).HasPrecision(19, 2); entity.Property(x => x.LateCharge).HasPrecision(19, 2);
+            entity.Property(x => x.Amount).HasPrecision(19, 2); entity.Property(x => x.ServiceCharge).HasPrecision(19, 2);
+            entity.HasOne<OnlineCheckout>().WithMany().HasForeignKey(x => x.CheckoutId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.CheckoutId, x.FeeId }).IsUnique();
+            // SPEC-019: una cuota protegida por un checkout abierto no entra en otro.
+            entity.HasIndex(x => x.FeeId).IsUnique().HasFilter("\"HoldActive\"").HasDatabaseName("ux_checkout_items_active_hold");
+            Scope(entity);
+        });
+        modelBuilder.Entity<GatewayCostRate>(entity =>
+        {
+            entity.ToTable("gateway_cost_rates", table =>
+            {
+                table.HasCheckConstraint("ck_gateway_cost_rate", "\"Rate\" >= 0 AND \"Rate\" < 0.5");
+                table.HasCheckConstraint("ck_gateway_cost_rate_provider", "\"Provider\" IN ('Simulator', 'MercadoPago')");
+            });
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Provider).HasMaxLength(30); entity.Property(x => x.Rate).HasPrecision(6, 4);
+            entity.Property(x => x.SetBy).HasMaxLength(200); entity.Property(x => x.Notes).HasMaxLength(500);
+            entity.HasIndex(x => new { x.Provider, x.EffectiveFrom }).IsUnique();
         });
         modelBuilder.Entity<PaymentsAuditEvent>(entity =>
         {
