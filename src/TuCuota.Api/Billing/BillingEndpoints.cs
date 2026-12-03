@@ -154,7 +154,7 @@ public static class BillingEndpoints
     }
 
     private static bool Valid(TenantContext tenant) => tenant.HasTenant && tenant.DisciplineId is not null;
-    private static async Task<bool> PrepareGlobalScope(Guid clubId, Guid disciplineId, AccessDbContext access, TenantContext tenant, CancellationToken ct)
+    internal static async Task<bool> PrepareGlobalScope(Guid clubId, Guid disciplineId, AccessDbContext access, TenantContext tenant, CancellationToken ct)
     {
         tenant.SetDiscipline(clubId, disciplineId);
         await access.Database.BeginTransactionAsync(ct);

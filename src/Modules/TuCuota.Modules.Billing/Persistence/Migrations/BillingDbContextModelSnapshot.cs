@@ -182,6 +182,79 @@ namespace TuCuota.Modules.Billing.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TuCuota.Modules.Billing.Domain.EnrollmentBenefit", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("DisciplineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly?>("EndPeriod")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("EnrollmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<Guid?>("ReplacedByBenefitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ReplacesBenefitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ScholarshipRuleVersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ScholarshipTypeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("StartPeriod")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal?>("Value")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("numeric(19,4)");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "DisciplineId", "EnrollmentId", "StartPeriod");
+
+                    b.ToTable("enrollment_benefits", "billing", t =>
+                        {
+                            t.HasCheckConstraint("ck_benefit_kind", "(\"Kind\" = 'Scholarship' AND \"ScholarshipTypeId\" IS NOT NULL AND \"ScholarshipRuleVersionId\" IS NOT NULL AND \"Value\" IS NULL) OR (\"Kind\" = 'Percentage' AND \"Value\" > 0 AND \"Value\" <= 100) OR (\"Kind\" = 'FixedAmount' AND \"Value\" >= 0)");
+
+                            t.HasCheckConstraint("ck_benefit_period", "\"EndPeriod\" IS NULL OR \"EndPeriod\" >= \"StartPeriod\"");
+                        });
+                });
+
             modelBuilder.Entity("TuCuota.Modules.Billing.Domain.Fee", b =>
                 {
                     b.Property<Guid>("Id")
@@ -194,6 +267,17 @@ namespace TuCuota.Modules.Billing.Persistence.Migrations
                     b.Property<decimal>("BaseAmount")
                         .HasPrecision(19, 2)
                         .HasColumnType("numeric(19,2)");
+
+                    b.Property<Guid?>("BenefitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BenefitKind")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<decimal?>("BenefitValue")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("numeric(19,4)");
 
                     b.Property<Guid>("CategoryId")
                         .HasColumnType("uuid");
@@ -224,13 +308,44 @@ namespace TuCuota.Modules.Billing.Persistence.Migrations
                     b.Property<Guid>("GenerationRunId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("LateChargeEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal?>("LateChargeFixedAmount")
+                        .HasPrecision(19, 2)
+                        .HasColumnType("numeric(19,2)");
+
+                    b.Property<int>("LateChargeGraceDays")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("LateChargeMode")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<decimal?>("LateChargePercentage")
+                        .HasPrecision(9, 4)
+                        .HasColumnType("numeric(9,4)");
+
+                    b.Property<Guid?>("LateChargePolicyVersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("LateChargeTiers")
+                        .HasColumnType("jsonb");
+
                     b.Property<DateOnly>("Period")
                         .HasColumnType("date");
+
+                    b.Property<Guid?>("ScholarshipRuleVersionId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
 
                     b.HasKey("Id");
 
@@ -243,6 +358,62 @@ namespace TuCuota.Modules.Billing.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_fee_amounts", "\"BaseAmount\" >= 0 AND \"Amount\" >= 0");
                         });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Billing.Domain.FeeAmountAdjustment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("BenefitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ChangedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DisciplineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("NewAmount")
+                        .HasPrecision(19, 2)
+                        .HasColumnType("numeric(19,2)");
+
+                    b.Property<decimal>("NewLateCharge")
+                        .HasPrecision(19, 2)
+                        .HasColumnType("numeric(19,2)");
+
+                    b.Property<decimal>("PreviousAmount")
+                        .HasPrecision(19, 2)
+                        .HasColumnType("numeric(19,2)");
+
+                    b.Property<Guid?>("PreviousBenefitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("PreviousLateCharge")
+                        .HasPrecision(19, 2)
+                        .HasColumnType("numeric(19,2)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "DisciplineId", "FeeId", "ChangedAt");
+
+                    b.ToTable("fee_amount_adjustments", "billing");
                 });
 
             modelBuilder.Entity("TuCuota.Modules.Billing.Domain.FeeGenerationRun", b =>
@@ -286,6 +457,275 @@ namespace TuCuota.Modules.Billing.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("generation_runs", "billing");
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Billing.Domain.FeeRegularization", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ConfirmedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ConfirmedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("DisciplineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "DisciplineId")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 'Draft'");
+
+                    b.ToTable("fee_regularizations", "billing");
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Billing.Domain.FeeRegularizationItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(19, 2)
+                        .HasColumnType("numeric(19,2)");
+
+                    b.Property<decimal>("BaseAmount")
+                        .HasPrecision(19, 2)
+                        .HasColumnType("numeric(19,2)");
+
+                    b.Property<Guid?>("BenefitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BenefitKind")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<decimal?>("BenefitValue")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("numeric(19,4)");
+
+                    b.Property<Guid>("CategoryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CategoryPriceVersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<Guid>("DisciplineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("DueDate")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("EnrollmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Excluded")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ExclusionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<Guid?>("FeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("LateChargePolicyVersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("Period")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("RegularizationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ScholarshipRuleVersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "DisciplineId", "RegularizationId", "EnrollmentId", "Period")
+                        .IsUnique();
+
+                    b.ToTable("fee_regularization_items", "billing");
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Billing.Domain.LateChargePolicyVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("DisciplineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal?>("FixedAmount")
+                        .HasPrecision(19, 2)
+                        .HasColumnType("numeric(19,2)");
+
+                    b.Property<int>("GraceDays")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Mode")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("Percentage")
+                        .HasPrecision(9, 4)
+                        .HasColumnType("numeric(9,4)");
+
+                    b.Property<string>("Tiers")
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "DisciplineId", "Number")
+                        .IsUnique();
+
+                    b.ToTable("late_charge_policy_versions", "billing", t =>
+                        {
+                            t.HasCheckConstraint("ck_late_charge_grace", "\"GraceDays\" BETWEEN 0 AND 365");
+                        });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Billing.Domain.ScholarshipRuleVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ChangeScope")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("DisciplineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("ScholarshipTypeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Value")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("numeric(19,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "DisciplineId", "ScholarshipTypeId", "Number")
+                        .IsUnique();
+
+                    b.ToTable("scholarship_rule_versions", "billing", t =>
+                        {
+                            t.HasCheckConstraint("ck_scholarship_rule_value", "(\"Kind\" = 'Percentage' AND \"Value\" > 0 AND \"Value\" <= 100) OR (\"Kind\" = 'FixedAmount' AND \"Value\" >= 0)");
+                        });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Billing.Domain.ScholarshipType", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CurrentRuleVersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DisciplineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClubId", "DisciplineId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("scholarship_types", "billing");
                 });
 #pragma warning restore 612, 618
         }

@@ -52,10 +52,22 @@ public sealed class Fee
     public required DateOnly Period { get; init; }
     public required DateOnly DueDate { get; init; }
     public required decimal BaseAmount { get; init; }
-    public required decimal Amount { get; init; }
+    public required decimal Amount { get; set; }
     public required string Currency { get; init; }
     public required string Status { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
+    public Guid? BenefitId { get; set; }
+    public string? BenefitKind { get; set; }
+    public decimal? BenefitValue { get; set; }
+    public Guid? ScholarshipRuleVersionId { get; set; }
+    public Guid? LateChargePolicyVersionId { get; init; }
+    public bool LateChargeEnabled { get; init; }
+    public int LateChargeGraceDays { get; init; }
+    public string? LateChargeMode { get; init; }
+    public decimal? LateChargeFixedAmount { get; init; }
+    public decimal? LateChargePercentage { get; init; }
+    public string? LateChargeTiers { get; init; }
+    public long Version { get; set; }
 }
 
 public sealed class BillingAuditEvent

@@ -21,7 +21,10 @@ public static class BillingCalendar
 /// <summary>Reloj de facturación; se reemplaza en pruebas sin alterar el reloj de sesiones.</summary>
 public sealed class BillingClock(TimeProvider timeProvider)
 {
+    private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Argentina/Buenos_Aires");
     public DateTimeOffset GetUtcNow() => timeProvider.GetUtcNow();
+    /// <summary>Fecha civil de facturación en America/Argentina/Buenos_Aires.</summary>
+    public DateOnly Today() => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(timeProvider.GetUtcNow(), Zone).DateTime);
 }
 
 public static class FeeGenerationRunStatus
@@ -57,6 +60,15 @@ public sealed class FeeGenerationService(BillingDbContext db)
         var existingEnrollments = (await db.Fees.Where(x => x.ClubId == clubId && x.DisciplineId == disciplineId && x.Period == normalizedPeriod)
             .Select(x => x.EnrollmentId).ToListAsync(cancellationToken)).ToHashSet();
         var withoutPrice = new List<Guid>();
+        var policyVersion = await db.LateChargePolicies.Where(x => x.ClubId == clubId && x.DisciplineId == disciplineId)
+            .OrderByDescending(x => x.Number).FirstOrDefaultAsync(cancellationToken);
+        var policy = LateChargePolicySnapshot.From(policyVersion);
+        var enrollmentIds = enrollments.Select(x => x.EnrollmentId).ToList();
+        var benefits = await db.Benefits.Where(x => x.ClubId == clubId && x.DisciplineId == disciplineId && enrollmentIds.Contains(x.EnrollmentId)
+            && x.Status == BenefitStatuses.Active && x.StartPeriod <= normalizedPeriod && (x.EndPeriod == null || x.EndPeriod >= normalizedPeriod))
+            .ToListAsync(cancellationToken);
+        var ruleIds = benefits.Where(x => x.ScholarshipRuleVersionId != null).Select(x => x.ScholarshipRuleVersionId!.Value).ToList();
+        var rules = await db.ScholarshipRules.Where(x => ruleIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, cancellationToken);
         foreach (var enrollment in enrollments.OrderBy(x => x.EnrollmentId))
         {
             if (existingEnrollments.Contains(enrollment.EnrollmentId)) continue;
@@ -64,11 +76,18 @@ public sealed class FeeGenerationService(BillingDbContext db)
                     && x.CategoryId == enrollment.CategoryId && x.EffectiveFrom <= normalizedPeriod)
                 .OrderByDescending(x => x.EffectiveFrom).FirstOrDefaultAsync(cancellationToken);
             if (price is null) { withoutPrice.Add(enrollment.EnrollmentId); continue; }
+            var benefit = benefits.SingleOrDefault(x => x.EnrollmentId == enrollment.EnrollmentId);
+            var rule = benefit?.ScholarshipRuleVersionId is { } ruleId ? rules[ruleId] : null;
+            var (kind, value) = BenefitCalculator.Resolve(benefit, rule);
             db.Fees.Add(new Fee { Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId,
                 EnrollmentId = enrollment.EnrollmentId, CategoryId = enrollment.CategoryId, CategoryPriceVersionId = price.Id,
                 GenerationRunId = run.Id, Period = normalizedPeriod,
                 DueDate = BillingCalendar.DateInMonth(period.Year, period.Month, configuration.DueDay),
-                BaseAmount = price.Amount, Amount = price.Amount, Currency = price.Currency, Status = "Pending", CreatedAt = DateTimeOffset.UtcNow });
+                BaseAmount = price.Amount, Amount = BenefitCalculator.Apply(price.Amount, kind, value), Currency = price.Currency,
+                Status = "Pending", CreatedAt = DateTimeOffset.UtcNow, BenefitId = benefit?.Id, BenefitKind = benefit?.Kind, BenefitValue = value,
+                ScholarshipRuleVersionId = rule?.Id, LateChargePolicyVersionId = policyVersion?.Id, LateChargeEnabled = policy.Enabled,
+                LateChargeGraceDays = policy.GraceDays, LateChargeMode = policy.Mode, LateChargeFixedAmount = policy.FixedAmount,
+                LateChargePercentage = policy.Percentage, LateChargeTiers = policyVersion?.Tiers, Version = 1 });
             run.GeneratedCount++;
         }
         run.Status = withoutPrice.Count == 0 ? FeeGenerationRunStatus.Completed : FeeGenerationRunStatus.CompletedWithErrors;
