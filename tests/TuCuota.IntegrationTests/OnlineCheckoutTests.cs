@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -12,6 +13,7 @@ using Testcontainers.PostgreSql;
 using TuCuota.Api.Contracts;
 using TuCuota.BuildingBlocks.Tenancy;
 using TuCuota.Modules.Access.Persistence;
+using TuCuota.Modules.Payments.Domain;
 using TuCuota.Modules.Payments.Gateway;
 using TuCuota.Worker;
 
@@ -22,6 +24,9 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
 {
     private const string Password = "Integration-only-Password-42!";
     private const string WebhookSecret = "integration-only-webhook-secret";
+    private const string EvidenceBucket = "tucuota-evidence";
+    private const string EvidenceAccessKey = "integration-only-access";
+    private const string EvidenceSecretKey = "integration-only-secret-key";
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18.7-alpine")
         .WithDatabase("tucuota_checkout").WithUsername("postgres").WithPassword("integration-admin-only").Build();
     private readonly MutableTimeProvider _time = new(DateTimeOffset.UtcNow);
@@ -462,6 +467,215 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         await Assert.ThrowsAsync<PostgresException>(async () => await ScalarAsync("""UPDATE payments.provider_settings SET "GlobalBlock" = 'None'""", ct));
     }
 
+    [Fact]
+    [Trait("SPEC", "SPEC-019;SPEC-020")]
+    [Trait("AC", "AC-019-08;AC-019-10;AC-019-11;AC-019-12;AC-019-13;AC-019-14;AC-019-15;AC-019-16;AC-019-17;AC-020-01;AC-020-02;AC-020-03;AC-020-05;AC-020-06;AC-020-07;AC-020-08;AC-020-09;AC-020-10;AC-020-11;AC-020-12;AC-020-13;AC-020-14")]
+    public async Task UncertainPaymentsNeedExternalEvidenceAndOnlyTheSuperadministratorReleasesThem()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // Repositorio privado compatible con S3 (E10), sólo para la prueba.
+        await using var storage = new DotNet.Testcontainers.Builders.ContainerBuilder("versity/versitygw:v1.11.0")
+            .WithCommand("--access", EvidenceAccessKey, "--secret", EvidenceSecretKey, "--port", ":7070", "posix", "/tmp")
+            .WithPortBinding(7070, true)
+            .WithWaitStrategy(DotNet.Testcontainers.Builders.Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(7070)).Build();
+        await storage.StartAsync(ct);
+        var storageUrl = $"http://{storage.Hostname}:{storage.GetMappedPublicPort(7070)}";
+        using var s3 = new Amazon.S3.AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials(EvidenceAccessKey, EvidenceSecretKey),
+            new Amazon.S3.AmazonS3Config { ServiceURL = storageUrl, ForcePathStyle = true, UseHttp = true, AuthenticationRegion = "us-east-1" });
+        await s3.PutBucketAsync(EvidenceBucket, ct);
+
+        await using var factory = CreateFactory(storageUrl);
+        var simulator = factory.Services.GetRequiredService<SimulatedPaymentGateway>();
+        var processor = factory.Services.GetRequiredService<TuCuota.Api.Payments.GatewayProcessor>();
+        var mailbox = (TuCuota.Api.Portal.TestEmailMailbox)factory.Services.GetRequiredService<TuCuota.Api.Portal.IEmailDelivery>();
+        var s = await SetUpAsync(factory, ct);
+
+        // Tres pagos inciertos: aprobado sin importe (A y C) y aprobado por un importe distinto (B). Las cuotas siguen protegidas (AC-019-10).
+        async Task<OnlineCheckoutResponse> UncertainAsync(string key, Guid fee, decimal? paid, string detail)
+        {
+            var checkout = (await CheckoutAsync(s.Guardian, key, [fee], HttpStatusCode.Created))!;
+            Assert.True(simulator.ForceResult(Reference(checkout), GatewayPaymentState.Approved, paid, detail));
+            var current = await GetAsync(s.Guardian, checkout.Id);
+            Assert.Equal("Uncertain", current.Status);
+            return current;
+        }
+        var a = await UncertainAsync("uncertain-key-a", s.SofiaFutsalFee, null, "refunded");
+        var b = await UncertainAsync("uncertain-key-b", s.TomasFutsalFee, 999m, "accredited");
+        var c = await UncertainAsync("uncertain-key-c", s.LucasFutsalFee, null, "charged_back");
+        await CheckoutAsync(s.Guardian, "uncertain-key-a2", [s.SofiaFutsalFee], HttpStatusCode.Conflict);
+        Assert.Equal("Pending", await FeeStatusAsync(s.SofiaFutsalFee, ct));
+
+        async Task<List<UncertainPaymentResponse>> CasesAsync(HttpClient client, string path = "/api/payments/uncertain") =>
+            (await client.GetFromJsonAsync<List<UncertainPaymentResponse>>(path, ct))!;
+        var cases = await CasesAsync(s.FutsalAdmin);
+        Assert.Equal(3, cases.Count); Assert.Empty(await CasesAsync(s.HockeyAdmin));
+        var caseA = cases.Single(x => x.CheckoutId == a.Id);
+        Assert.NotNull(caseA.UncertainSince); Assert.Equal(48, caseA.ExternalReference.Length);
+
+        // Evidencia: tipo aceptado, PDF/JPG/PNG por contenido real, hasta 10 MB (E9–E10).
+        var pdf = Encoding.UTF8.GetBytes($"%PDF-1.4 respuesta del soporte: la operación {caseA.ExternalReference} no registra cobro");
+        await UploadAsync(s.FutsalAdmin, $"/api/payments/uncertain/{a.Id}/evidence", pdf, "Declaracion", HttpStatusCode.BadRequest);
+        await UploadAsync(s.FutsalAdmin, $"/api/payments/uncertain/{a.Id}/evidence", Encoding.UTF8.GetBytes("no es un pdf"), EvidenceKinds.ProviderSupportResponse,
+            HttpStatusCode.BadRequest);
+        var huge = new byte[EvidencePolicy.MaxBytes + 1]; "%PDF-"u8.CopyTo(huge);
+        await UploadAsync(s.FutsalAdmin, $"/api/payments/uncertain/{a.Id}/evidence", huge, EvidenceKinds.ProviderSupportResponse, HttpStatusCode.BadRequest);
+        var first = (await (await UploadAsync(s.FutsalAdmin, $"/api/payments/uncertain/{a.Id}/evidence", pdf, EvidenceKinds.ProviderSupportResponse,
+            HttpStatusCode.Created)).Content.ReadFromJsonAsync<FinancialEvidenceResponse>(ct))!;
+        Assert.Equal("application/pdf", first.ContentType); Assert.Equal(1, first.Version);
+        await UploadAsync(s.HockeyAdmin, $"/api/payments/uncertain/{a.Id}/evidence", pdf, EvidenceKinds.ProviderSupportResponse, HttpStatusCode.NotFound);
+
+        // Cifrada y aislada por club y disciplina en el repositorio (AC-020-08), y nunca sobrescribible (AC-020-09).
+        var key = (string)(await ScalarAsync($"""SELECT "StorageKey" FROM payments.evidence WHERE "Id" = '{first.Id}'""", ct))!;
+        Assert.StartsWith($"{caseA.ClubId:N}/{caseA.DisciplineId:N}/", key, StringComparison.Ordinal);
+        using (var stored = await s3.GetObjectAsync(EvidenceBucket, key, ct))
+        using (var buffer = new MemoryStream())
+        {
+            await stored.ResponseStream.CopyToAsync(buffer, ct);
+            Assert.DoesNotContain("respuesta del soporte", Encoding.UTF8.GetString(buffer.ToArray()), StringComparison.Ordinal);
+        }
+        await Assert.ThrowsAsync<TuCuota.Api.Payments.Evidence.EvidenceObjectExistsException>(() =>
+            factory.Services.GetRequiredService<TuCuota.Api.Payments.Evidence.IEvidenceStore>().PutAsync(key, [1, 2, 3], ct));
+        await Assert.ThrowsAsync<PostgresException>(async () => await ScalarAsync($"""UPDATE payments.evidence SET "Sha256" = 'x' WHERE "Id" = '{first.Id}'""", ct));
+
+        // Acceso temporal de 5 minutos, sólo para quien lo pidió y dentro de su ámbito; todo auditado (AC-020-05/06/07).
+        var access = (await (await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/payments/uncertain/evidence/{first.Id}/access", null, HttpStatusCode.OK))
+            .Content.ReadFromJsonAsync<EvidenceAccessResponse>(ct))!;
+        var download = await s.FutsalAdmin.GetAsync(access.DownloadUrl, ct);
+        Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+        Assert.Equal(pdf, await download.Content.ReadAsByteArrayAsync(ct));
+        Assert.Equal("no-store", download.Headers.CacheControl!.ToString());
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.HockeyAdmin.GetAsync(access.DownloadUrl, ct)).StatusCode);
+        await SendAsync(s.HockeyAdmin, HttpMethod.Post, $"/api/payments/uncertain/evidence/{first.Id}/access", null, HttpStatusCode.NotFound);
+        Assert.NotEqual(HttpStatusCode.OK, (await Client(factory).GetAsync(access.DownloadUrl, ct)).StatusCode); // Un enlace no reemplaza la sesión.
+        _time.Advance(TimeSpan.FromMinutes(6));
+        Assert.Equal(HttpStatusCode.Gone, (await s.FutsalAdmin.GetAsync(access.DownloadUrl, ct)).StatusCode);
+        Assert.Equal(1L, await ScalarAsync($"""SELECT count(*) FROM payments.audit_events WHERE "Action" = 'payment.evidence.downloaded' AND "ResourceId" = '{first.Id}'""", ct));
+        Assert.Equal(3L, await ScalarAsync($"""SELECT count(*) FROM payments.audit_events WHERE "Action" = 'payment.evidence.access_denied' AND "ResourceId" = '{first.Id}'""", ct));
+
+        // Versión corregida con motivo; la anterior queda reemplazada pero consultable (AC-020-10/11/12).
+        var corrected = Encoding.UTF8.GetBytes($"%PDF-1.4 respuesta corregida del soporte para {caseA.ExternalReference}");
+        await UploadAsync(s.FutsalAdmin, $"/api/payments/uncertain/{a.Id}/evidence", corrected, EvidenceKinds.ProviderSupportResponse, HttpStatusCode.BadRequest,
+            replaces: first.Id);
+        var second = (await (await UploadAsync(s.FutsalAdmin, $"/api/payments/uncertain/{a.Id}/evidence", corrected, EvidenceKinds.ProviderSupportResponse,
+            HttpStatusCode.Created, replaces: first.Id, reason: "El soporte envió la respuesta completa")).Content.ReadFromJsonAsync<FinancialEvidenceResponse>(ct))!;
+        Assert.Equal(2, second.Version); Assert.Equal(first.Id, second.PreviousVersionId); Assert.Equal(first.Id, second.RootId);
+        await UploadAsync(s.FutsalAdmin, $"/api/payments/uncertain/{a.Id}/evidence", corrected, EvidenceKinds.ProviderSupportResponse, HttpStatusCode.Conflict,
+            replaces: first.Id, reason: "Otra corrección");
+        caseA = (await CasesAsync(s.FutsalAdmin)).Single(x => x.CheckoutId == a.Id);
+        Assert.Equal(2, caseA.Evidence.Count); Assert.NotNull(caseA.Evidence.Single(x => x.Id == first.Id).ReplacedAt);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/payments/uncertain/evidence/{first.Id}/access", null, HttpStatusCode.OK);
+
+        // La declaración del administrador no basta: no puede resolver (AC-019-12).
+        var resolveA = $"/api/admin/uncertain-payments/{caseA.ClubId}/{caseA.DisciplineId}/{a.Id}/resolve";
+        const string Justification = "El soporte de la pasarela confirma por escrito que la operación no registró cobro.";
+        await SendAsync(s.FutsalAdmin, HttpMethod.Post, resolveA, new ResolveUncertainPaymentRequest(Justification, caseA.ExternalReference, [second.Id]),
+            HttpStatusCode.Forbidden);
+        // Justificación y evidencia vigente obligatorias; la referencia debe identificar la operación (AC-019-14).
+        await SendAsync(s.Super, HttpMethod.Post, resolveA, new ResolveUncertainPaymentRequest(Justification, caseA.ExternalReference, []), HttpStatusCode.BadRequest);
+        await SendAsync(s.Super, HttpMethod.Post, resolveA, new ResolveUncertainPaymentRequest("corto", caseA.ExternalReference, [second.Id]), HttpStatusCode.BadRequest);
+        await SendAsync(s.Super, HttpMethod.Post, resolveA, new ResolveUncertainPaymentRequest(Justification, "otra-operacion", [second.Id]), HttpStatusCode.BadRequest);
+        await SendAsync(s.Super, HttpMethod.Post, resolveA, new ResolveUncertainPaymentRequest(Justification, caseA.ExternalReference, [first.Id]), HttpStatusCode.BadRequest);
+
+        // Con confirmación oficial de cobro nunca se resuelve como impago (AC-019-15).
+        var caseB = (await CasesAsync(s.Super, "/api/admin/uncertain-payments")).Single(x => x.CheckoutId == b.Id);
+        var evidenceB = (await (await UploadAsync(s.Super, $"/api/admin/uncertain-payments/{caseB.ClubId}/{caseB.DisciplineId}/{b.Id}/evidence",
+            Encoding.UTF8.GetBytes("%PDF-1.4 reporte"), EvidenceKinds.AccountActivityReport, HttpStatusCode.Created)).Content.ReadFromJsonAsync<FinancialEvidenceResponse>(ct))!;
+        Assert.Contains("official_payment_confirmed", await (await SendAsync(s.Super, HttpMethod.Post,
+            $"/api/admin/uncertain-payments/{caseB.ClubId}/{caseB.DisciplineId}/{b.Id}/resolve",
+            new ResolveUncertainPaymentRequest(Justification, caseB.ProviderReference, [evidenceB.Id]), HttpStatusCode.Conflict)).Content.ReadAsStringAsync(ct),
+            StringComparison.Ordinal);
+
+        // Resolución válida: libera las cuotas, conserva el intento y audita todo (AC-019-13, AC-019-17).
+        var resolved = (await (await SendAsync(s.Super, HttpMethod.Post, resolveA, new ResolveUncertainPaymentRequest(Justification, caseA.ExternalReference,
+            [second.Id]), HttpStatusCode.OK)).Content.ReadFromJsonAsync<UncertainPaymentResponse>(ct))!;
+        Assert.Equal("Released", resolved.Status); Assert.Equal([second.Id], resolved.Resolution!.EvidenceIds); Assert.Equal([s.SofiaFutsalFee], resolved.Resolution.FeeIds);
+        Assert.Equal("Released", (await GetAsync(s.Guardian, a.Id)).Status);
+        Assert.Contains(mailbox.Messages, x => x.Type == "payment.uncertain.released" && x.To == "futsal-online@example.test");
+        Assert.Equal(1L, await ScalarAsync($"""SELECT count(*) FROM payments.audit_events WHERE "Action" = 'payment.checkout.released' AND "ResourceId" = '{a.Id}'""", ct));
+        await SendAsync(s.Super, HttpMethod.Post, resolveA, new ResolveUncertainPaymentRequest(Justification, caseA.ExternalReference, [second.Id]), HttpStatusCode.Conflict);
+        var retry = (await CheckoutAsync(s.Guardian, "uncertain-key-a3", [s.SofiaFutsalFee], HttpStatusCode.Created))!;
+        Assert.NotEqual(a.Id, retry.Id);
+
+        // Corregir la evidencia usada no cambia la resolución: la señala para revisión (AC-020-13/14).
+        await UploadAsync(s.FutsalAdmin, $"/api/payments/uncertain/{a.Id}/evidence", Encoding.UTF8.GetBytes("%PDF-1.4 el soporte rectifica"),
+            EvidenceKinds.ProviderSupportResponse, HttpStatusCode.Created, replaces: second.Id, reason: "El soporte rectificó su respuesta");
+        caseA = (await CasesAsync(s.FutsalAdmin)).Single(x => x.CheckoutId == a.Id);
+        Assert.Equal("Released", caseA.Status); Assert.StartsWith("evidence_corrected:", caseA.Resolution!.FlagReason, StringComparison.Ordinal);
+        Assert.Contains(mailbox.Messages, x => x.Type == "payment.uncertain.review" && x.To == "admin@example.test");
+
+        // Un cobro oficial tardío crea una discrepancia sin imputar (AC-019-16).
+        var referenceA = (string)(await ScalarAsync($"""SELECT "ProviderReference" FROM payments.checkouts WHERE "Id" = '{a.Id}'""", ct))!;
+        Assert.True(simulator.ForceResult(referenceA, GatewayPaymentState.Approved, a.Total, "accredited"));
+        Assert.Equal("Released", (await GetAsync(s.Guardian, a.Id)).Status);
+        Assert.Equal("Released", (await GetAsync(s.Guardian, a.Id)).Status);
+        caseA = (await CasesAsync(s.FutsalAdmin)).Single(x => x.CheckoutId == a.Id);
+        Assert.Equal("ApprovedAfterRelease", Assert.Single(caseA.Discrepancies).Kind);
+        Assert.Equal("Pending", await FeeStatusAsync(s.SofiaFutsalFee, ct));
+        Assert.Equal(0L, await ScalarAsync($"""SELECT count(*) FROM payments.allocations WHERE "FeeId" = '{s.SofiaFutsalFee}'""", ct));
+
+        // C se resuelve con un reporte de actividad cargado por el superadministrador.
+        var caseC = (await CasesAsync(s.Super, "/api/admin/uncertain-payments")).Single(x => x.CheckoutId == c.Id);
+        var evidenceC = (await (await UploadAsync(s.Super, $"/api/admin/uncertain-payments/{caseC.ClubId}/{caseC.DisciplineId}/{c.Id}/evidence",
+            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3], EvidenceKinds.AccountActivityReport, HttpStatusCode.Created))
+            .Content.ReadFromJsonAsync<FinancialEvidenceResponse>(ct))!;
+        Assert.Equal("image/png", evidenceC.ContentType);
+        var superAccess = (await (await SendAsync(s.Super, HttpMethod.Post,
+            $"/api/admin/uncertain-payments/{caseC.ClubId}/{caseC.DisciplineId}/evidence/{evidenceC.Id}/access", null, HttpStatusCode.OK))
+            .Content.ReadFromJsonAsync<EvidenceAccessResponse>(ct))!;
+        Assert.Equal(HttpStatusCode.OK, (await s.Super.GetAsync(superAccess.DownloadUrl, ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.FutsalAdmin.GetAsync(superAccess.DownloadUrl, ct)).StatusCode);
+        await SendAsync(s.Super, HttpMethod.Post, $"/api/admin/uncertain-payments/{caseC.ClubId}/{caseC.DisciplineId}/{c.Id}/resolve",
+            new ResolveUncertainPaymentRequest(Justification, caseC.ProviderReference, [evidenceC.Id]), HttpStatusCode.OK);
+
+        // Retención global configurable por el superadministrador, con mínimo legal e historia (AC-020-01).
+        await SendAsync(s.Super, HttpMethod.Put, "/api/payments/evidence-retention", new SetEvidenceRetentionRequest(5, "Muy corto"), HttpStatusCode.BadRequest);
+        await SendAsync(s.FutsalAdmin, HttpMethod.Put, "/api/payments/evidence-retention", new SetEvidenceRetentionRequest(12, "Ajuste"), HttpStatusCode.Forbidden);
+        var retention = (await (await SendAsync(s.Super, HttpMethod.Put, "/api/payments/evidence-retention", new SetEvidenceRetentionRequest(12, "Recomendación legal"),
+            HttpStatusCode.OK)).Content.ReadFromJsonAsync<EvidenceRetentionStatusResponse>(ct))!;
+        Assert.Equal(12, retention.Current.Years); Assert.Single(retention.History);
+
+        // E8: a las 48 h se avisa una sola vez del incierto B, sin cambiar su estado ni liberar cuotas (AC-019-11).
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).UncertainAlerted);
+        _time.Advance(TimeSpan.FromHours(49));
+        Assert.Equal(1, (await processor.RunOnceAsync(ct)).UncertainAlerted);
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).UncertainAlerted);
+        Assert.Contains(mailbox.Messages, x => x.Type == "payment.uncertain.overdue" && x.To == "futsal-online@example.test");
+        Assert.Equal("Uncertain", await CheckoutStatusAsync(b.Id, ct));
+        Assert.True((bool)(await ScalarAsync($"""SELECT "HoldActive" FROM payments.checkout_items WHERE "CheckoutId" = '{b.Id}'""", ct))!);
+
+        // Vencida la retención, sólo se elimina el archivo sin causa de preservación; la historia queda (AC-020-02/03).
+        _time.Advance(TimeSpan.FromDays(366 * 12));
+        Assert.Equal(1, (await processor.RunOnceAsync(ct)).EvidenceFilesDeleted);
+        Assert.NotNull(await ScalarAsync($"""SELECT "FileDeletedAt" FROM payments.evidence WHERE "Id" = '{evidenceC.Id}'""", ct));
+        Assert.Equal(4L, await ScalarAsync("""SELECT count(*) FROM payments.evidence WHERE "FileDeletedAt" IS NULL""", ct));
+        Assert.Equal(1L, await ScalarAsync($"""SELECT count(*) FROM payments.uncertain_resolutions WHERE "CheckoutId" = '{c.Id}'""", ct));
+        Assert.Equal(1L, await ScalarAsync($"""SELECT count(*) FROM payments.audit_events WHERE "Action" = 'payment.evidence.file_deleted' AND "ResourceId" = '{evidenceC.Id}'""", ct));
+        var keyC = (string)(await ScalarAsync($"""SELECT "StorageKey" FROM payments.evidence WHERE "Id" = '{evidenceC.Id}'""", ct))!;
+        await Assert.ThrowsAsync<Amazon.S3.AmazonS3Exception>(() => s3.GetObjectMetadataAsync(EvidenceBucket, keyC, ct));
+        Assert.Equal(0, (await processor.RunOnceAsync(ct)).EvidenceFilesDeleted);
+        await Assert.ThrowsAsync<PostgresException>(async () => await ScalarAsync($"""DELETE FROM payments.uncertain_resolutions WHERE "CheckoutId" = '{c.Id}'""", ct));
+    }
+
+    private static async Task<HttpResponseMessage> UploadAsync(HttpClient client, string path, byte[] content, string kind, HttpStatusCode expected,
+        Guid? replaces = null, string? reason = null)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var token = (await client.GetFromJsonAsync<AntiforgeryTokenResponse>("/api/auth/antiforgery", ct))!;
+        using var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(content);
+        file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        form.Add(file, "file", "respuesta soporte.pdf");
+        form.Add(new StringContent(kind), "kind");
+        if (replaces is not null) form.Add(new StringContent(replaces.Value.ToString()), "replacesEvidenceId");
+        if (reason is not null) form.Add(new StringContent(reason), "reason");
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = form };
+        request.Headers.Add(token.HeaderName, token.Token);
+        var response = await client.SendAsync(request, ct);
+        if (response.StatusCode != expected)
+            Assert.Fail($"POST {path}: expected {expected}, got {response.StatusCode}: {await response.Content.ReadAsStringAsync(ct)}");
+        return response;
+    }
+
     private static async Task<HttpResponseMessage> DeliverAsync(HttpClient client, string provider, GatewayNotification notification, string? bodyDataId = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/payments/webhooks/{provider}?data.id={Uri.EscapeDataString(notification.DataId)}&type={notification.Type}")
@@ -593,8 +807,15 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         return await command.ExecuteScalarAsync(ct);
     }
 
-    private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+    private WebApplicationFactory<Program> CreateFactory(string? evidenceUrl = null) => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
     {
+        if (evidenceUrl is not null)
+        {
+            builder.UseSetting("TuCuota:Payments:Evidence:ServiceUrl", evidenceUrl);
+            builder.UseSetting("TuCuota:Payments:Evidence:Bucket", EvidenceBucket);
+            builder.UseSetting("TuCuota:Payments:Evidence:AccessKey", EvidenceAccessKey);
+            builder.UseSetting("TuCuota:Payments:Evidence:SecretKey", EvidenceSecretKey);
+        }
         builder.UseSetting("ConnectionStrings:PostgreSql", _postgres.GetConnectionString());
         builder.UseSetting("TuCuota:DevelopmentAdministrator:Email", "admin@example.test");
         builder.UseSetting("TuCuota:DevelopmentAdministrator:Password", Password);

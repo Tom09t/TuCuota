@@ -270,7 +270,7 @@ public sealed partial class GatewayConnectionService(IPaymentGateway gateway, Pa
     /// operativo obliga a validar cada conexión antes de volver a cobrar; nunca genera cobros (AC-018-15–17).
     /// </summary>
     public async Task<GatewayProviderSetting> SetProviderSettingAsync(bool catalogEnabled, string globalBlock, int monitorIntervalMinutes, int failureThreshold,
-        string reason, string actorId, CancellationToken ct)
+        int? uncertainAlertHours, string reason, string actorId, CancellationToken ct)
     {
         var previous = await ProviderSettingAsync(ct);
         var now = clock.GetUtcNow();
@@ -279,6 +279,7 @@ public sealed partial class GatewayConnectionService(IPaymentGateway gateway, Pa
         {
             Id = Guid.NewGuid(), Provider = gateway.Provider, CatalogEnabled = catalogEnabled, GlobalBlock = globalBlock,
             MonitorIntervalMinutes = monitorIntervalMinutes, FailureThreshold = failureThreshold,
+            UncertainAlertHours = uncertainAlertHours ?? previous.UncertainAlertHours,
             RevalidateSince = globalBlock == ProviderBlocks.Operational ? null
                 : previous.GlobalBlock == ProviderBlocks.Operational ? now : previous.RevalidateSince,
             Reason = reason, SetBy = actorId, SetAt = now,

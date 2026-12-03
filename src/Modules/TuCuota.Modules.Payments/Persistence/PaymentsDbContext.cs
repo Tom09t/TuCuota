@@ -21,6 +21,13 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
     public DbSet<GatewayConnectionChallenge> ConnectionChallenges => Set<GatewayConnectionChallenge>();
     /// <summary>Global: el despachador recorre todos los clubes; cada mensaje conserva club y disciplina.</summary>
     public DbSet<PaymentsOutboxMessage> Outbox => Set<PaymentsOutboxMessage>();
+    public DbSet<FinancialEvidence> Evidence => Set<FinancialEvidence>();
+    /// <summary>Global: se busca por hash del token; club, disciplina y actor se revalidan en cada uso.</summary>
+    public DbSet<EvidenceAccessGrant> EvidenceAccessGrants => Set<EvidenceAccessGrant>();
+    public DbSet<UncertainResolution> UncertainResolutions => Set<UncertainResolution>();
+    public DbSet<PaymentDiscrepancy> Discrepancies => Set<PaymentDiscrepancy>();
+    /// <summary>Configuración global del superadministrador.</summary>
+    public DbSet<EvidenceRetentionSetting> EvidenceRetentionSettings => Set<EvidenceRetentionSetting>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -73,7 +80,7 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
         {
             entity.ToTable("checkouts", table =>
             {
-                table.HasCheckConstraint("ck_checkout_status", "\"Status\" IN ('Created', 'Pending', 'Approved', 'Rejected', 'Expired', 'Cancelled', 'Failed', 'Uncertain')");
+                table.HasCheckConstraint("ck_checkout_status", "\"Status\" IN ('Created', 'Pending', 'Approved', 'Rejected', 'Expired', 'Cancelled', 'Failed', 'Uncertain', 'Released')");
                 table.HasCheckConstraint("ck_checkout_provider", "\"Provider\" IN ('Simulator', 'MercadoPago')");
                 table.HasCheckConstraint("ck_checkout_amounts", "\"FeesTotal\" > 0 AND \"ServiceCharge\" >= 0 AND \"Total\" = \"FeesTotal\" + \"ServiceCharge\"");
                 table.HasCheckConstraint("ck_checkout_expiry", "\"ExpiresAt\" > \"CreatedAt\"");
@@ -150,10 +157,12 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
                 table.HasCheckConstraint("ck_provider_setting_provider", "\"Provider\" IN ('Simulator', 'MercadoPago')");
                 table.HasCheckConstraint("ck_provider_setting_block", "\"GlobalBlock\" IN ('None', 'Commercial', 'Operational')");
                 table.HasCheckConstraint("ck_provider_setting_monitor", "\"MonitorIntervalMinutes\" BETWEEN 5 AND 1440 AND \"FailureThreshold\" BETWEEN 1 AND 10");
+                table.HasCheckConstraint("ck_provider_setting_uncertain", "\"UncertainAlertHours\" BETWEEN 1 AND 720");
             });
             entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.Provider).HasMaxLength(30); entity.Property(x => x.GlobalBlock).HasMaxLength(30);
             entity.Property(x => x.Reason).HasMaxLength(500); entity.Property(x => x.SetBy).HasMaxLength(200);
+            entity.Property(x => x.UncertainAlertHours).HasDefaultValue(EvidencePolicy.DefaultUncertainAlertHours);
             entity.HasIndex(x => new { x.Provider, x.SetAt }).IsUnique();
         });
         modelBuilder.Entity<GatewayConnectionChallenge>(entity =>
@@ -188,6 +197,75 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
             entity.Property(x => x.LastError).HasMaxLength(500);
             entity.HasIndex(x => new { x.Type, x.ResourceId }).IsUnique();
             entity.HasIndex(x => new { x.Status, x.NextAttemptAt });
+        });
+        modelBuilder.Entity<FinancialEvidence>(entity =>
+        {
+            entity.ToTable("evidence", table =>
+            {
+                table.HasCheckConstraint("ck_evidence_kind", "\"Kind\" IN ('ProviderSupportResponse', 'AccountActivityReport')");
+                table.HasCheckConstraint("ck_evidence_type", "\"ContentType\" IN ('application/pdf', 'image/png', 'image/jpeg')");
+                table.HasCheckConstraint("ck_evidence_size", $"\"SizeBytes\" > 0 AND \"SizeBytes\" <= {EvidencePolicy.MaxBytes}");
+                table.HasCheckConstraint("ck_evidence_version", "(\"Version\" = 1) = (\"PreviousVersionId\" IS NULL) AND (\"Version\" = 1 OR \"CorrectionReason\" IS NOT NULL)");
+            });
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Kind).HasMaxLength(50); entity.Property(x => x.FileName).HasMaxLength(200);
+            entity.Property(x => x.ContentType).HasMaxLength(50); entity.Property(x => x.Sha256).HasMaxLength(64);
+            entity.Property(x => x.StorageKey).HasMaxLength(300); entity.Property(x => x.WrappedKey).HasMaxLength(1000);
+            entity.Property(x => x.CorrectionReason).HasMaxLength(500); entity.Property(x => x.UploadedBy).HasMaxLength(200);
+            entity.Property(x => x.UploadedByRole).HasMaxLength(50);
+            entity.HasOne<OnlineCheckout>().WithMany().HasForeignKey(x => x.CheckoutId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => x.StorageKey).IsUnique();
+            // Una sola versión por posición de la cadena y una sola versión vigente por cadena.
+            entity.HasIndex(x => new { x.RootId, x.Version }).IsUnique();
+            entity.HasIndex(x => x.PreviousVersionId).IsUnique().HasFilter("\"PreviousVersionId\" IS NOT NULL");
+            entity.HasIndex(x => new { x.ClubId, x.DisciplineId, x.CheckoutId });
+            Scope(entity);
+        });
+        modelBuilder.Entity<EvidenceAccessGrant>(entity =>
+        {
+            entity.ToTable("evidence_access_grants");
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.TokenHash).HasMaxLength(64); entity.Property(x => x.ActorId).HasMaxLength(200);
+            entity.HasIndex(x => x.TokenHash).IsUnique();
+            entity.HasOne<FinancialEvidence>().WithMany().HasForeignKey(x => x.EvidenceId).OnDelete(DeleteBehavior.Restrict);
+            // Global: el enlace se resuelve por el hash del token y después se revalida el ámbito de quien descarga.
+        });
+        modelBuilder.Entity<UncertainResolution>(entity =>
+        {
+            entity.ToTable("uncertain_resolutions", table =>
+                table.HasCheckConstraint("ck_uncertain_resolution_evidence", "cardinality(\"EvidenceIds\") > 0 AND cardinality(\"FeeIds\") > 0"));
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Provider).HasMaxLength(30); entity.Property(x => x.OperationReference).HasMaxLength(200);
+            entity.Property(x => x.Justification).HasMaxLength(2000); entity.Property(x => x.ProviderStateAtResolution).HasMaxLength(100);
+            entity.Property(x => x.ResolvedBy).HasMaxLength(200); entity.Property(x => x.SessionId).HasMaxLength(200);
+            entity.Property(x => x.FlagReason).HasMaxLength(500);
+            entity.HasOne<OnlineCheckout>().WithMany().HasForeignKey(x => x.CheckoutId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => x.CheckoutId).IsUnique();
+            Scope(entity);
+        });
+        modelBuilder.Entity<PaymentDiscrepancy>(entity =>
+        {
+            entity.ToTable("discrepancies", table =>
+            {
+                table.HasCheckConstraint("ck_discrepancy_kind", "\"Kind\" IN ('ApprovedAfterRelease')");
+                table.HasCheckConstraint("ck_discrepancy_status", "\"Status\" IN ('Open')");
+            });
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Kind).HasMaxLength(50); entity.Property(x => x.ProviderPaymentId).HasMaxLength(200);
+            entity.Property(x => x.Amount).HasPrecision(19, 2); entity.Property(x => x.Detail).HasMaxLength(500);
+            entity.Property(x => x.Status).HasMaxLength(30);
+            entity.HasOne<OnlineCheckout>().WithMany().HasForeignKey(x => x.CheckoutId).OnDelete(DeleteBehavior.Restrict);
+            // Un mismo resultado tardío no se registra dos veces.
+            entity.HasIndex(x => new { x.CheckoutId, x.Kind, x.ProviderPaymentId }).IsUnique().AreNullsDistinct(false);
+            Scope(entity);
+        });
+        modelBuilder.Entity<EvidenceRetentionSetting>(entity =>
+        {
+            entity.ToTable("evidence_retention_settings", table =>
+                table.HasCheckConstraint("ck_evidence_retention_years", $"\"Years\" BETWEEN {EvidencePolicy.MinRetentionYears} AND {EvidencePolicy.MaxRetentionYears}"));
+            entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.Reason).HasMaxLength(500); entity.Property(x => x.SetBy).HasMaxLength(200);
+            entity.HasIndex(x => x.SetAt).IsUnique();
         });
         modelBuilder.Entity<PaymentsAuditEvent>(entity =>
         {

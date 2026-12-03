@@ -13,6 +13,8 @@ import { createGuardianPortalCheckout, getGuardianPortalCheckout, listGuardianPo
 import type { OnlineCheckoutResponse, OnlineNetEstimateResponse } from './api/generated';
 import { getGatewayConnection, getGatewayProvider, revokeGatewayConnection, setGatewayProvider, startGatewayConnection, verifyGatewayConnection } from './api/generated';
 import type { GatewayProviderSettingResponse } from './api/generated';
+import { createEvidenceAccess, createEvidenceAccessAsSuperadministrator, getEvidenceRetention, listAllUncertainPayments, listUncertainPayments, resolveUncertainPaymentAsUnpaid, setEvidenceRetention } from './api/generated';
+import type { FinancialEvidenceResponse, UncertainPaymentResponse } from './api/generated';
 import type { GatewayConnectionResponse } from './api/generated';
 import './styles.css';
 
@@ -373,7 +375,7 @@ async function portalCsrfHeaders(authenticated: boolean) {
   return { [token.headerName]: token.token };
 }
 const statusLabels: Record<string, string> = { Pending: 'Pendiente', Overdue: 'Vencida', Paid: 'Pagada' };
-const checkoutLabels: Record<string, string> = { Created: 'Iniciando', Pending: 'En curso', Approved: 'Aprobado', Rejected: 'Rechazado', Expired: 'Vencido', Cancelled: 'Cancelado', Failed: 'No iniciado', Uncertain: 'En revisión' };
+const checkoutLabels: Record<string, string> = { Created: 'Iniciando', Pending: 'En curso', Approved: 'Aprobado', Rejected: 'Rechazado', Expired: 'Vencido', Cancelled: 'Cancelado', Failed: 'No iniciado', Uncertain: 'En revisión', Released: 'Sin cobro' };
 const checkoutMessages: Record<string, string> = {
   Pending: 'Estamos esperando la confirmación de la pasarela. Cerrar esta página no cancela el pago.',
   Approved: 'Pago aprobado. Las cuotas quedaron pagadas.',
@@ -382,6 +384,7 @@ const checkoutMessages: Record<string, string> = {
   Cancelled: 'El pago se canceló. Las cuotas siguen pendientes.',
   Failed: 'No fue posible iniciar el pago. Las cuotas siguen pendientes.',
   Uncertain: 'No pudimos confirmar el resultado. Las cuotas quedan reservadas mientras el club lo revisa.',
+  Released: 'Se verificó con el proveedor que este pago no se cobró. Las cuotas siguen pendientes y podés intentar de nuevo.',
 };
 
 /** Contrato del simulador: sólo existe en Desarrollo, por eso no forma parte del OpenAPI publicado. */
@@ -447,13 +450,92 @@ function OnlineCollectionAccount() {
   </section>;
 }
 
+const evidenceKindLabels: Record<string, string> = { ProviderSupportResponse: 'Respuesta del soporte del proveedor', AccountActivityReport: 'Reporte de actividad de la cuenta' };
+const uncertainStatusLabels: Record<string, string> = { Uncertain: 'Incierto', Released: 'Resuelto como impago' };
+
+/** R6.6 — Un pago incierto con su evidencia (SPEC-019/020). El administrador aporta evidencia; sólo el superadministrador resuelve. */
+function UncertainCase({ item, superadmin }: { item: UncertainPaymentResponse; superadmin: boolean }) {
+  const [kind, setKind] = useState('ProviderSupportResponse'); const [file, setFile] = useState<File | null>(null);
+  const [replaces, setReplaces] = useState(''); const [reason, setReason] = useState('');
+  const [justification, setJustification] = useState(''); const [reference, setReference] = useState(''); const [chosen, setChosen] = useState<string[]>([]);
+  const queryKey = [superadmin ? 'uncertain-all' : 'uncertain'];
+  const base = superadmin ? `/api/admin/uncertain-payments/${item.clubId}/${item.disciplineId}` : '/api/payments/uncertain';
+  const upload = useMutation({ mutationFn: async () => {
+    const form = new FormData(); form.append('file', file!); form.append('kind', kind);
+    if (replaces) { form.append('replacesEvidenceId', replaces); form.append('reason', reason); }
+    const response = await fetch(`${base}/${item.checkoutId}/evidence`, { ...credentials, method: 'POST', body: form, headers: { Accept: 'application/json', ...await csrfHeaders() } });
+    if (!response.ok) throw new Error(`Upload failed with HTTP ${response.status}.`);
+  }, onSuccess: () => { setFile(null); setReplaces(''); setReason(''); queryClient.invalidateQueries({ queryKey }); } });
+  const open = useMutation({ mutationFn: async (evidence: FinancialEvidenceResponse) => superadmin
+    ? createEvidenceAccessAsSuperadministrator(item.clubId, item.disciplineId, evidence.id, '', { ...credentials, headers: await csrfHeaders() })
+    : createEvidenceAccess(evidence.id, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: data => window.open(data.downloadUrl, '_blank', 'noopener') });
+  const resolve = useMutation({ mutationFn: async () => resolveUncertainPaymentAsUnpaid(item.clubId, item.disciplineId, item.checkoutId,
+    { justification, operationReference: reference, evidenceIds: chosen }, '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey }) });
+  const current = item.evidence.filter(e => !e.replacedAt && !e.fileDeletedAt);
+  return <li className="stacked"><div>
+    <p><strong>{uncertainStatusLabels[item.status] ?? item.status}</strong> · {money(item.total)} {item.currency} · iniciado {new Date(item.createdAt).toLocaleString('es-AR')} · {item.items.length} cuota(s)</p>
+    <p className="hint">Referencia {item.externalReference}{item.providerReference ? ` · pasarela ${item.providerReference}` : ''}{item.providerPaymentId ? ` · pago ${item.providerPaymentId}` : ''}{item.statusDetail ? ` · ${item.statusDetail}` : ''}</p>
+    {item.status === 'Uncertain' && <p>Las cuotas siguen protegidas mientras se confirma el resultado con el proveedor.{item.uncertainAlertedAt ? ' Superó el plazo de alerta.' : ''}</p>}
+    {item.resolution && <p>Resuelto el {new Date(item.resolution.resolvedAt).toLocaleString('es-AR')}: {item.resolution.justification}{item.resolution.flaggedAt ? ' · señalado para revisión' : ''}</p>}
+    {item.discrepancies.map(d => <p role="alert" key={d.id}>Discrepancia: el proveedor informó un cobro posterior{d.amount != null ? ` de ${money(d.amount)}` : ''}. No se imputó nada.</p>)}
+    {item.evidence.length > 0 && <ul>{item.evidence.map(e => <li key={e.id}><span>{evidenceKindLabels[e.kind] ?? e.kind} · v{e.version} · {e.fileName}{e.replacedAt ? ' · reemplazada' : ''}{e.fileDeletedAt ? ' · archivo eliminado por retención' : ''}{e.correctionReason ? ` · ${e.correctionReason}` : ''}</span>
+      {!e.fileDeletedAt && <button className="secondary" disabled={open.isPending} onClick={() => open.mutate(e)}>Ver</button>}</li>)}</ul>}
+    <form onSubmit={event => { event.preventDefault(); upload.mutate(); }}>
+      <label>Tipo<select value={kind} onChange={event => setKind(event.target.value)}>{Object.entries(evidenceKindLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <label>Archivo (PDF, JPG o PNG, hasta 10 MB)<input type="file" accept="application/pdf,image/png,image/jpeg" required onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>
+      {current.length > 0 && <label>Corrige a<select value={replaces} onChange={event => setReplaces(event.target.value)}><option value="">Ninguna (evidencia nueva)</option>{current.map(e => <option key={e.id} value={e.id}>{e.fileName} (v{e.version})</option>)}</select></label>}
+      {replaces && <label>Motivo de la corrección<input required minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>}
+      <button disabled={upload.isPending || !file || (item.status !== 'Uncertain' && !replaces)}>Agregar evidencia</button></form>
+    {upload.isError && <p role="alert">No fue posible cargar el archivo. Verificá tipo y tamaño.</p>}
+    {superadmin && item.status === 'Uncertain' && <form onSubmit={event => { event.preventDefault(); resolve.mutate(); }}>
+      <h4>Resolver como impago</h4>
+      <p>Sólo con evidencia del proveedor que identifique la operación. Si la pasarela confirma un cobro, no se puede resolver.</p>
+      {current.map(e => <label key={e.id}><input type="checkbox" checked={chosen.includes(e.id)} onChange={event => setChosen(event.target.checked ? [...chosen, e.id] : chosen.filter(x => x !== e.id))} /> {e.fileName}</label>)}
+      <label>Referencia que figura en la evidencia<input required value={reference} onChange={event => setReference(event.target.value.trim())} /></label>
+      <label>Justificación<input required minLength={20} maxLength={2000} value={justification} onChange={event => setJustification(event.target.value)} /></label>
+      <button className="danger" disabled={resolve.isPending || chosen.length === 0 || justification.trim().length < 20 || reference.length === 0}>Liberar cuotas</button>
+      {resolve.isError && <p role="alert">No fue posible resolver: revisá evidencia y referencia, o la pasarela confirmó un cobro.</p>}
+    </form>}
+  </div></li>;
+}
+
+function UncertainPayments({ superadmin }: { superadmin: boolean }) {
+  const cases = useQuery({ queryKey: [superadmin ? 'uncertain-all' : 'uncertain'],
+    queryFn: () => superadmin ? listAllUncertainPayments('', credentials) : listUncertainPayments('', credentials) });
+  if (!cases.data?.length && !cases.isError) return null;
+  return <section aria-labelledby="uncertain-title"><h2 id="uncertain-title">Pagos online inciertos</h2>
+    {cases.isError && <p role="alert">No fue posible consultar los pagos inciertos.</p>}
+    <ul>{cases.data?.map(item => <UncertainCase key={item.checkoutId} item={item} superadmin={superadmin} />)}</ul>
+  </section>;
+}
+
+/** R6.6 — Retención global de evidencia (E10; mínimo 10 años, a confirmar con asesoramiento legal). */
+function EvidenceRetentionSettings() {
+  const status = useQuery({ queryKey: ['evidence-retention'], queryFn: () => getEvidenceRetention('', credentials), retry: false });
+  const [years, setYears] = useState(10); const [reason, setReason] = useState('');
+  useEffect(() => { if (status.data) setYears(status.data.current.years); }, [status.data]);
+  const save = useMutation({ mutationFn: async () => setEvidenceRetention({ years, reason }, '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: () => { setReason(''); queryClient.invalidateQueries({ queryKey: ['evidence-retention'] }); } });
+  if (status.isError) return null;
+  return <section aria-labelledby="retention-title"><h2 id="retention-title">Conservación de evidencia</h2>
+    {status.data && <p>Los archivos se conservan {status.data.current.years} años y no se eliminan mientras haya un pago incierto, una revisión o una discrepancia abierta.</p>}
+    <form onSubmit={event => { event.preventDefault(); save.mutate(); }}>
+      <label>Años<input type="number" min={10} max={30} required value={years} onChange={event => setYears(Number(event.target.value))} /></label>
+      <label>Motivo<input required minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
+      <button disabled={save.isPending || reason.trim().length < 3}>Guardar</button></form>
+    {save.isError && <p role="alert">No fue posible guardar la retención.</p>}
+  </section>;
+}
+
 /** R6.5 — Catálogo, bloqueo global y monitoreo del proveedor de pagos (sólo superadministrador; SPEC-018). */
 function PaymentProviderSettings() {
   const status = useQuery({ queryKey: ['gateway-provider'], queryFn: () => getGatewayProvider('', credentials), retry: false });
   const [catalogEnabled, setCatalogEnabled] = useState(true); const [globalBlock, setGlobalBlock] = useState('None');
   const [interval, setMonitorInterval] = useState(15); const [threshold, setThreshold] = useState(3); const [reason, setReason] = useState('');
-  useEffect(() => { const current = status.data?.current; if (current) { setCatalogEnabled(current.catalogEnabled); setGlobalBlock(current.globalBlock); setMonitorInterval(current.monitorIntervalMinutes); setThreshold(current.failureThreshold); } }, [status.data]);
-  const save = useMutation({ mutationFn: async () => setGatewayProvider({ catalogEnabled, globalBlock, monitorIntervalMinutes: interval, failureThreshold: threshold, reason },
+  const [alertHours, setAlertHours] = useState(48);
+  useEffect(() => { const current = status.data?.current; if (current) { setCatalogEnabled(current.catalogEnabled); setGlobalBlock(current.globalBlock); setMonitorInterval(current.monitorIntervalMinutes); setThreshold(current.failureThreshold); setAlertHours(current.uncertainAlertHours); } }, [status.data]);
+  const save = useMutation({ mutationFn: async () => setGatewayProvider({ catalogEnabled, globalBlock, monitorIntervalMinutes: interval, failureThreshold: threshold, reason, uncertainAlertHours: alertHours },
     '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setReason(''); queryClient.invalidateQueries({ queryKey: ['gateway-provider'] }); } });
   if (status.isError) return null;
   const current = status.data?.current;
@@ -465,6 +547,7 @@ function PaymentProviderSettings() {
       <label>Bloqueo global<select value={globalBlock} onChange={event => setGlobalBlock(event.target.value)}>{Object.entries(providerBlockLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label>Verificar cada (minutos)<input type="number" min={5} max={1440} required value={interval} onChange={event => setMonitorInterval(Number(event.target.value))} /></label>
       <label>Fallas consecutivas para suspender<input type="number" min={1} max={10} required value={threshold} onChange={event => setThreshold(Number(event.target.value))} /></label>
+      <label>Horas para alertar un pago incierto<input type="number" min={1} max={720} required value={alertHours} onChange={event => setAlertHours(Number(event.target.value))} /></label>
       <label>Motivo<input required minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
       <button disabled={save.isPending || reason.trim().length < 3}>Guardar configuración</button></form>
     {save.isError && <p role="alert">No fue posible guardar la configuración.</p>}
@@ -647,6 +730,7 @@ function App() {
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <TenantCommercial canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <ExternalPayments canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {session.data.role === 'DisciplineAdministrator' && <OnlineCollectionAccount />}
+      {session.data.role === 'DisciplineAdministrator' && <UncertainPayments superadmin={false} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <FinancialDashboard isDelegate={isDelegate} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <GuardianLinks canWrite={session.data.role === 'DisciplineAdministrator'} />}
       <TestMailbox />
@@ -655,6 +739,8 @@ function App() {
         {addClub.isError && <p role="alert">No fue posible crear el club. Verificá el slug.</p>}<label>Motivo para cambiar el estado<input minLength={3} maxLength={500} value={clubStatusReason} onChange={event => setClubStatusReason(event.target.value)} /></label><ul>{clubs.data?.map(club => <li key={club.id}><div><strong>{club.name}</strong><span>/{club.slug} · {club.isActive ? 'Activo' : 'Inactivo'}</span></div><button className={club.isActive ? 'danger' : 'secondary'} disabled={changeClubStatus.isPending || clubStatusReason.length < 3} onClick={() => changeClubStatus.mutate({ id: club.id, active: club.isActive })}>{club.isActive ? 'Inactivar' : 'Reactivar'}</button></li>)}</ul>{changeClubStatus.isError && <p role="alert">No fue posible cambiar el estado del club.</p>}</section>
         <CommercialCenter clubs={clubs.data ?? []} />
         <PaymentProviderSettings />
+        <UncertainPayments superadmin />
+        <EvidenceRetentionSettings />
         <section aria-labelledby="delegate-title"><h2 id="delegate-title">Primer delegado</h2><form onSubmit={submit(() => addDelegate.mutate())}>
           <label>Club<select required value={delegateClub} onChange={event => setDelegateClub(event.target.value)}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label>
           <label>Correo<input type="email" required value={delegateEmail} onChange={event => setDelegateEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={delegatePassword} onChange={event => setDelegatePassword(event.target.value)} /></label><button disabled={addDelegate.isPending}>Crear primer delegado</button>

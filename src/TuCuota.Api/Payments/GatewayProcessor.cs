@@ -9,7 +9,7 @@ using TuCuota.Modules.Payments.Persistence;
 namespace TuCuota.Api.Payments;
 
 public sealed record GatewayProcessorRun(int InboxProcessed, int InboxIgnored, int InboxRetried, int Swept, int OutboxDispatched, int OutboxRetried, int TokensRenewed = 0,
-    int ConnectionsChecked = 0);
+    int ConnectionsChecked = 0, int UncertainAlerted = 0, int EvidenceFilesDeleted = 0);
 
 /// <summary>
 /// R6.2 — Procesa notificaciones del inbox, consulta checkouts abiertos que nadie consultó (barrido) y despacha el outbox.
@@ -28,7 +28,32 @@ public sealed partial class GatewayProcessor(IServiceScopeFactory scopes, IPayme
         var swept = await SweepAsync(ct);
         var (dispatched, outboxRetried) = await DispatchOutboxAsync(ct);
         var (renewed, checkedConnections) = await RenewConnectionsAsync(ct);
-        return new GatewayProcessorRun(processed, ignored, retried, swept, dispatched, outboxRetried, renewed, checkedConnections);
+        var (alerted, deleted) = await UncertainAndRetentionAsync(ct);
+        return new GatewayProcessorRun(processed, ignored, retried, swept, dispatched, outboxRetried, renewed, checkedConnections, alerted, deleted);
+    }
+
+    /// <summary>
+    /// R6.6: avisa los pagos inciertos que superaron el plazo del proveedor (E8) y aplica la retención de evidencia (E10) cuando hay un
+    /// repositorio de evidencia configurado.
+    /// </summary>
+    private async Task<(int Alerted, int Deleted)> UncertainAndRetentionAsync(CancellationToken ct)
+    {
+        int alerted = 0, deleted = 0;
+        int alertHours; int? retentionYears = null;
+        await using (var settings = scopes.CreateAsyncScope())
+        {
+            alertHours = (await settings.ServiceProvider.GetRequiredService<GatewayConnectionService>().ProviderSettingAsync(ct)).UncertainAlertHours;
+            if (settings.ServiceProvider.GetService<Evidence.EvidenceService>() is { } evidence) retentionYears = (await evidence.RetentionAsync(ct)).Years;
+        }
+        foreach (var clubId in await ClubsAsync(ct))
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<TenantContext>().SetClub(clubId);
+            alerted += await scope.ServiceProvider.GetRequiredService<Evidence.UncertainPaymentService>().AlertOverdueAsync(clubId, alertHours, ct);
+            if (retentionYears is { } years)
+                deleted += await scope.ServiceProvider.GetRequiredService<Evidence.EvidenceService>().ApplyRetentionAsync(clubId, years, ct);
+        }
+        return (alerted, deleted);
     }
 
     /// <summary>

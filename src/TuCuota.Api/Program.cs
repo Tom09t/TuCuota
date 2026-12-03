@@ -90,11 +90,7 @@ if (string.Equals(gatewayProvider, TuCuota.Modules.Payments.Domain.GatewayProvid
         return simulator;
     });
     builder.Services.AddSingleton<TuCuota.Modules.Payments.Gateway.IPaymentGateway>(sp => sp.GetRequiredService<TuCuota.Modules.Payments.Gateway.SimulatedPaymentGateway>());
-    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayTokenProtector>();
-    builder.Services.AddScoped<TuCuota.Api.Payments.GatewayConnectionService>();
-    builder.Services.AddScoped<TuCuota.Api.Payments.OnlineCheckoutService>();
-    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayProcessor>();
-    builder.Services.AddHostedService<TuCuota.Api.Payments.GatewayProcessorService>();
+    AddOnlinePayments(builder);
 }
 else if (string.Equals(gatewayProvider, TuCuota.Modules.Payments.Domain.GatewayProviders.MercadoPago, StringComparison.Ordinal))
 {
@@ -107,15 +103,31 @@ else if (string.Equals(gatewayProvider, TuCuota.Modules.Payments.Domain.GatewayP
     builder.Services.AddSingleton(mercadoPago);
     builder.Services.AddSingleton<TuCuota.Modules.Payments.Gateway.IPaymentGateway>(sp => new TuCuota.Modules.Payments.Gateway.MercadoPagoGateway(
         new HttpClient { BaseAddress = mercadoPago.ApiBaseUrl, Timeout = TimeSpan.FromSeconds(15) }, mercadoPago, sp.GetRequiredService<TimeProvider>()));
-    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayTokenProtector>();
-    builder.Services.AddScoped<TuCuota.Api.Payments.GatewayConnectionService>();
-    builder.Services.AddScoped<TuCuota.Api.Payments.OnlineCheckoutService>();
-    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayProcessor>();
-    builder.Services.AddHostedService<TuCuota.Api.Payments.GatewayProcessorService>();
+    AddOnlinePayments(builder);
 }
 else if (!string.IsNullOrWhiteSpace(gatewayProvider) && !string.Equals(gatewayProvider, "None", StringComparison.Ordinal))
 {
     throw new InvalidOperationException($"Payment gateway '{gatewayProvider}' is not implemented yet.");
+}
+// Servicios comunes a cualquier pasarela configurada (R6.1–R6.6).
+static void AddOnlinePayments(WebApplicationBuilder builder)
+{
+    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayTokenProtector>();
+    builder.Services.AddScoped<TuCuota.Api.Payments.GatewayConnectionService>();
+    builder.Services.AddScoped<TuCuota.Api.Payments.OnlineCheckoutService>();
+    builder.Services.AddScoped<TuCuota.Api.Payments.Evidence.PaymentsNotices>();
+    builder.Services.AddScoped<TuCuota.Api.Payments.Evidence.UncertainPaymentService>();
+    // R6.6 (E10): repositorio privado compatible con S3. Sin configuración no se aceptan evidencias ni resoluciones excepcionales.
+    var evidence = builder.Configuration.GetSection("TuCuota:Payments:Evidence").Get<TuCuota.Api.Payments.Evidence.EvidenceStorageOptions>();
+    if (evidence is { IsConfigured: true })
+    {
+        builder.Services.AddSingleton(evidence);
+        builder.Services.AddSingleton<TuCuota.Api.Payments.Evidence.IEvidenceStore, TuCuota.Api.Payments.Evidence.S3EvidenceStore>();
+        builder.Services.AddSingleton<TuCuota.Api.Payments.Evidence.EvidenceCipher>();
+        builder.Services.AddScoped<TuCuota.Api.Payments.Evidence.EvidenceService>();
+    }
+    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayProcessor>();
+    builder.Services.AddHostedService<TuCuota.Api.Payments.GatewayProcessorService>();
 }
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
@@ -237,6 +249,7 @@ app.MapRegularizationEndpoints();
 app.MapPaymentEndpoints();
 app.MapOnlineCheckoutEndpoints();
 app.MapGatewayConnectionEndpoints();
+TuCuota.Api.Payments.Evidence.UncertainPaymentEndpoints.MapUncertainPaymentEndpoints(app);
 app.MapGatewayWebhookEndpoints();
 app.MapReportingEndpoints();
 app.MapGuardianLinkEndpoints();

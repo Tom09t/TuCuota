@@ -48,7 +48,8 @@ public sealed record CheckoutCreationResult(CheckoutCreationFailure Failure, Onl
 /// transacción por cambio de estado (ADR-0010). La pasarela nunca se invoca con transacciones abiertas ni cuotas bloqueadas.
 /// </summary>
 public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, GatewayConnectionService connections, BillingDbContext billing,
-    PaymentsDbContext payments, CommercialDbContext commercial, TenantContext tenant, TimeProvider clock, Microsoft.Extensions.Options.IOptions<OnlineCheckoutOptions> options, ILogger<OnlineCheckoutService> logger)
+    PaymentsDbContext payments, CommercialDbContext commercial, TenantContext tenant, TimeProvider clock, Microsoft.Extensions.Options.IOptions<OnlineCheckoutOptions> options, ILogger<OnlineCheckoutService> logger,
+    Evidence.PaymentsNotices notices)
 {
     public const int MaxFees = 60;
     private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("America/Argentina/Buenos_Aires");
@@ -209,6 +210,11 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
                     c => c.StatusDetail = "gateway_session_not_created", ct);
             return await LoadAsync(clubId, disciplineId, checkoutId, ct);
         }
+        if (checkout.Status == CheckoutStatuses.Released && checkout.ProviderReference is not null)
+        {
+            await CheckAfterReleaseAsync(checkout, correlationId, ct);
+            return await LoadAsync(clubId, disciplineId, checkoutId, ct);
+        }
         if (checkout.Status != CheckoutStatuses.Pending || checkout.ProviderReference is null) return checkout;
 
         GatewayCheckoutStatus status;
@@ -261,6 +267,63 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
         return await LoadAsync(clubId, disciplineId, checkoutId, ct);
     }
 
+    /// <summary>
+    /// AC-019-16: un checkout liberado excepcionalmente se sigue consultando. Si el proveedor confirma un cobro, se registra una discrepancia y
+    /// se señala la resolución; nunca se imputa automáticamente ni se cambia el estado.
+    /// </summary>
+    private async Task CheckAfterReleaseAsync(OnlineCheckout checkout, string correlationId, CancellationToken ct)
+    {
+        GatewayCheckoutStatus status;
+        try
+        {
+            var token = checkout.ConnectionId is { } connectionId ? await connections.GetTokenAsync(checkout.ClubId, checkout.DisciplineId, connectionId, ct) : null;
+            if (token is null) return;
+            status = await gateway.GetCheckoutStatusAsync(checkout.ProviderReference!, token, ct);
+        }
+        catch (Exception exception) when (exception is GatewayUnavailableException or GatewayAuthorizationException or HttpRequestException or TaskCanceledException
+            && !ct.IsCancellationRequested)
+        {
+            return;
+        }
+        tenant.SetDiscipline(checkout.ClubId, checkout.DisciplineId);
+        var now = clock.GetUtcNow();
+        var created = false;
+        await using (var transaction = await payments.Database.BeginTransactionAsync(ct))
+        {
+            await ScopeAsync(payments, checkout.ClubId, checkout.DisciplineId, ct);
+            await payments.Checkouts.Where(x => x.Id == checkout.Id && x.Status == CheckoutStatuses.Released)
+                .ExecuteUpdateAsync(x => x.SetProperty(c => c.LastSyncedAt, now), ct);
+            // Sólo un cobro confirmado con importe contradice la resolución (el mismo criterio que impide resolver, AC-019-15).
+            if (status.State == GatewayPaymentState.Approved && status.PaidAmount is > 0
+                && !await payments.Discrepancies.AnyAsync(x => x.CheckoutId == checkout.Id && x.Kind == DiscrepancyKinds.ApprovedAfterRelease
+                    && x.ProviderPaymentId == status.ProviderPaymentId, ct))
+            {
+                var discrepancy = new PaymentDiscrepancy
+                {
+                    Id = Guid.NewGuid(), ClubId = checkout.ClubId, DisciplineId = checkout.DisciplineId, CheckoutId = checkout.Id,
+                    Kind = DiscrepancyKinds.ApprovedAfterRelease, ProviderPaymentId = status.ProviderPaymentId, Amount = status.PaidAmount,
+                    Detail = $"approved_after_release:{status.Detail}", DetectedAt = now, Status = "Open",
+                };
+                payments.Discrepancies.Add(discrepancy);
+                await payments.UncertainResolutions.Where(x => x.CheckoutId == checkout.Id && x.FlaggedAt == null).ExecuteUpdateAsync(x => x
+                    .SetProperty(r => r.FlaggedAt, now).SetProperty(r => r.FlagReason, "approved_after_release"), ct);
+                payments.AuditEvents.Add(Audit(checkout, $"system:{gateway.Provider}", "gateway", null, correlationId, "payment.discrepancy.detected", null,
+                    new { DiscrepancyId = discrepancy.Id, discrepancy.Kind, status.ProviderPaymentId, status.PaidAmount }));
+                await payments.SaveChangesAsync(ct);
+                created = true;
+            }
+            await transaction.CommitAsync(ct);
+            payments.ChangeTracker.Clear();
+        }
+        if (created)
+        {
+            LogDiscrepancy(logger, checkout.Id, status.ProviderPaymentId);
+            await notices.NotifyDisciplineAsync(checkout.ClubId, checkout.DisciplineId, "payment.discrepancy", "Discrepancia en un pago online",
+                "El proveedor informó un cobro aprobado para un pago que se había resuelto como impago. No se imputó nada automáticamente: " +
+                "el caso queda abierto para revisión.", ct);
+        }
+    }
+
     private async Task ApproveAsync(Guid checkoutId, GatewayCheckoutStatus status, string correlationId, CancellationToken ct)
     {
         var connection = billing.Database.GetDbConnection();
@@ -292,6 +355,7 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
             {
                 // SPEC-019: sin segunda imputación automática; las cuotas siguen protegidas hasta resolver la discrepancia.
                 checkout.Status = CheckoutStatuses.Uncertain; checkout.StatusDetail = problem; checkout.ProviderPaymentId = status.ProviderPaymentId;
+                checkout.UncertainSince = now;
                 checkout.LastSyncedAt = now; checkout.LastSyncError = null; checkout.Version++;
                 payments.AuditEvents.Add(Audit(checkout, actorId, "gateway", null, correlationId, "payment.checkout.uncertain", previous,
                     new { checkout.Status, Detail = problem, status.ProviderPaymentId, status.PaidAmount, Expected = checkout.Total }));
@@ -431,6 +495,9 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Gateway session creation failed for checkout {CheckoutId}: {Error}")]
     private static partial void LogSessionFailed(ILogger logger, Guid checkoutId, string? error);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Released checkout {CheckoutId} reported approved by the gateway ({ProviderPaymentId}): discrepancy opened.")]
+    private static partial void LogDiscrepancy(ILogger logger, Guid checkoutId, string? providerPaymentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Checkout {CheckoutId} marked uncertain: {Problem}")]
     private static partial void LogUncertain(ILogger logger, Guid checkoutId, string problem);

@@ -27,21 +27,27 @@ public static class CheckoutStatuses
     public const string Failed = "Failed";
     /// <summary>Resultado contradictorio o no imputable: las cuotas siguen protegidas hasta su resolución (SPEC-019).</summary>
     public const string Uncertain = "Uncertain";
+    /// <summary>
+    /// Incierto liberado como impago por resolución excepcional del superadministrador con evidencia (R6.6). Conserva el intento; un
+    /// resultado oficial posterior crea una discrepancia y nunca una imputación automática.
+    /// </summary>
+    public const string Released = "Released";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
-        { Created, Pending, Approved, Rejected, Expired, Cancelled, Failed, Uncertain };
+        { Created, Pending, Approved, Rejected, Expired, Cancelled, Failed, Uncertain, Released };
 
     /// <summary>Estados que mantienen protegidas las cuotas del checkout.</summary>
     public static readonly IReadOnlySet<string> Holding = new HashSet<string>(StringComparer.Ordinal) { Created, Pending, Uncertain };
 
     /// <summary>Estados finales que liberan las cuotas sin cancelarlas.</summary>
-    public static readonly IReadOnlySet<string> Releasing = new HashSet<string>(StringComparer.Ordinal) { Rejected, Expired, Cancelled, Failed };
+    public static readonly IReadOnlySet<string> Releasing = new HashSet<string>(StringComparer.Ordinal) { Rejected, Expired, Cancelled, Failed, Released };
 
     private static readonly Dictionary<string, string[]> Transitions = new(StringComparer.Ordinal)
     {
         [Created] = [Pending, Failed],
         [Pending] = [Approved, Rejected, Expired, Cancelled, Uncertain],
-        [Uncertain] = [],
+        [Uncertain] = [Released],
+        [Released] = [],
         [Approved] = [],
         [Rejected] = [],
         [Expired] = [],
@@ -87,6 +93,10 @@ public sealed class OnlineCheckout
     public required string RequestHash { get; init; }
     /// <summary>Cuenta receptora con la que se creó: un pago iniciado conserva su configuración (SPEC-017).</summary>
     public Guid? ConnectionId { get; init; }
+    /// <summary>Desde cuándo está incierto: cuenta el plazo de alerta del proveedor (E8).</summary>
+    public DateTimeOffset? UncertainSince { get; set; }
+    /// <summary>Aviso de plazo superado ya enviado: se avisa una sola vez y no cambia el estado (AC-019-11).</summary>
+    public DateTimeOffset? UncertainAlertedAt { get; set; }
     public long Version { get; set; }
 }
 
@@ -322,6 +332,8 @@ public sealed class GatewayProviderSetting
     /// <summary>Reactivación tras un bloqueo operativo global: cada conexión vuelve a cobrar recién después de validarse (AC-018-15/16).</summary>
     /// <remarks>Fecha de esa reactivación; se conserva en las versiones siguientes mientras no vuelva a bloquearse.</remarks>
     public DateTimeOffset? RevalidateSince { get; init; }
+    /// <summary>Horas de incertidumbre antes de alertar a la disciplina y al superadministrador (E8: 48 h).</summary>
+    public int UncertainAlertHours { get; init; } = EvidencePolicy.DefaultUncertainAlertHours;
     public required string Reason { get; init; }
     public required string SetBy { get; init; }
     public required DateTimeOffset SetAt { get; init; }

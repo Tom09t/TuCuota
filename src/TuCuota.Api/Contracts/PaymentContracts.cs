@@ -44,11 +44,12 @@ public sealed record GatewayConnectionStatusResponse(bool GatewayConfigured, str
 
 /// <summary>R6.5 — Configuración global de un proveedor (sólo superadministrador; SPEC-018).</summary>
 public sealed record GatewayProviderSettingResponse(Guid? Id, string Provider, bool CatalogEnabled, string GlobalBlock, int MonitorIntervalMinutes,
-    int FailureThreshold, DateTimeOffset? RevalidateSince, string Reason, string SetBy, DateTimeOffset? SetAt);
+    int FailureThreshold, DateTimeOffset? RevalidateSince, string Reason, string SetBy, DateTimeOffset? SetAt, int UncertainAlertHours);
 
 public sealed record GatewayProviderStatusResponse(GatewayProviderSettingResponse Current, List<GatewayProviderSettingResponse> History);
 
-public sealed record SetGatewayProviderSettingRequest(bool CatalogEnabled, string? GlobalBlock, int MonitorIntervalMinutes, int FailureThreshold, string? Reason);
+public sealed record SetGatewayProviderSettingRequest(bool CatalogEnabled, string? GlobalBlock, int MonitorIntervalMinutes, int FailureThreshold, string? Reason,
+    int? UncertainAlertHours = null);
 
 public sealed record StartGatewayConnectionResponse(Guid ChallengeId, int ExpiresInSeconds, int ResendAfterSeconds, string MaskedEmail);
 
@@ -64,3 +65,32 @@ public sealed record SimulatedAuthorizeRequest(string? State, string? RedirectUr
 public sealed record SimulatedAuthorizeResponse(string RedirectUrl);
 
 public sealed record SimulatedSellerHealthRequest(bool CanCollect);
+
+/// <summary>R6.6 — Evidencia financiera de un pago incierto (SPEC-020), sin contenido ni claves.</summary>
+public sealed record FinancialEvidenceResponse(Guid Id, Guid CheckoutId, Guid RootId, Guid? PreviousVersionId, int Version, string Kind, string FileName,
+    string ContentType, long SizeBytes, string Sha256, string? CorrectionReason, string UploadedBy, string UploadedByRole, DateTimeOffset UploadedAt,
+    DateTimeOffset? ReplacedAt, Guid? ReplacedById, DateTimeOffset? FileDeletedAt);
+
+public sealed record EvidenceAccessResponse(string DownloadUrl, DateTimeOffset ExpiresAt);
+
+public sealed record UncertainResolutionResponse(Guid Id, string OperationReference, string Justification, List<Guid> EvidenceIds, List<Guid> FeeIds,
+    string ProviderStateAtResolution, string ResolvedBy, DateTimeOffset ResolvedAt, DateTimeOffset? FlaggedAt, string? FlagReason);
+
+public sealed record PaymentDiscrepancyResponse(Guid Id, string Kind, string? ProviderPaymentId, decimal? Amount, string Detail, DateTimeOffset DetectedAt,
+    string Status);
+
+public sealed record UncertainPaymentItemResponse(Guid FeeId, DateOnly Period, decimal Amount);
+
+/// <summary>Pago online incierto o resuelto, con su evidencia, resolución y discrepancias (SPEC-019).</summary>
+public sealed record UncertainPaymentResponse(Guid CheckoutId, Guid ClubId, Guid DisciplineId, string Provider, string Status, string? StatusDetail,
+    string ExternalReference, string? ProviderReference, string? ProviderPaymentId, decimal Total, string Currency, DateTimeOffset CreatedAt,
+    DateTimeOffset? UncertainSince, DateTimeOffset? UncertainAlertedAt, List<UncertainPaymentItemResponse> Items, List<FinancialEvidenceResponse> Evidence,
+    UncertainResolutionResponse? Resolution, List<PaymentDiscrepancyResponse> Discrepancies);
+
+public sealed record ResolveUncertainPaymentRequest(string? Justification, string? OperationReference, List<Guid>? EvidenceIds);
+
+public sealed record EvidenceRetentionResponse(int Years, string Reason, string SetBy, DateTimeOffset? SetAt);
+
+public sealed record EvidenceRetentionStatusResponse(EvidenceRetentionResponse Current, List<EvidenceRetentionResponse> History);
+
+public sealed record SetEvidenceRetentionRequest(int Years, string? Reason);

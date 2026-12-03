@@ -166,16 +166,18 @@ public static class GatewayConnectionEndpoints
         // Límites técnicos (SPEC-018): no verificar más seguido de lo que admite la API ni dejar cuentas sin verificar más de un día.
         if (request.MonitorIntervalMinutes is < 5 or > 1440) errors["monitorIntervalMinutes"] = ["Entre 5 y 1440 minutos."];
         if (request.FailureThreshold is < 1 or > 10) errors["failureThreshold"] = ["Entre 1 y 10 fallas."];
+        if (request.UncertainAlertHours is < 1 or > 720) errors["uncertainAlertHours"] = ["Entre 1 y 720 horas."];
         var reason = (request.Reason ?? string.Empty).Trim();
         if (reason.Length is < 3 or > 500) errors["reason"] = ["Indicá el motivo (3 a 500 caracteres)."];
         if (errors.Count > 0) return Results.ValidationProblem(errors);
-        await service.SetProviderSettingAsync(request.CatalogEnabled, block, request.MonitorIntervalMinutes, request.FailureThreshold, reason,
+        await service.SetProviderSettingAsync(request.CatalogEnabled, block, request.MonitorIntervalMinutes, request.FailureThreshold, request.UncertainAlertHours, reason,
             AdministratorId(context), ct);
         return Results.Ok(await BuildProviderStatusAsync(service, ct));
     }
 
     private static GatewayProviderSettingResponse ToResponse(GatewayProviderSetting x) => new(x.Id == Guid.Empty ? null : x.Id, x.Provider, x.CatalogEnabled,
-        x.GlobalBlock, x.MonitorIntervalMinutes, x.FailureThreshold, x.RevalidateSince, x.Reason, x.SetBy, x.Id == Guid.Empty ? null : x.SetAt);
+        x.GlobalBlock, x.MonitorIntervalMinutes, x.FailureThreshold, x.RevalidateSince, x.Reason, x.SetBy, x.Id == Guid.Empty ? null : x.SetAt,
+        x.UncertainAlertHours);
 
     private static string AdministratorId(HttpContext context) => context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
 

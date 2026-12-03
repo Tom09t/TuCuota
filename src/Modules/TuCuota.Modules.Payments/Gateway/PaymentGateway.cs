@@ -226,6 +226,22 @@ public sealed class SimulatedPaymentGateway(TimeProvider clock) : IPaymentGatewa
         }
     }
 
+    /// <summary>
+    /// Fija el resultado que informa la pasarela, aunque contradiga el anterior: representa devoluciones, aprobaciones sin importe o resultados
+    /// tardíos del proveedor real (SPEC-019). Sólo para pruebas.
+    /// </summary>
+    public bool ForceResult(string providerReference, GatewayPaymentState state, decimal? paidAmount, string detail)
+    {
+        if (!_sessions.TryGetValue(providerReference, out var session)) return false;
+        lock (session)
+        {
+            session.State = state; session.PaidAmount = paidAmount; session.Detail = detail;
+            session.PaymentId ??= "simpay-" + Guid.NewGuid().ToString("N")[..12];
+            if (state == GatewayPaymentState.Approved) session.ConfirmedAt ??= clock.GetUtcNow();
+            return true;
+        }
+    }
+
     public string BuildAuthorizationUrl(string state, string redirectUri) =>
         $"{AuthorizeUrl}?state={Uri.EscapeDataString(state)}&redirect_uri={Uri.EscapeDataString(redirectUri)}";
 

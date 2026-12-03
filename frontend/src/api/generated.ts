@@ -347,6 +347,23 @@ export interface EndBenefitRequest {
   expectedVersion: number;
 }
 
+export interface EvidenceAccessResponse {
+  downloadUrl: string;
+  expiresAt: string;
+}
+
+export interface EvidenceRetentionResponse {
+  years: number;
+  reason: string;
+  setBy: string;
+  setAt: string | null;
+}
+
+export interface EvidenceRetentionStatusResponse {
+  current: EvidenceRetentionResponse;
+  history: EvidenceRetentionResponse[];
+}
+
 export interface FeeAdjustmentResponse {
   id: string;
   feeId: string;
@@ -450,6 +467,26 @@ export interface FinancialDashboardResponse {
   disciplines: DisciplineDashboardResponse[];
 }
 
+export interface FinancialEvidenceResponse {
+  id: string;
+  checkoutId: string;
+  rootId: string;
+  previousVersionId: string | null;
+  version: number;
+  kind: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+  correctionReason: string | null;
+  uploadedBy: string;
+  uploadedByRole: string;
+  uploadedAt: string;
+  replacedAt: string | null;
+  replacedById: string | null;
+  fileDeletedAt: string | null;
+}
+
 export interface GatewayConnectionResponse {
   id: string;
   provider: string;
@@ -501,6 +538,7 @@ export interface GatewayProviderSettingResponse {
   reason: string;
   setBy: string;
   setAt: string | null;
+  uncertainAlertHours: number;
 }
 
 export interface GatewayProviderStatusResponse {
@@ -649,6 +687,16 @@ export interface PaymentAllocationResponse {
   lateCharge: number;
   amount: number;
   currency: string;
+}
+
+export interface PaymentDiscrepancyResponse {
+  id: string;
+  kind: string;
+  providerPaymentId: string | null;
+  amount: number | null;
+  detail: string;
+  detectedAt: string;
+  status: string;
 }
 
 export interface PaymentResponse {
@@ -847,6 +895,12 @@ export interface ResetPasswordRequest {
   newPassword: string;
 }
 
+export interface ResolveUncertainPaymentRequest {
+  justification: string | null;
+  operationReference: string | null;
+  evidenceIds: string[] | null;
+}
+
 export interface ReversePaymentRequest {
   reason: string;
 }
@@ -884,6 +938,11 @@ export interface ScholarshipTypeResponse {
   history: ScholarshipRuleResponse[];
 }
 
+export interface SetEvidenceRetentionRequest {
+  years: number;
+  reason: string | null;
+}
+
 export interface SetGatewayCostRateRequest {
   provider: string;
   rate: number;
@@ -896,6 +955,7 @@ export interface SetGatewayProviderSettingRequest {
   monitorIntervalMinutes: number;
   failureThreshold: number;
   reason: string | null;
+  uncertainAlertHours?: number | null;
 }
 
 export interface SettlementResponse {
@@ -991,6 +1051,46 @@ export interface SystemStatusResponse {
   service: string;
   status: string;
   persistence: string;
+}
+
+export interface UncertainPaymentItemResponse {
+  feeId: string;
+  period: string;
+  amount: number;
+}
+
+export interface UncertainPaymentResponse {
+  checkoutId: string;
+  clubId: string;
+  disciplineId: string;
+  provider: string;
+  status: string;
+  statusDetail: string | null;
+  externalReference: string;
+  providerReference: string | null;
+  providerPaymentId: string | null;
+  total: number;
+  currency: string;
+  createdAt: string;
+  uncertainSince: string | null;
+  uncertainAlertedAt: string | null;
+  items: UncertainPaymentItemResponse[];
+  evidence: FinancialEvidenceResponse[];
+  resolution: null | UncertainResolutionResponse;
+  discrepancies: PaymentDiscrepancyResponse[];
+}
+
+export interface UncertainResolutionResponse {
+  id: string;
+  operationReference: string;
+  justification: string;
+  evidenceIds: string[];
+  feeIds: string[];
+  providerStateAtResolution: string;
+  resolvedBy: string;
+  resolvedAt: string;
+  flaggedAt: string | null;
+  flagReason: string | null;
 }
 
 export interface UpdateBillingConfigurationRequest {
@@ -1216,6 +1316,12 @@ export async function estimateOnlineNet(baseUrl = '', init?: RequestInit): Promi
   const response = await fetch(`${baseUrl}/api/payments/online-estimate`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`EstimateOnlineNet failed with HTTP ${response.status}.`);
   return response.json() as Promise<OnlineNetEstimateResponse>;
+}
+
+export async function downloadEvidence(token: string, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/payments/evidence/downloads/${token}`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`DownloadEvidence failed with HTTP ${response.status}.`);
+  return;
 }
 
 export async function receiveGatewayNotification(provider: string, baseUrl = '', init?: RequestInit): Promise<void> {
@@ -1720,6 +1826,60 @@ export async function setGatewayProvider(body: SetGatewayProviderSettingRequest,
   const response = await fetch(`${baseUrl}/api/payments/providers/current`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`SetGatewayProvider failed with HTTP ${response.status}.`);
   return response.json() as Promise<GatewayProviderStatusResponse>;
+}
+
+export async function listUncertainPayments(baseUrl = '', init?: RequestInit): Promise<UncertainPaymentResponse[]> {
+  const response = await fetch(`${baseUrl}/api/payments/uncertain`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListUncertainPayments failed with HTTP ${response.status}.`);
+  return response.json() as Promise<UncertainPaymentResponse[]>;
+}
+
+export async function uploadUncertainPaymentEvidence(checkoutId: string, baseUrl = '', init?: RequestInit): Promise<FinancialEvidenceResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/uncertain/${checkoutId}/evidence`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UploadUncertainPaymentEvidence failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FinancialEvidenceResponse>;
+}
+
+export async function createEvidenceAccess(evidenceId: string, baseUrl = '', init?: RequestInit): Promise<EvidenceAccessResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/uncertain/evidence/${evidenceId}/access`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateEvidenceAccess failed with HTTP ${response.status}.`);
+  return response.json() as Promise<EvidenceAccessResponse>;
+}
+
+export async function listAllUncertainPayments(baseUrl = '', init?: RequestInit): Promise<UncertainPaymentResponse[]> {
+  const response = await fetch(`${baseUrl}/api/admin/uncertain-payments`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListAllUncertainPayments failed with HTTP ${response.status}.`);
+  return response.json() as Promise<UncertainPaymentResponse[]>;
+}
+
+export async function uploadUncertainPaymentEvidenceAsSuperadministrator(clubId: string, disciplineId: string, checkoutId: string, baseUrl = '', init?: RequestInit): Promise<FinancialEvidenceResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/uncertain-payments/${clubId}/${disciplineId}/${checkoutId}/evidence`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UploadUncertainPaymentEvidenceAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FinancialEvidenceResponse>;
+}
+
+export async function createEvidenceAccessAsSuperadministrator(clubId: string, disciplineId: string, evidenceId: string, baseUrl = '', init?: RequestInit): Promise<EvidenceAccessResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/uncertain-payments/${clubId}/${disciplineId}/evidence/${evidenceId}/access`, { ...init, method: 'POST', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`CreateEvidenceAccessAsSuperadministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<EvidenceAccessResponse>;
+}
+
+export async function resolveUncertainPaymentAsUnpaid(clubId: string, disciplineId: string, checkoutId: string, body: ResolveUncertainPaymentRequest, baseUrl = '', init?: RequestInit): Promise<UncertainPaymentResponse> {
+  const response = await fetch(`${baseUrl}/api/admin/uncertain-payments/${clubId}/${disciplineId}/${checkoutId}/resolve`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ResolveUncertainPaymentAsUnpaid failed with HTTP ${response.status}.`);
+  return response.json() as Promise<UncertainPaymentResponse>;
+}
+
+export async function getEvidenceRetention(baseUrl = '', init?: RequestInit): Promise<EvidenceRetentionStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/evidence-retention`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetEvidenceRetention failed with HTTP ${response.status}.`);
+  return response.json() as Promise<EvidenceRetentionStatusResponse>;
+}
+
+export async function setEvidenceRetention(body: SetEvidenceRetentionRequest, baseUrl = '', init?: RequestInit): Promise<EvidenceRetentionStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/evidence-retention`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`SetEvidenceRetention failed with HTTP ${response.status}.`);
+  return response.json() as Promise<EvidenceRetentionStatusResponse>;
 }
 
 export async function getFinancialDashboard(baseUrl = '', init?: RequestInit): Promise<FinancialDashboardResponse> {
