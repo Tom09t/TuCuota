@@ -74,11 +74,14 @@ public interface IPaymentGateway
     /// <summary>Consulta de verificación de titularidad (E5): qué cuenta corresponde al token.</summary>
     Task<GatewaySellerAccount> GetSellerAccountAsync(string accessToken, CancellationToken cancellationToken);
 
+    /// <summary>Tópicos de notificación que el adaptador sabe resolver (<c>payment</c> en el simulador, <c>order</c> en Mercado Pago).</summary>
+    IReadOnlySet<string> NotificationTopics { get; }
+
     /// <summary>
-    /// Consulta autoritativa de un pago notificado por webhook: devuelve la referencia externa con la que se creó la sesión, o
-    /// <c>null</c> si el pago no existe o no pertenece a TuCuota. Nunca se confía en el cuerpo del webhook.
+    /// Consulta autoritativa del recurso notificado por webhook: devuelve la referencia externa con la que se creó la sesión, o
+    /// <c>null</c> si no existe o no pertenece a TuCuota. Nunca se confía en el cuerpo del webhook.
     /// </summary>
-    Task<string?> FindExternalReferenceByPaymentAsync(string providerPaymentId, CancellationToken cancellationToken);
+    Task<string?> FindExternalReferenceAsync(string topic, string resourceId, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -166,10 +169,14 @@ public sealed class SimulatedPaymentGateway(TimeProvider clock) : IPaymentGatewa
         }
     }
 
-    public Task<string?> FindExternalReferenceByPaymentAsync(string providerPaymentId, CancellationToken cancellationToken)
+    private static readonly HashSet<string> Topics = new(StringComparer.Ordinal) { "payment" };
+    public IReadOnlySet<string> NotificationTopics => Topics;
+
+    public Task<string?> FindExternalReferenceAsync(string topic, string resourceId, CancellationToken cancellationToken)
     {
         if (Unavailable) throw new GatewayUnavailableException("simulated gateway unavailable");
-        var session = _sessions.Values.FirstOrDefault(x => x.PaymentId == providerPaymentId);
+        if (topic != "payment") return Task.FromResult<string?>(null);
+        var session = _sessions.Values.FirstOrDefault(x => x.PaymentId == resourceId);
         return Task.FromResult(session?.Request.ExternalReference);
     }
 

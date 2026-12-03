@@ -84,13 +84,14 @@ public sealed partial class GatewayProcessor(IServiceScopeFactory scopes, IPayme
     /// <summary>El cuerpo del webhook sólo dice qué consultar: la referencia y el estado salen de la pasarela.</summary>
     private async Task<(string Outcome, string? Detail, OnlineCheckout? Checkout)> HandleAsync(GatewayInboxEvent item, CancellationToken ct)
     {
-        if (!string.Equals(item.Type, "payment", StringComparison.Ordinal)) return (InboxStatuses.Ignored, "unsupported_topic", null);
-        var reference = await gateway.FindExternalReferenceByPaymentAsync(item.ResourceId, ct);
-        if (!CheckoutReference.TryParse(reference, out var clubId, out var disciplineId, out var checkoutId))
+        if (!gateway.NotificationTopics.Contains(item.Type)) return (InboxStatuses.Ignored, "unsupported_topic", null);
+        var reference = await gateway.FindExternalReferenceAsync(item.Type, item.ResourceId, ct);
+        if (!CheckoutReference.TryParse(reference, out var clubId, out var checkoutId))
             return (InboxStatuses.Ignored, reference is null ? "unknown_payment" : "foreign_reference", null);
         await using var scope = scopes.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<OnlineCheckoutService>();
-        var checkout = await service.SyncAsync(clubId, disciplineId, checkoutId, $"inbox:{item.Id:N}", ct);
+        var disciplineId = await service.FindDisciplineAsync(clubId, checkoutId, ct);
+        var checkout = disciplineId is null ? null : await service.SyncAsync(clubId, disciplineId.Value, checkoutId, $"inbox:{item.Id:N}", ct);
         if (checkout is null) return (InboxStatuses.Ignored, "checkout_not_found", null);
         // Si la pasarela no respondió durante la consulta, el evento se reintenta.
         if (checkout.Status == CheckoutStatuses.Pending && checkout.LastSyncError is not null) return (InboxStatuses.Received, checkout.LastSyncError, checkout);

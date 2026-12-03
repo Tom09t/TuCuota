@@ -96,6 +96,23 @@ if (string.Equals(gatewayProvider, TuCuota.Modules.Payments.Domain.GatewayProvid
     builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayProcessor>();
     builder.Services.AddHostedService<TuCuota.Api.Payments.GatewayProcessorService>();
 }
+else if (string.Equals(gatewayProvider, TuCuota.Modules.Payments.Domain.GatewayProviders.MercadoPago, StringComparison.Ordinal))
+{
+    // R6.4: Checkout Pro (API de Orders). Credenciales fuera del repositorio; sin AllowLiveAccounts sólo opera con cuentas de prueba (DEC-170).
+    var mercadoPago = builder.Configuration.GetSection("TuCuota:Payments:MercadoPago").Get<TuCuota.Modules.Payments.Gateway.MercadoPagoOptions>()
+        ?? new TuCuota.Modules.Payments.Gateway.MercadoPagoOptions();
+    mercadoPago.PublicBaseUrl ??= builder.Configuration["TuCuota:Payments:PublicBaseUrl"];
+    if (string.IsNullOrWhiteSpace(builder.Configuration["TuCuota:Payments:WebhookSecret"]))
+        throw new InvalidOperationException("TuCuota:Payments:WebhookSecret is required for the Mercado Pago gateway.");
+    builder.Services.AddSingleton(mercadoPago);
+    builder.Services.AddSingleton<TuCuota.Modules.Payments.Gateway.IPaymentGateway>(sp => new TuCuota.Modules.Payments.Gateway.MercadoPagoGateway(
+        new HttpClient { BaseAddress = mercadoPago.ApiBaseUrl, Timeout = TimeSpan.FromSeconds(15) }, mercadoPago, sp.GetRequiredService<TimeProvider>()));
+    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayTokenProtector>();
+    builder.Services.AddScoped<TuCuota.Api.Payments.GatewayConnectionService>();
+    builder.Services.AddScoped<TuCuota.Api.Payments.OnlineCheckoutService>();
+    builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayProcessor>();
+    builder.Services.AddHostedService<TuCuota.Api.Payments.GatewayProcessorService>();
+}
 else if (!string.IsNullOrWhiteSpace(gatewayProvider) && !string.Equals(gatewayProvider, "None", StringComparison.Ordinal))
 {
     throw new InvalidOperationException($"Payment gateway '{gatewayProvider}' is not implemented yet.");

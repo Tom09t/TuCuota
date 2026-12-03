@@ -145,7 +145,7 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
         GatewayCheckoutSession? session = null; string? error = null; var detail = "gateway_session_unavailable";
         try
         {
-            session = await gateway.CreateCheckoutAsync(new GatewayCheckoutRequest(checkout.Id, checkout.ClubId, checkout.DisciplineId, CheckoutReference.Format(checkout.ClubId, checkout.DisciplineId, checkout.Id),
+            session = await gateway.CreateCheckoutAsync(new GatewayCheckoutRequest(checkout.Id, checkout.ClubId, checkout.DisciplineId, CheckoutReference.Format(checkout.ClubId, checkout.Id),
                 checkout.Currency, items.Select(x => new GatewayCheckoutItem(x.FeeId, $"Cuota {x.Period:yyyy-MM}", x.Amount + x.ServiceCharge)).ToList(),
                 checkout.Total, checkout.ServiceCharge, checkout.ExpiresAt, $"checkout-{checkout.Id:N}", Options.ReturnUrl, sellerAccessToken), ct);
         }
@@ -382,6 +382,17 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
         var checkout = await payments.Checkouts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == checkoutId, ct);
         await transaction.CommitAsync(ct);
         return checkout;
+    }
+
+    /// <summary>Disciplina de un checkout del club: la referencia externa sólo lleva club y checkout.</summary>
+    public async Task<Guid?> FindDisciplineAsync(Guid clubId, Guid checkoutId, CancellationToken ct)
+    {
+        tenant.SetClub(clubId);
+        await using var transaction = await payments.Database.BeginTransactionAsync(ct);
+        await ScopeAsync(payments, clubId, null, ct);
+        var disciplineId = await payments.Checkouts.AsNoTracking().Where(x => x.Id == checkoutId).Select(x => (Guid?)x.DisciplineId).SingleOrDefaultAsync(ct);
+        await transaction.CommitAsync(ct);
+        return disciplineId;
     }
 
     public async Task<List<OnlineCheckoutItem>> ItemsAsync(Guid checkoutId, CancellationToken ct)

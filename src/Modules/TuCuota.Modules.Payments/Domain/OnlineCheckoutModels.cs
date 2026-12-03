@@ -148,19 +148,34 @@ public sealed record NetEstimate(decimal Amount, decimal ServiceCharge, decimal 
 /// Referencia externa enviada a la pasarela (<c>external_reference</c>): identifica club, disciplina y checkout para enrutar una
 /// notificación sin datos personales. Sólo se lee desde la consulta autoritativa a la pasarela, nunca desde el webhook.
 /// </summary>
+/// <summary>
+/// Referencia externa de un checkout: <c>tc2-</c> + club y checkout en base64url (48 caracteres). Mercado Pago (API de Orders) admite como
+/// máximo 64 caracteres alfanuméricos, <c>-</c> y <c>_</c>, verificado en sandbox el 2026-12-03. La disciplina se obtiene del checkout.
+/// </summary>
 public static class CheckoutReference
 {
-    private const string Prefix = "tc1";
+    private const string Prefix = "tc2-";
+    private const int EncodedGuidLength = 22;
 
-    public static string Format(Guid clubId, Guid disciplineId, Guid checkoutId) => $"{Prefix}.{clubId:N}.{disciplineId:N}.{checkoutId:N}";
+    public static string Format(Guid clubId, Guid checkoutId) => Prefix + Encode(clubId) + Encode(checkoutId);
 
-    public static bool TryParse(string? value, out Guid clubId, out Guid disciplineId, out Guid checkoutId)
+    public static bool TryParse(string? value, out Guid clubId, out Guid checkoutId)
     {
-        clubId = disciplineId = checkoutId = Guid.Empty;
-        var parts = value?.Split('.') ?? [];
-        return parts.Length == 4 && parts[0] == Prefix
-            && Guid.TryParseExact(parts[1], "N", out clubId) && Guid.TryParseExact(parts[2], "N", out disciplineId)
-            && Guid.TryParseExact(parts[3], "N", out checkoutId);
+        clubId = checkoutId = Guid.Empty;
+        if (value is null || value.Length != Prefix.Length + 2 * EncodedGuidLength || !value.StartsWith(Prefix, StringComparison.Ordinal)) return false;
+        return TryDecode(value.AsSpan(Prefix.Length, EncodedGuidLength), out clubId) && TryDecode(value.AsSpan(Prefix.Length + EncodedGuidLength), out checkoutId);
+    }
+
+    private static string Encode(Guid id) => Convert.ToBase64String(id.ToByteArray()).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private static bool TryDecode(ReadOnlySpan<char> text, out Guid id)
+    {
+        id = Guid.Empty;
+        var base64 = text.ToString().Replace('-', '+').Replace('_', '/') + "==";
+        Span<byte> bytes = stackalloc byte[18];
+        if (!Convert.TryFromBase64String(base64, bytes, out var written) || written != 16) return false;
+        id = new Guid(bytes[..16]);
+        return Encode(id) == text.ToString();
     }
 }
 
