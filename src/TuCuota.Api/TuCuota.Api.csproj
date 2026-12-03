@@ -5,6 +5,8 @@
     <ProjectReference Include="..\Modules\TuCuota.Modules.Access\TuCuota.Modules.Access.csproj" />
     <ProjectReference Include="..\Modules\TuCuota.Modules.Billing\TuCuota.Modules.Billing.csproj" />
     <ProjectReference Include="..\Modules\TuCuota.Modules.Commercial\TuCuota.Modules.Commercial.csproj" />
+    <ProjectReference Include="..\Modules\TuCuota.Modules.Payments\TuCuota.Modules.Payments.csproj" />
+    <ProjectReference Include="..\Modules\TuCuota.Modules.Reporting\TuCuota.Modules.Reporting.csproj" />
     <ProjectReference Include="..\Modules\TuCuota.Modules.Sports\TuCuota.Modules.Sports.csproj" />
   </ItemGroup>
 

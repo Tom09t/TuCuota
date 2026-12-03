@@ -269,6 +269,28 @@ export interface CurrentSessionResponse {
   disciplineId?: string | null;
 }
 
+export interface DashboardTotalsResponse {
+  activePlayers: number;
+  feesIssued: number;
+  nominalBaseAmount: number;
+  nominalAmount: number;
+  feesPaid: number;
+  feesPending: number;
+  feesOverdue: number;
+  pendingNotDue: number;
+  overdueAmount: number;
+  overdueLateCharges: number;
+  overdueTotal: number;
+  payments: number;
+  collectedExternal: number;
+  collectedExternalLateCharges: number;
+  collectedOnline: number;
+  collectedOnlineLateCharges: number;
+  platformCommission: number | null;
+  gatewayCost: number | null;
+  net: number;
+}
+
 export interface DecideSettlementRequest {
   decision: string;
   finalAmount: number | null;
@@ -278,6 +300,13 @@ export interface DecideSettlementRequest {
 
 export interface DelegateStatusRequest {
   reason: string;
+}
+
+export interface DisciplineDashboardResponse {
+  disciplineId: string;
+  disciplineName: string;
+  totals: DashboardTotalsResponse;
+  evolution: MonthlyPointResponse[];
 }
 
 export interface DisciplineResponse {
@@ -395,6 +424,20 @@ export interface FeeResponse {
   currency: string;
   status: string;
   createdAt: string;
+  settledAt: string | null;
+  settlementOrigin: string | null;
+}
+
+export interface FinancialDashboardResponse {
+  from: string;
+  to: string;
+  categoryId: string | null;
+  asOf: string;
+  generatedAt: string;
+  currency: string;
+  totals: DashboardTotalsResponse;
+  evolution: MonthlyPointResponse[];
+  disciplines: DisciplineDashboardResponse[];
 }
 
 export interface HttpValidationProblemDetails {
@@ -456,6 +499,14 @@ export interface MonthlyClosureResponse {
   closedAt: string;
 }
 
+export interface MonthlyPointResponse {
+  month: string;
+  issued: number;
+  collectedExternal: number;
+  collectedOnline: number;
+  outstanding: number;
+}
+
 export interface OccasionalParticipationResponse {
   id: string;
   enrollmentId: string;
@@ -463,6 +514,34 @@ export interface OccasionalParticipationResponse {
   categoryName: string;
   participationDate: string;
   createdAt: string;
+}
+
+export interface PaymentAllocationResponse {
+  feeId: string;
+  enrollmentId: string;
+  period: string;
+  feeAmount: number;
+  lateCharge: number;
+  amount: number;
+  currency: string;
+}
+
+export interface PaymentResponse {
+  id: string;
+  clubId: string;
+  disciplineId: string;
+  origin: string;
+  method: string;
+  methodDetail: string | null;
+  paidOn: string;
+  amount: number;
+  currency: string;
+  status: string;
+  registeredBy: string;
+  registeredByRole: string;
+  registeredAt: string;
+  notes: string | null;
+  allocations: PaymentAllocationResponse[];
 }
 
 export interface PersistenceStatusResponse {
@@ -499,6 +578,15 @@ export interface RecordSettlementPaymentRequest {
   method: string;
   paidOn: string;
   expectedVersion: number;
+}
+
+export interface RegisterExternalPaymentRequest {
+  feeIds: string[];
+  method: string;
+  methodDetail: string | null;
+  paidOn: string;
+  amount: number;
+  notes: string | null;
 }
 
 export interface ReplaceBenefitRequest {
@@ -1236,6 +1324,24 @@ export async function confirmFeeRegularization(regularizationId: string, body: C
   const response = await fetch(`${baseUrl}/api/billing/regularizations/${regularizationId}/confirm`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ConfirmFeeRegularization failed with HTTP ${response.status}.`);
   return response.json() as Promise<FeeRegularizationResponse>;
+}
+
+export async function listPayments(baseUrl = '', init?: RequestInit): Promise<PaymentResponse[]> {
+  const response = await fetch(`${baseUrl}/api/payments`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListPayments failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PaymentResponse[]>;
+}
+
+export async function registerExternalPayment(body: RegisterExternalPaymentRequest, baseUrl = '', init?: RequestInit): Promise<PaymentResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/external`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RegisterExternalPayment failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PaymentResponse>;
+}
+
+export async function getFinancialDashboard(baseUrl = '', init?: RequestInit): Promise<FinancialDashboardResponse> {
+  const response = await fetch(`${baseUrl}/api/reporting/dashboard`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetFinancialDashboard failed with HTTP ${response.status}.`);
+  return response.json() as Promise<FinancialDashboardResponse>;
 }
 
 export async function listClubs(baseUrl = '', init?: RequestInit): Promise<ClubResponse[]> {

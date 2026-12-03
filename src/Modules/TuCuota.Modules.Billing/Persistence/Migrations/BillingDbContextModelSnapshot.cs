@@ -338,6 +338,16 @@ namespace TuCuota.Modules.Billing.Persistence.Migrations
                     b.Property<Guid?>("ScholarshipRuleVersionId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("SettledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("SettlementId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SettlementOrigin")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -357,6 +367,8 @@ namespace TuCuota.Modules.Billing.Persistence.Migrations
                     b.ToTable("fees", "billing", t =>
                         {
                             t.HasCheckConstraint("ck_fee_amounts", "\"BaseAmount\" >= 0 AND \"Amount\" >= 0");
+
+                            t.HasCheckConstraint("ck_fee_settlement", "(\"Status\" = 'Paid' AND \"SettledAt\" IS NOT NULL AND \"SettlementId\" IS NOT NULL AND \"SettlementOrigin\" IS NOT NULL) OR (\"Status\" <> 'Paid' AND \"SettledAt\" IS NULL AND \"SettlementId\" IS NULL AND \"SettlementOrigin\" IS NULL)");
                         });
                 });
 

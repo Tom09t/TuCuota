@@ -49,7 +49,12 @@ public sealed class BillingDbContext(DbContextOptions<BillingDbContext> options,
         });
         modelBuilder.Entity<Fee>(entity =>
         {
-            entity.ToTable("fees", table => table.HasCheckConstraint("ck_fee_amounts", "\"BaseAmount\" >= 0 AND \"Amount\" >= 0"));
+            entity.ToTable("fees", table =>
+            {
+                table.HasCheckConstraint("ck_fee_amounts", "\"BaseAmount\" >= 0 AND \"Amount\" >= 0");
+                table.HasCheckConstraint("ck_fee_settlement",
+                    "(\"Status\" = 'Paid' AND \"SettledAt\" IS NOT NULL AND \"SettlementId\" IS NOT NULL AND \"SettlementOrigin\" IS NOT NULL) OR (\"Status\" <> 'Paid' AND \"SettledAt\" IS NULL AND \"SettlementId\" IS NULL AND \"SettlementOrigin\" IS NULL)");
+            });
             entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.BaseAmount).HasPrecision(19, 2); entity.Property(x => x.Amount).HasPrecision(19, 2);
             entity.Property(x => x.Currency).HasMaxLength(3); entity.Property(x => x.Status).HasMaxLength(30);
@@ -57,6 +62,7 @@ public sealed class BillingDbContext(DbContextOptions<BillingDbContext> options,
             entity.Property(x => x.LateChargeMode).HasMaxLength(30); entity.Property(x => x.LateChargeFixedAmount).HasPrecision(19, 2);
             entity.Property(x => x.LateChargePercentage).HasPrecision(9, 4); entity.Property(x => x.LateChargeTiers).HasColumnType("jsonb");
             entity.Property(x => x.Version).IsConcurrencyToken();
+            entity.Property(x => x.SettlementOrigin).HasMaxLength(30);
             entity.HasIndex(x => new { x.ClubId, x.DisciplineId, x.EnrollmentId, x.Period }).IsUnique();
             entity.HasIndex(x => new { x.ClubId, x.DisciplineId, x.Period, x.DueDate }); Scope(entity);
         });

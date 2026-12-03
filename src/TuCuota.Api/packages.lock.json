@@ -112,6 +112,17 @@
           "TuCuota.BuildingBlocks": "[1.0.0, )"
         }
       },
+      "tucuota.modules.payments": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "TuCuota.BuildingBlocks": "[1.0.0, )"
+        }
+      },
+      "tucuota.modules.reporting": {
+        "type": "Project"
+      },
       "tucuota.modules.sports": {
         "type": "Project",
         "dependencies": {
