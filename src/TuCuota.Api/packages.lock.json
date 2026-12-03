@@ -120,6 +120,9 @@
           "TuCuota.BuildingBlocks": "[1.0.0, )"
         }
       },
+      "tucuota.modules.reporting": {
+        "type": "Project"
+      },
       "tucuota.modules.sports": {
         "type": "Project",
         "dependencies": {

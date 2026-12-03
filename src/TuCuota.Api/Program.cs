@@ -33,6 +33,7 @@ using TuCuota.Modules.Commercial.Persistence;
 using TuCuota.Modules.Billing.Persistence;
 using TuCuota.Modules.Billing.Services;
 using TuCuota.Api.Payments;
+using TuCuota.Api.Reporting;
 using TuCuota.Modules.Payments.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -146,6 +147,7 @@ app.MapCommercialEndpoints();
 app.MapSettlementEndpoints();
 app.MapRegularizationEndpoints();
 app.MapPaymentEndpoints();
+app.MapReportingEndpoints();
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
     Predicate = _ => false,

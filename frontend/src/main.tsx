@@ -5,7 +5,8 @@ import { cancelCommercialContractVersion, ClubResponse, confirmCommercialContrac
 import { assignEnrollmentBenefit, BenefitResponse, createScholarshipType, listEnrollmentBenefits, listFeeAmountsDue, listLateChargePolicyVersions, listScholarshipTypes, replaceEnrollmentBenefit, updateLateChargePolicy } from './api/generated';
 import { changePlayerEnrollmentCategory, confirmSportsImport, createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createOccasionalParticipation, createPlayerEnrollment, createSportsCategory, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getBillingConfiguration, getCurrentDiscipline, getSportsImportBatch, getTenantClubIdentity, listCategoryPrices, listClubDisciplines, listClubs, listDisciplineAdministrators, listFeeGenerationRuns, listFees, listOccasionalParticipations, listPlayerEnrollments, listSportsCategories, listSportsImportBatches, listTenantDelegates, listTenantDisciplines, previewSportsImport, reactivateClub, requestPasswordRecovery, resetPassword, SportsImportBatchResponse, updateBillingConfiguration, updateCategoryPrice, updatePlayerEnrollmentStatus, updatePlayerProfile, updateSportsCategoryStatus, updateSportsImportRowExclusion, updateTenantClubIdentity } from './api/generated';
 import { confirmFeeRegularization, decideCommercialSettlement, FeeRegularizationResponse, listCommercialSettlements, listFeeRegularizations, listOwnCommercialSettlements, prepareFeeRegularization, reactivateCommercialResponsible, recordCommercialSettlementExternalPayment, reviewFeeRegularizationItem, SettlementResponse, suspendCommercialResponsible } from './api/generated';
-import { FeeAmountDueResponse, listPayments, registerExternalPayment } from './api/generated';
+import { FeeAmountDueResponse, FinancialDashboardResponse, listPayments, registerExternalPayment } from './api/generated';
+import type { DashboardTotalsResponse } from './api/generated';
 import './styles.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -255,6 +256,47 @@ function ExternalPayments({ canWrite }: { canWrite: boolean }) {
   </section>;
 }
 
+const money = (value: number) => value.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const monthOffset = (months: number) => { const now = new Date(); const date = new Date(now.getFullYear(), now.getMonth() + months, 1); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`; };
+
+function TotalsTable({ totals }: { totals: DashboardTotalsResponse }) {
+  const rows: [string, string][] = [
+    ['Jugadores activos', String(totals.activePlayers)], ['Cuotas emitidas', `${totals.feesIssued} · ${money(totals.nominalAmount)} ARS (sin beneficios ${money(totals.nominalBaseAmount)})`],
+    ['Cuotas pagadas', String(totals.feesPaid)], ['Pendientes no vencidas', `${totals.feesPending - totals.feesOverdue} · ${money(totals.pendingNotDue)} ARS`],
+    ['Deuda vencida', `${totals.feesOverdue} · ${money(totals.overdueAmount)} + recargo ${money(totals.overdueLateCharges)} = ${money(totals.overdueTotal)} ARS`],
+    ['Cobrado por pagos externos', `${money(totals.collectedExternal)} ARS (recargos ${money(totals.collectedExternalLateCharges)})`],
+    ['Cobrado online', `${money(totals.collectedOnline)} ARS`],
+    ['Comisión de plataforma', totals.platformCommission == null ? 'No disponible' : `${money(totals.platformCommission)} ARS`],
+    ['Costo de pasarela', totals.gatewayCost == null ? 'No disponible' : `${money(totals.gatewayCost)} ARS`],
+    ['Neto', `${money(totals.net)} ARS`],
+  ];
+  return <dl>{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
+}
+
+function FinancialDashboard({ isDelegate }: { isDelegate: boolean }) {
+  const [from, setFrom] = useState(monthOffset(-5)); const [to, setTo] = useState(monthOffset(0)); const [categoryId, setCategoryId] = useState('');
+  const categories = useQuery({ queryKey: ['sports-categories'], queryFn: () => listSportsCategories('', credentials), enabled: !isDelegate });
+  const dashboard = useQuery({ queryKey: ['financial-dashboard', from, to, categoryId], queryFn: async (): Promise<FinancialDashboardResponse> => {
+    const query = new URLSearchParams({ from: `${from}-01`, to: `${to}-01` }); if (categoryId) query.set('categoryId', categoryId);
+    const response = await fetch(`/api/reporting/dashboard?${query}`, { ...credentials, headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new Error(`GetFinancialDashboard failed with HTTP ${response.status}.`);
+    return response.json() as Promise<FinancialDashboardResponse>;
+  } });
+  const data = dashboard.data;
+  return <section aria-labelledby="dashboard-title"><h2 id="dashboard-title">{isDelegate ? 'Consolidado financiero del club' : 'Tablero financiero de la disciplina'}</h2>
+    <p>Datos confirmados al momento de la consulta. Cuotas por período; cobros por fecha de pago. Pagos externos y online siempre separados.</p>
+    <form onSubmit={event => event.preventDefault()}><label>Desde<input type="month" value={from} onChange={event => setFrom(event.target.value)} /></label>
+      <label>Hasta<input type="month" value={to} onChange={event => setTo(event.target.value)} /></label>
+      {!isDelegate && <label>Categoría<select value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Todas</option>{categories.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</form>
+    {dashboard.isError && <p role="alert">No fue posible consultar el tablero. Verificá que el rango tenga entre 1 y 24 meses.</p>}
+    {data && <>{isDelegate && <><h3>Total del club</h3><TotalsTable totals={data.totals} /></>}
+      {data.disciplines.map(item => <div key={item.disciplineId}><h3>{item.disciplineName}</h3><TotalsTable totals={item.totals} />
+        <table><caption>Evolución mensual (ARS)</caption><thead><tr><th>Mes</th><th>Emitido</th><th>Cobrado externo</th><th>Cobrado online</th><th>Pendiente</th></tr></thead>
+          <tbody>{item.evolution.map(point => <tr key={point.month}><td>{point.month.slice(0, 7)}</td><td>{money(point.issued)}</td><td>{money(point.collectedExternal)}</td><td>{money(point.collectedOnline)}</td><td>{money(point.outstanding)}</td></tr>)}</tbody></table></div>)}
+      <p className="hint">Generado {new Date(data.generatedAt).toLocaleString('es-AR')} · corte {data.asOf}.</p></>}
+  </section>;
+}
+
 function App() {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [clubSlug, setClubSlug] = useState('');
   const [recoveryClub, setRecoveryClub] = useState(''); const [recoveryEmail, setRecoveryEmail] = useState('');
@@ -312,6 +354,7 @@ function App() {
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <BillingBenefits canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <TenantCommercial canWrite={session.data.role === 'DisciplineAdministrator'} />}
       {(isDelegate || session.data.role === 'DisciplineAdministrator') && <ExternalPayments canWrite={session.data.role === 'DisciplineAdministrator'} />}
+      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <FinancialDashboard isDelegate={isDelegate} />}
       {isSuperadministrator ? <><section aria-labelledby="club-title"><h2 id="club-title">Clubes</h2><form onSubmit={submit(() => addClub.mutate())} className="club-form">
         <label>Nombre<input required minLength={2} maxLength={200} value={name} onChange={event => setName(event.target.value)} /></label><label>Slug<input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={slug} onChange={event => setSlug(event.target.value.toLowerCase())} /></label><button disabled={addClub.isPending}>Crear club</button></form>
         {addClub.isError && <p role="alert">No fue posible crear el club. Verificá el slug.</p>}<label>Motivo para cambiar el estado<input minLength={3} maxLength={500} value={clubStatusReason} onChange={event => setClubStatusReason(event.target.value)} /></label><ul>{clubs.data?.map(club => <li key={club.id}><div><strong>{club.name}</strong><span>/{club.slug} · {club.isActive ? 'Activo' : 'Inactivo'}</span></div><button className={club.isActive ? 'danger' : 'secondary'} disabled={changeClubStatus.isPending || clubStatusReason.length < 3} onClick={() => changeClubStatus.mutate({ id: club.id, active: club.isActive })}>{club.isActive ? 'Inactivar' : 'Reactivar'}</button></li>)}</ul>{changeClubStatus.isError && <p role="alert">No fue posible cambiar el estado del club.</p>}</section>

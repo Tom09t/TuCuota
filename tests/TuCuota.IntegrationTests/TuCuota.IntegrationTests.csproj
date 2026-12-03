@@ -25,6 +25,7 @@
     <ProjectReference Include="..\..\src\Modules\TuCuota.Modules.Billing\TuCuota.Modules.Billing.csproj" />
     <ProjectReference Include="..\..\src\Modules\TuCuota.Modules.Commercial\TuCuota.Modules.Commercial.csproj" />
     <ProjectReference Include="..\..\src\Modules\TuCuota.Modules.Payments\TuCuota.Modules.Payments.csproj" />
+    <ProjectReference Include="..\..\src\Modules\TuCuota.Modules.Reporting\TuCuota.Modules.Reporting.csproj" />
     <ProjectReference Include="..\..\src\TuCuota.Worker\TuCuota.Worker.csproj" />
   </ItemGroup>
 
