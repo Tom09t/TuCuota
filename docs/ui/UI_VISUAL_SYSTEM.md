@@ -1,6 +1,6 @@
 # Sistema visual v1 — tema claro y oscuro
 
-**Estado:** UI-1 y UI-2 implementados; cortes siguientes pendientes
+**Estado:** UI-1 a UI-3 implementados; cortes siguientes pendientes
 **Fecha:** 2026-12-04
 **Propuesta aprobada:** lienzo de diseño "TuCuota — Rediseño UI" (sistema de diseño, administración y pago con DNI), aprobado por el responsable el 2026-12-03.
 
@@ -21,6 +21,12 @@
 - Al volver de vincular la cuenta de cobro (`/cobros-online?connection=…`) se abre Pagos › Cuenta de cobro para mostrar el resultado.
 - Sin cambios de lógica, permisos ni llamadas a la API: el formulario de pago externo y el historial se separaron en dos componentes con el mismo estado y las mismas invalidaciones.
 
+## Alcance de UI-3
+
+- Cuotas en pestañas: Importes y calendario, Cuotas emitidas, Becas y beneficios, Mora y Generación. Las cuotas emitidas muestran su estado (pendiente, vencida, pagada) con etiqueta y se paginan de a 20 (`usePaged` y `Pager` en `frontend/src/ui.tsx`).
+- Padrón en pestañas: Inscripciones, Categorías (sólo administración de disciplina, como antes), Participación ocasional e Importación Excel. Cada inscripción muestra su estado con etiqueta y sus acciones en una fila.
+- Cada pestaña monta la parte correspondiente del mismo componente (`part`), con las mismas consultas, mutaciones, invalidaciones y permisos.
+
 ## Reglas visuales
 
 - Contraste AA (4,5:1) para texto en ambos temas; el acento claro `#2F6B57` lleva texto blanco y el oscuro `#7CC4A6` texto `#0F1412`.
@@ -31,7 +37,7 @@
 
 ## Fuera de alcance de UI-1
 
-- Rediseño interno de Cuotas, Padrón, Club, Disciplina, superadministración y páginas públicas: cortes UI-3 en adelante.
+- Rediseño interno de Club, Disciplina, superadministración y páginas públicas: cortes UI-4 en adelante.
 - Pago con DNI sin cuenta que reemplaza al portal del responsable con código (R5.3): decisión de producto tomada el 2026-12-03; requiere cambio de SPEC y backend antes de tocar la interfaz. Con sólo el DNI se mostrará nombre e inicial del jugador, disciplina, meses e importes, con límite de consultas por IP.
 - Identidad del club en las páginas públicas.
 
@@ -40,6 +46,7 @@
 - `npm run build`: correcto.
 - Revisión visual con Playwright del ingreso y del panel de administración en tema claro y oscuro, con la API simulada.
 - UI-2: capturas del tablero y de Pagos en ambos temas con datos simulados; la flecha derecha mueve la pestaña activa.
+- UI-3: capturas de Cuotas (cuotas emitidas con paginado, mora) y Padrón (inscripciones) en ambos temas con datos simulados.
 - Cambio de tema: "Oscuro" fija `data-theme="dark"` y persiste al recargar; "Sistema" lo quita y borra la preferencia.
 
 ## Trazabilidad

@@ -39,3 +39,21 @@ export function Tabs({ label, items, initial }: { label: string; items: TabItem[
 export function Kpi({ label, value, note }: { label: string; value: ReactNode; note?: ReactNode }) {
   return <div className="kpi"><span className="kpi-label">{label}</span><span className="kpi-value">{value}</span>{note && <span className="kpi-note">{note}</span>}</div>;
 }
+
+/** Paginado en el cliente para listas largas (p. ej. cuotas emitidas). */
+export function usePaged<T>(items: T[], size = 20) {
+  const [page, setPage] = useState(0);
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const current = Math.min(page, pages - 1);
+  return { items: items.slice(current * size, current * size + size), page: current, pages, total: items.length, size, setPage };
+}
+
+export function Pager({ page, pages, total, size, setPage }: { page: number; pages: number; total: number; size: number; setPage: (page: number) => void }) {
+  if (total <= size) return null;
+  return <nav className="pager" aria-label="Paginado">
+    <span>{page * size + 1}–{Math.min(total, (page + 1) * size)} de {total}</span>
+    <button type="button" className="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Anterior</button>
+    <span aria-live="polite">Página {page + 1} de {pages}</span>
+    <button type="button" className="secondary" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>Siguiente</button>
+  </nav>;
+}
