@@ -7,7 +7,7 @@ import { assignEnrollmentBenefit, BenefitResponse, createScholarshipType, listEn
 import { changePlayerEnrollmentCategory, confirmSportsImport, createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createOccasionalParticipation, createPlayerEnrollment, createSportsCategory, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getBillingConfiguration, getCurrentDiscipline, getSportsImportBatch, getTenantClubIdentity, listCategoryPrices, listClubDisciplines, listClubs, listDisciplineAdministrators, listFeeGenerationRuns, listFees, listOccasionalParticipations, listPlayerEnrollments, listSportsCategories, listSportsImportBatches, listTenantDelegates, listTenantDisciplines, previewSportsImport, reactivateClub, requestPasswordRecovery, resetPassword, SportsImportBatchResponse, updateBillingConfiguration, updateCategoryPrice, updatePlayerEnrollmentStatus, updatePlayerProfile, updateSportsCategoryStatus, updateSportsImportRowExclusion, updateTenantClubIdentity } from './api/generated';
 import { confirmFeeRegularization, decideCommercialSettlement, FeeRegularizationResponse, listCommercialSettlements, listFeeRegularizations, listOwnCommercialSettlements, prepareFeeRegularization, reactivateCommercialResponsible, recordCommercialSettlementExternalPayment, reviewFeeRegularizationItem, SettlementResponse, suspendCommercialResponsible } from './api/generated';
 import { FeeAmountDueResponse, FinancialDashboardResponse, listPayments, registerExternalPayment, reverseExternalPayment } from './api/generated';
-import type { DashboardTotalsResponse } from './api/generated';
+import type { CreateClubDisciplineRequest, DashboardTotalsResponse, LoginChoice } from './api/generated';
 import { createGuardianLink, endGuardianPortalSession, listGuardianNotificationPreferences, updateGuardianNotificationPreference, getGuardianPortalAntiforgeryToken, getGuardianPortalSession, listGuardianLinks, listGuardianPortalFees, previewGuardianPortalPayment, requestGuardianPortalCode, revokeGuardianLink, startGuardianPortalAccess, verifyGuardianPortalCode } from './api/generated';
 import type { PortalAccessStartResponse, PortalCodeResponse, PortalPaymentPreviewResponse } from './api/generated';
 import { createGuardianPortalCheckout, getGuardianPortalCheckout, listGuardianPortalCheckouts } from './api/generated';
@@ -160,7 +160,6 @@ function BillingBenefits({ canWrite, part }: { canWrite: boolean; part?: 'becas'
   </section>;
 }
 
-const penaltyLabels: Record<string, string> = { FixedMonthly: 'Cargo fijo mensual', PerMissingPayment: 'Por pago faltante' };
 
 const settlementLabels: Record<string, string> = { PendingApproval: 'Pendiente de aprobación', Pending: 'Pendiente', Overdue: 'Vencida', Paid: 'Pagada', Forgiven: 'Condonada' };
 const settlementLine = (item: SettlementResponse) => `${item.month.slice(0, 7)} · ${item.responsibleName} · ${settlementLabels[item.status] ?? item.status} · original ${item.originalAmount.toLocaleString('es-AR')}${item.finalAmount !== null ? ` · final ${item.finalAmount.toLocaleString('es-AR')}` : ''}${item.dueDate ? ` · vence ${item.dueDate}` : ''}`;
@@ -220,14 +219,13 @@ function TenantCommercial({ canWrite }: { canWrite: boolean }) {
 
 function CommercialCenter({ clubs }: { clubs: ClubResponse[] }) {
   const [clubId, setClubId] = useState(''); const [responsible, setResponsible] = useState(''); const [startMonth, setStartMonth] = useState(currentMonth());
-  const [endDate, setEndDate] = useState(''); const [minimum, setMinimum] = useState(0); const [penaltyMode, setPenaltyMode] = useState('FixedMonthly');
-  const [penaltyAmount, setPenaltyAmount] = useState(''); const [graceEnd, setGraceEnd] = useState(''); const [cancelReason, setCancelReason] = useState('');
+  const [endDate, setEndDate] = useState(''); const [minimum, setMinimum] = useState(80); const [penaltyRate, setPenaltyRate] = useState(5); const [graceEnd, setGraceEnd] = useState(''); const [cancelReason, setCancelReason] = useState('');
   const contracts = useQuery({ queryKey: ['commercial-contracts', clubId], queryFn: () => listCommercialContracts(clubId, '', credentials), enabled: clubId !== '' });
   const alerts = useQuery({ queryKey: ['commercial-alerts', clubId], queryFn: () => listCommercialAlerts(clubId, '', credentials), enabled: clubId !== '' });
   const refresh = () => { queryClient.invalidateQueries({ queryKey: ['commercial-contracts', clubId] }); queryClient.invalidateQueries({ queryKey: ['commercial-alerts', clubId] }); };
   const headers = async () => ({ ...credentials, headers: await csrfHeaders() });
   const create = useMutation({ mutationFn: async () => createCommercialContract(clubId, { disciplineId: null, responsibleName: responsible, startMonth, endDate: endDate || null,
-    conditions: { minimumPayments: minimum, penaltyMode, penaltyAmount: Number(penaltyAmount) }, graceEndMonth: graceEnd ? `${graceEnd}-01` : null }, '', await headers()), onSuccess: refresh });
+    conditions: { minimumPercentage: minimum, penaltyRate }, graceEndMonth: graceEnd ? `${graceEnd}-01` : null }, '', await headers()), onSuccess: refresh });
   const renew = useMutation({ mutationFn: async (contractId: string) => startCommercialContractRenewal(clubId, contractId, '', await headers()), onSuccess: refresh });
   const confirm = useMutation({ mutationFn: async ({ contractId, versionId, version }: { contractId: string; versionId: string; version: number }) => confirmCommercialContractVersion(clubId, contractId, versionId, { expectedVersion: version }, '', await headers()), onSuccess: refresh });
   const cancel = useMutation({ mutationFn: async ({ contractId, versionId, version }: { contractId: string; versionId: string; version: number }) => cancelCommercialContractVersion(clubId, contractId, versionId, { reason: cancelReason, expectedVersion: version }, '', await headers()), onSuccess: refresh });
@@ -237,13 +235,12 @@ function CommercialCenter({ clubs }: { clubs: ClubResponse[] }) {
     {clubId && <><h3>Alertas activas</h3><ul>{alerts.data?.map(item => <li key={item.id}><strong>{item.responsibleName}</strong><span>{item.kind === 'ContinuityExpiry' ? 'Continuidad' : 'Contrato'} vence {item.targetDate} · {item.thresholdDays === 0 ? 'vencido' : `${item.thresholdDays} días`}</span></li>)}</ul>
       <h3>Contrato del club</h3><form onSubmit={submit(() => create.mutate())}><label>Responsable<input required minLength={2} maxLength={200} value={responsible} onChange={event => setResponsible(event.target.value)} /></label>
         <label>Inicio<input type="month" required value={startMonth.slice(0, 7)} onChange={event => setStartMonth(`${event.target.value}-01`)} /></label><label>Finalización<input type="date" value={endDate} onChange={event => setEndDate(event.target.value)} /></label>
-        <label>Mínimo mensual de pagos<input type="number" min={0} required value={minimum} onChange={event => setMinimum(Number(event.target.value))} /></label>
-        <label>Penalización<select value={penaltyMode} onChange={event => setPenaltyMode(event.target.value)}><option value="FixedMonthly">Cargo fijo mensual</option><option value="PerMissingPayment">Por pago faltante</option></select></label>
-        <label>Importe ARS<input type="number" min={0} step="0.01" required value={penaltyAmount} onChange={event => setPenaltyAmount(event.target.value)} /></label><label>Último mes de gracia<input type="month" value={graceEnd} onChange={event => setGraceEnd(event.target.value)} /></label>
+        <label>Mínimo mensual por plataforma (%) <span className="hint">Sobre el total de cuotas pagadas del mes. Ej.: 100 pagadas con 80% ⇒ 80 por plataforma.</span><input type="number" min={0} max={100} step="0.01" required value={minimum} onChange={event => setMinimum(Number(event.target.value))} /></label>
+        <label>Cargo por pago faltante (%) <span className="hint">Faltantes × cuota promedio pagada del mes × este porcentaje.</span><input type="number" min={0} max={100} step="0.01" required value={penaltyRate} onChange={event => setPenaltyRate(Number(event.target.value))} /></label><label>Último mes de gracia<input type="month" value={graceEnd} onChange={event => setGraceEnd(event.target.value)} /></label>
         <button disabled={create.isPending}>Crear contrato</button></form>
       <label>Justificación para cancelar una renovación<input minLength={3} maxLength={500} value={cancelReason} onChange={event => setCancelReason(event.target.value)} /></label>
       <h3>Contratos</h3><ul>{contracts.data?.map(contract => <li key={contract.id}><div><strong>{contract.responsibleName}</strong><span>{contract.expiryDate ? `Vence ${contract.expiryDate}` : 'Sin vencimiento pendiente'}{contract.continuityUntil ? ` · continuidad hasta ${contract.continuityUntil}` : ''}{contract.graceEndMonth ? ` · gracia hasta ${contract.graceEndMonth.slice(0, 7)}` : ''}</span>
-        <ul>{contract.versions.map(version => <li key={version.id}><span>v{version.number} · {version.status}{version.id === contract.currentVersionId ? ' · vigente' : ''} · desde {version.startMonth.slice(0, 7)}{version.endDate ? ` hasta ${version.endDate}` : ''} · mínimo {version.minimumPayments} · {penaltyLabels[version.penaltyMode]} {version.penaltyAmount.toLocaleString('es-AR')}</span>
+        <ul>{contract.versions.map(version => <li key={version.id}><span>v{version.number} · {version.status}{version.id === contract.currentVersionId ? ' · vigente' : ''} · desde {version.startMonth.slice(0, 7)}{version.endDate ? ` hasta ${version.endDate}` : ''} · mínimo {version.minimumPercentage.toLocaleString('es-AR')}% por plataforma · cargo {version.penaltyRate.toLocaleString('es-AR')}% por faltante</span>
           {version.status === 'Draft' && <button onClick={() => confirm.mutate({ contractId: contract.id, versionId: version.id, version: version.version })}>Confirmar</button>}
           {version.number > 1 && version.status !== 'Cancelled' && version.id !== contract.currentVersionId && <button className="danger" disabled={cancelReason.length < 3} onClick={() => cancel.mutate({ contractId: contract.id, versionId: version.id, version: version.version })}>Cancelar renovación</button>}</li>)}</ul></div>
         <button className="secondary" onClick={() => renew.mutate(contract.id)}>Iniciar renovación</button></li>)}</ul>
@@ -835,7 +832,7 @@ function GuardianPortal() {
   </main>;
 }
 
-const roleLabels: Record<string, string> = { Superadministrator: 'Superadministración', Delegate: 'Delegado del club', DisciplineAdministrator: 'Administración de disciplina' };
+const roleLabels: Record<string, string> = { Superadministrator: 'Superadministración', Delegate: 'Administración del club', DisciplineAdministrator: 'Administración de disciplina' };
 
 /** Sección activa del panel según `#hash`, para que atrás y adelante del navegador funcionen. */
 // La pasarela vuelve a /cobros-online con ?connection=… o ?connection_error=…: se abre Pagos › Cuenta de cobro para mostrar el resultado.
@@ -847,12 +844,84 @@ function useHashView() {
   return hash;
 }
 
+/** Slug sugerido a partir del nombre: minúsculas, sin tildes y con guiones. */
+const slugify = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
+
+type DisciplineDraft = { key: number; name: string; slug: string; slugEdited: boolean; email: string; password: string };
+
+/** Alta completa: club, administrador del club y cada disciplina con su administrador (opcional), en una sola operación. */
+function ClubCreationForm() {
+  const [name, setName] = useState(''); const [slug, setSlug] = useState(''); const [slugEdited, setSlugEdited] = useState(false);
+  const [adminEmail, setAdminEmail] = useState(''); const [adminPassword, setAdminPassword] = useState('');
+  const [rows, setRows] = useState<DisciplineDraft[]>([{ key: 1, name: '', slug: '', slugEdited: false, email: '', password: '' }]);
+  const [created, setCreated] = useState<string | null>(null);
+  const update = (key: number, patch: Partial<DisciplineDraft>) => setRows(current => current.map(row => row.key === key ? { ...row, ...patch } : row));
+  const reset = () => { setName(''); setSlug(''); setSlugEdited(false); setAdminEmail(''); setAdminPassword(''); setRows([{ key: Date.now(), name: '', slug: '', slugEdited: false, email: '', password: '' }]); };
+  const create = useMutation({
+    mutationFn: async () => {
+      const disciplines: CreateClubDisciplineRequest[] = rows.filter(row => row.name.trim() !== '').map(row => ({ name: row.name.trim(), slug: row.slug,
+        administrator: row.email.trim() ? { email: row.email.trim(), password: row.password } : null }));
+      return createClub({ name: name.trim(), slug, clubAdministrator: adminEmail.trim() ? { email: adminEmail.trim(), password: adminPassword } : null, disciplines },
+        '', { ...credentials, headers: await csrfHeaders() });
+    },
+    onSuccess: club => { setCreated(club.name); reset(); queryClient.invalidateQueries({ queryKey: ['clubs'] }); },
+  });
+  const submit = (event: FormEvent) => { event.preventDefault(); setCreated(null); create.mutate(); };
+  return <section aria-labelledby="club-create-title"><h2 id="club-create-title">Crear club</h2><p>Cargá el club con sus disciplinas. El administrador del club ve todo el club; cada administrador de disciplina opera sólo la suya.</p>
+    <form className="club-create" onSubmit={submit}>
+      <fieldset><legend>Club</legend>
+        <label>Nombre<input required minLength={2} maxLength={200} value={name} onChange={event => { setName(event.target.value); if (!slugEdited) setSlug(slugify(event.target.value)); }} /></label>
+        <label>Dirección del portal <span className="hint">Se usa en el enlace público de pagos.</span><input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={slug} onChange={event => { setSlug(event.target.value.toLowerCase()); setSlugEdited(true); }} /></label>
+      </fieldset>
+      <fieldset><legend>Administrador del club</legend>
+        <label>Correo<input type="email" value={adminEmail} onChange={event => setAdminEmail(event.target.value)} /></label>
+        <label>Contraseña temporal<input type="password" minLength={12} required={adminEmail.trim() !== ''} value={adminPassword} onChange={event => setAdminPassword(event.target.value)} /></label>
+      </fieldset>
+      <fieldset><legend>Disciplinas</legend>
+        {rows.map((row, index) => <div className="discipline-row" key={row.key}>
+          <label>Disciplina {index + 1}<input minLength={2} maxLength={200} placeholder="Ej.: Fútbol" value={row.name} onChange={event => update(row.key, { name: event.target.value, slug: row.slugEdited ? row.slug : slugify(event.target.value) })} /></label>
+          <label>Identificador<input pattern="[a-z0-9-]+" maxLength={100} required={row.name.trim() !== ''} value={row.slug} onChange={event => update(row.key, { slug: event.target.value.toLowerCase(), slugEdited: true })} /></label>
+          <label>Administrador de la disciplina (correo)<input type="email" value={row.email} onChange={event => update(row.key, { email: event.target.value })} /></label>
+          <label>Contraseña temporal<input type="password" minLength={12} required={row.email.trim() !== ''} value={row.password} onChange={event => update(row.key, { password: event.target.value })} /></label>
+          {rows.length > 1 && <button type="button" className="secondary" onClick={() => setRows(current => current.filter(item => item.key !== row.key))}>Quitar</button>}
+        </div>)}
+        <button type="button" className="secondary" onClick={() => setRows(current => [...current, { key: Date.now(), name: '', slug: '', slugEdited: false, email: '', password: '' }])}>Agregar disciplina</button>
+      </fieldset>
+      <button disabled={create.isPending}>Crear club</button>
+    </form>
+    {created && <p role="status">Club {created} creado con sus disciplinas.</p>}
+    {create.isError && <p role="alert">No fue posible crear el club. Revisá que la dirección no exista, que los correos no se repitan dentro del club y que las contraseñas tengan al menos 12 caracteres.</p>}
+  </section>;
+}
+
+/** Lista de clubes con inactivación y reactivación; el motivo se pide en la misma fila. */
+function ClubList({ clubs }: { clubs: ClubResponse[] }) {
+  const [target, setTarget] = useState<string | null>(null); const [reason, setReason] = useState('');
+  const change = useMutation({
+    mutationFn: async ({ id, active }: { id: string; active: boolean }) => {
+      const init = { ...credentials, headers: await csrfHeaders() };
+      return active ? deactivateClub(id, { reason }, '', init) : reactivateClub(id, { reason }, '', init);
+    },
+    onSuccess: () => { setTarget(null); setReason(''); queryClient.invalidateQueries({ queryKey: ['clubs'] }); },
+  });
+  return <section aria-labelledby="club-title"><h2 id="club-title">Clubes</h2>
+    {clubs.length === 0 && <p>Todavía no hay clubes. Creá uno desde la pestaña Crear club.</p>}
+    <ul>{clubs.map(club => <li key={club.id}><div><strong>{club.name}</strong><span className="row-title">/{club.slug} <Badge tone={club.isActive ? 'success' : 'neutral'}>{club.isActive ? 'Activo' : 'Inactivo'}</Badge></span></div>
+      {target === club.id
+        ? <form className="inline-confirm" onSubmit={event => { event.preventDefault(); change.mutate({ id: club.id, active: club.isActive }); }}>
+            <label>Motivo para {club.isActive ? 'inactivar' : 'reactivar'}<input autoFocus required minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
+            <button className={club.isActive ? 'danger' : undefined} disabled={change.isPending || reason.trim().length < 3}>{club.isActive ? 'Confirmar inactivación' : 'Confirmar reactivación'}</button>
+            <button type="button" className="secondary" onClick={() => { setTarget(null); setReason(''); change.reset(); }}>Cancelar</button></form>
+        : <button className={club.isActive ? 'danger' : 'secondary'} onClick={() => { setTarget(club.id); setReason(''); change.reset(); }}>{club.isActive ? 'Inactivar' : 'Reactivar'}</button>}
+    </li>)}</ul>
+    {change.isError && <p role="alert">No fue posible cambiar el estado del club.</p>}
+  </section>;
+}
+
 function App() {
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [clubSlug, setClubSlug] = useState('');
-  const [recoveryClub, setRecoveryClub] = useState(''); const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [loginChoices, setLoginChoices] = useState<LoginChoice[] | null>(null);
+  const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoveryToken, setRecoveryToken] = useState(''); const [newPassword, setNewPassword] = useState('');
-  const [name, setName] = useState(''); const [slug, setSlug] = useState('');
-  const [clubStatusReason, setClubStatusReason] = useState('');
   const [delegateClub, setDelegateClub] = useState(''); const [delegateEmail, setDelegateEmail] = useState(''); const [delegatePassword, setDelegatePassword] = useState('');
   const [newDelegateEmail, setNewDelegateEmail] = useState(''); const [newDelegatePassword, setNewDelegatePassword] = useState(''); const [deactivationReason, setDeactivationReason] = useState('');
   const [disciplineName, setDisciplineName] = useState(''); const [disciplineSlug, setDisciplineSlug] = useState('');
@@ -869,12 +938,12 @@ function App() {
   const availableDisciplines = useQuery({ queryKey: ['club-disciplines', adminClub], queryFn: () => listClubDisciplines(adminClub, '', credentials), enabled: isSuperadministrator && adminClub.length > 0 });
   const currentDiscipline = useQuery({ queryKey: ['current-discipline'], queryFn: () => getCurrentDiscipline('', credentials), enabled: session.data?.role === 'DisciplineAdministrator' });
   const disciplineAdministrators = useQuery({ queryKey: ['discipline-administrators'], queryFn: () => listDisciplineAdministrators('', credentials), enabled: session.data?.role === 'DisciplineAdministrator' });
-  const login = useMutation({ mutationFn: async () => createAdministrativeSession({ email, password, clubSlug: clubSlug || null }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['session'] }) });
-  const requestRecovery = useMutation({ mutationFn: async () => requestPasswordRecovery({ clubSlug: recoveryClub, email: recoveryEmail }, '', { ...credentials, headers: await csrfHeaders() }) });
-  const completeRecovery = useMutation({ mutationFn: async () => resetPassword({ clubSlug: recoveryClub, token: recoveryToken, newPassword }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setRecoveryToken(''); setNewPassword(''); } });
+  // Ingreso sin club: el correo identifica la cuenta. Si administra varios clubes, el servidor devuelve las opciones tras validar la contraseña.
+  const login = useMutation({ mutationFn: async (choice?: LoginChoice) => createAdministrativeSession({ email, password, clubId: choice?.clubId ?? null, superadministrator: choice?.superadministrator ? true : null }, '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: data => { if (data.authenticated) { setLoginChoices(null); queryClient.invalidateQueries({ queryKey: ['session'] }); } else setLoginChoices(data.choices ?? []); } });
+  const requestRecovery = useMutation({ mutationFn: async () => requestPasswordRecovery({ email: recoveryEmail }, '', { ...credentials, headers: await csrfHeaders() }) });
+  const completeRecovery = useMutation({ mutationFn: async () => resetPassword({ token: recoveryToken, newPassword }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setRecoveryToken(''); setNewPassword(''); } });
   const logout = useMutation({ mutationFn: async () => deleteAdministrativeSession('', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { queryClient.clear(); location.reload(); } });
-  const addClub = useMutation({ mutationFn: async () => createClub({ name, slug }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setName(''); setSlug(''); queryClient.invalidateQueries({ queryKey: ['clubs'] }); } });
-  const changeClubStatus = useMutation({ mutationFn: async ({ id, active }: { id: string; active: boolean }) => active ? deactivateClub(id, { reason: clubStatusReason }, '', { ...credentials, headers: await csrfHeaders() }) : reactivateClub(id, { reason: clubStatusReason }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setClubStatusReason(''); queryClient.invalidateQueries({ queryKey: ['clubs'] }); } });
   const addDelegate = useMutation({ mutationFn: async () => createFirstDelegate(delegateClub, { email: delegateEmail, password: delegatePassword }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setDelegateEmail(''); setDelegatePassword(''); } });
   const addTenantDelegate = useMutation({ mutationFn: async () => createTenantDelegate({ email: newDelegateEmail, password: newDelegatePassword }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setNewDelegateEmail(''); setNewDelegatePassword(''); queryClient.invalidateQueries({ queryKey: ['delegates'] }); } });
   const deactivateDelegate = useMutation({ mutationFn: async (accountId: string) => deactivateTenantDelegate(accountId, { reason: deactivationReason }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setDeactivationReason(''); queryClient.invalidateQueries({ queryKey: ['delegates'] }); } });
@@ -900,14 +969,16 @@ function App() {
   if (!session.isSuccess) return <main className="auth"><header><p className="eyebrow">Tu Cuota</p><h1>Ingresar</h1><p>Administración de cuotas por club.</p></header>
     <ThemeSwitcher className="theme-corner" />
 <section aria-labelledby="login-title"><h2 id="login-title">Iniciar sesión</h2><form onSubmit={submit(() => login.mutate())}>
-      <label>Club <span className="hint">Dejar vacío para superadministración</span><input autoComplete="organization" value={clubSlug} onChange={event => setClubSlug(event.target.value.toLowerCase())} placeholder="slug-del-club" /></label>
-      <label>Correo<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} /></label>
-      <label>Contraseña<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} /></label>
-      <button disabled={login.isPending}>Ingresar</button></form>{(login.isError || session.isError) && <p role="alert">No fue posible autenticar la cuenta.</p>}</section>
+      <label>Correo<input type="email" autoComplete="username" required value={email} onChange={event => { setEmail(event.target.value); setLoginChoices(null); }} /></label>
+      <label>Contraseña<input type="password" autoComplete="current-password" required value={password} onChange={event => { setPassword(event.target.value); setLoginChoices(null); }} /></label>
+      <button disabled={login.isPending}>Ingresar</button></form>
+      {loginChoices && loginChoices.length > 0 && <div className="login-choices" role="group" aria-labelledby="login-choices-title"><h3 id="login-choices-title">¿Con qué cuenta querés entrar?</h3><p>Este correo administra más de un club.</p>
+        <ul>{loginChoices.map(choice => <li key={`${choice.clubId ?? 'super'}`}><div><strong>{choice.clubName}</strong><span>{roleLabels[choice.role] ?? choice.role}{choice.disciplineName ? ` · ${choice.disciplineName}` : ''}</span></div><button disabled={login.isPending} onClick={() => login.mutate(choice)}>Entrar</button></li>)}</ul></div>}
+      {login.isError && <p role="alert">Correo o contraseña incorrectos.</p>}</section>
       <section aria-labelledby="recovery-title"><h2 id="recovery-title">Recuperar contraseña</h2>
-        <form onSubmit={submit(() => requestRecovery.mutate())}><label>Club<input required value={recoveryClub} onChange={event => setRecoveryClub(event.target.value.toLowerCase())} placeholder="slug-del-club" /></label><label>Correo<input type="email" required value={recoveryEmail} onChange={event => setRecoveryEmail(event.target.value)} /></label><button disabled={requestRecovery.isPending}>Solicitar enlace</button></form>
+        <form onSubmit={submit(() => requestRecovery.mutate())}><label>Correo<input type="email" required value={recoveryEmail} onChange={event => setRecoveryEmail(event.target.value)} /></label><button disabled={requestRecovery.isPending}>Solicitar enlace</button></form>
         {requestRecovery.isSuccess && <p role="status">Si la cuenta existe, enviamos las instrucciones de recuperación.</p>}
-        <h3>Usar enlace de recuperación</h3><form onSubmit={submit(() => completeRecovery.mutate())}><label>Token<input required value={recoveryToken} onChange={event => setRecoveryToken(event.target.value)} /></label><label>Nueva contraseña<input type="password" required minLength={12} value={newPassword} onChange={event => setNewPassword(event.target.value)} /></label><button disabled={completeRecovery.isPending || recoveryClub.length < 2}>Cambiar contraseña</button></form>
+        <h3>Usar enlace de recuperación</h3><form onSubmit={submit(() => completeRecovery.mutate())}><label>Token<input required value={recoveryToken} onChange={event => setRecoveryToken(event.target.value)} /></label><label>Nueva contraseña<input type="password" required minLength={12} value={newPassword} onChange={event => setNewPassword(event.target.value)} /></label><button disabled={completeRecovery.isPending}>Cambiar contraseña</button></form>
         {completeRecovery.isSuccess && <p role="status">Contraseña actualizada. Ya podés iniciar sesión.</p>}{completeRecovery.isError && <p role="alert">El enlace es inválido o venció.</p>}
       </section>
     <p className="scope">Sin datos reales, Producción ni operaciones financieras.</p></main>;
@@ -947,14 +1018,13 @@ function App() {
       {isTenant && at('responsables') && <GuardianLinks canWrite={isDisciplineAdministrator} />}
       {at('buzon') && <TestMailbox />}
       {isSuperadministrator && at('clubes') && <Tabs label="Clubes" items={[
-        { id: 'clubes', label: 'Clubes', content: <><section aria-labelledby="club-title"><h2 id="club-title">Clubes</h2><form onSubmit={submit(() => addClub.mutate())} className="club-form">
-        <label>Nombre<input required minLength={2} maxLength={200} value={name} onChange={event => setName(event.target.value)} /></label><label>Slug<input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={slug} onChange={event => setSlug(event.target.value.toLowerCase())} /></label><button disabled={addClub.isPending}>Crear club</button></form>
-        {addClub.isError && <p role="alert">No fue posible crear el club. Verificá el slug.</p>}<label>Motivo para cambiar el estado<input minLength={3} maxLength={500} value={clubStatusReason} onChange={event => setClubStatusReason(event.target.value)} /></label><ul>{clubs.data?.map(club => <li key={club.id}><div><strong>{club.name}</strong><span className="row-title">/{club.slug} <Badge tone={club.isActive ? 'success' : 'neutral'}>{club.isActive ? 'Activo' : 'Inactivo'}</Badge></span></div><button className={club.isActive ? 'danger' : 'secondary'} disabled={changeClubStatus.isPending || clubStatusReason.length < 3} onClick={() => changeClubStatus.mutate({ id: club.id, active: club.isActive })}>{club.isActive ? 'Inactivar' : 'Reactivar'}</button></li>)}</ul>{changeClubStatus.isError && <p role="alert">No fue posible cambiar el estado del club.</p>}</section></> },
-        { id: 'delegado', label: 'Primer delegado', content: <><section aria-labelledby="delegate-title"><h2 id="delegate-title">Primer delegado</h2><form onSubmit={submit(() => addDelegate.mutate())}>
+        { id: 'clubes', label: 'Clubes', content: <ClubList clubs={clubs.data ?? []} /> },
+        { id: 'alta', label: 'Crear club', content: <ClubCreationForm /> },
+        { id: 'delegado', label: 'Administrador del club', content: <><section aria-labelledby="delegate-title"><h2 id="delegate-title">Primer administrador del club</h2><p>Para un club existente que todavía no tiene administrador.</p><form onSubmit={submit(() => addDelegate.mutate())}>
           <label>Club<select required value={delegateClub} onChange={event => setDelegateClub(event.target.value)}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label>
-          <label>Correo<input type="email" required value={delegateEmail} onChange={event => setDelegateEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={delegatePassword} onChange={event => setDelegatePassword(event.target.value)} /></label><button disabled={addDelegate.isPending}>Crear primer delegado</button>
-        </form>{addDelegate.isSuccess && <p role="status">Delegado creado.</p>}{addDelegate.isError && <p role="alert">No fue posible crear el delegado; el club puede ya tener uno.</p>}</section></> },
-        { id: 'administrador', label: 'Primer administrador de disciplina', content: <><section aria-labelledby="discipline-admin-title"><h2 id="discipline-admin-title">Primer administrador de disciplina</h2><form onSubmit={submit(() => addFirstDisciplineAdministrator.mutate())}><label>Club<select required value={adminClub} onChange={event => { setAdminClub(event.target.value); setAdminDiscipline(''); }}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label><label>Disciplina<select required value={adminDiscipline} onChange={event => setAdminDiscipline(event.target.value)}><option value="">Seleccionar</option>{availableDisciplines.data?.filter(item => item.isActive).map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><label>Correo<input type="email" required value={adminEmail} onChange={event => setAdminEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={adminPassword} onChange={event => setAdminPassword(event.target.value)} /></label><button disabled={addFirstDisciplineAdministrator.isPending}>Crear primer administrador</button></form>{addFirstDisciplineAdministrator.isSuccess && <p role="status">Administrador creado.</p>}{addFirstDisciplineAdministrator.isError && <p role="alert">No fue posible crear el administrador.</p>}</section></> },
+          <label>Correo<input type="email" required value={delegateEmail} onChange={event => setDelegateEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={delegatePassword} onChange={event => setDelegatePassword(event.target.value)} /></label><button disabled={addDelegate.isPending}>Crear administrador del club</button>
+        </form>{addDelegate.isSuccess && <p role="status">Administrador del club creado.</p>}{addDelegate.isError && <p role="alert">No fue posible crearlo; el club puede ya tener uno.</p>}</section></> },
+        { id: 'administrador', label: 'Administrador de disciplina', content: <><section aria-labelledby="discipline-admin-title"><h2 id="discipline-admin-title">Primer administrador de disciplina</h2><form onSubmit={submit(() => addFirstDisciplineAdministrator.mutate())}><label>Club<select required value={adminClub} onChange={event => { setAdminClub(event.target.value); setAdminDiscipline(''); }}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label><label>Disciplina<select required value={adminDiscipline} onChange={event => setAdminDiscipline(event.target.value)}><option value="">Seleccionar</option>{availableDisciplines.data?.filter(item => item.isActive).map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><label>Correo<input type="email" required value={adminEmail} onChange={event => setAdminEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={adminPassword} onChange={event => setAdminPassword(event.target.value)} /></label><button disabled={addFirstDisciplineAdministrator.isPending}>Crear primer administrador</button></form>{addFirstDisciplineAdministrator.isSuccess && <p role="status">Administrador creado.</p>}{addFirstDisciplineAdministrator.isError && <p role="alert">No fue posible crear el administrador.</p>}</section></> },
       ]} />}
       {isSuperadministrator && at('comercial') && <CommercialCenter clubs={clubs.data ?? []} />}
       {isSuperadministrator && at('pagos') && <Tabs label="Pagos y conciliación" items={[
