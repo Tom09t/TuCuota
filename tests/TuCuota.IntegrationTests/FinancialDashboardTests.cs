@@ -47,9 +47,9 @@ public sealed class FinancialDashboardTests : IAsyncLifetime
 
         var primera = await CreateCategoryAsync(futsalAdmin, "Primera"); var reserva = await CreateCategoryAsync(futsalAdmin, "Reserva");
         var damas = await CreateCategoryAsync(hockeyAdmin, "Damas");
-        await CreateEnrollmentAsync(futsalAdmin, new CreatePlayerEnrollmentRequest("41000001", "Uno", "Futsal", primera.Id));
-        await CreateEnrollmentAsync(futsalAdmin, new CreatePlayerEnrollmentRequest("41000002", "Dos", "Futsal", reserva.Id));
-        await CreateEnrollmentAsync(hockeyAdmin, new CreatePlayerEnrollmentRequest("41000003", "Tres", "Hockey", damas.Id));
+        await CreateEnrollmentAsync(futsalAdmin, new CreatePlayerEnrollmentRequest("41000001", "Uno", "Futsal", primera.Id, Email: "jugador41000001@example.test"));
+        await CreateEnrollmentAsync(futsalAdmin, new CreatePlayerEnrollmentRequest("41000002", "Dos", "Futsal", reserva.Id, Email: "jugador41000002@example.test"));
+        await CreateEnrollmentAsync(hockeyAdmin, new CreatePlayerEnrollmentRequest("41000003", "Tres", "Hockey", damas.Id, Email: "jugador41000003@example.test"));
         foreach (var (admin, category, amount) in new[] { (futsalAdmin, primera.Id, 10000m), (futsalAdmin, reserva.Id, 20000m), (hockeyAdmin, damas.Id, 5000m) })
             Assert.Equal(HttpStatusCode.OK, (await PutAsync(admin, $"/api/billing/categories/{category}/price", new UpdateCategoryPriceRequest(amount))).StatusCode);
         foreach (var admin in new[] { futsalAdmin, hockeyAdmin })

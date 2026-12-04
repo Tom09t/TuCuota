@@ -47,7 +47,7 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         await CreateFirstAdminAsync(super, club.Id, discipline.Id, "futsal-billing@example.test");
         using var administrator = Client(factory); await LoginAsync(administrator, "futsal-billing@example.test", Password, "club-billing");
         var initialCategory = await CreateCategoryAsync(administrator, "Inicial"); var nextCategory = await CreateCategoryAsync(administrator, "Siguiente");
-        var enrollment = await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("77888999", "Cuota", "Determinística", initialCategory.Id));
+        var enrollment = await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("77888999", "Cuota", "Determinística", initialCategory.Id, Email: "jugador77888999@example.test"));
         Assert.Equal(HttpStatusCode.BadRequest, (await PutAsync(administrator, "/api/billing/configuration", new UpdateBillingConfigurationRequest(10, 5, 0))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, $"/api/billing/categories/{initialCategory.Id}/price", new UpdateCategoryPriceRequest(10000m))).StatusCode);
@@ -106,7 +106,7 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         await CreateFirstAdminAsync(super, club.Id, discipline.Id, "hockey-benefits@example.test");
         using var administrator = Client(factory); await LoginAsync(administrator, "hockey-benefits@example.test", Password, "club-beneficios");
         var category = await CreateCategoryAsync(administrator, "Primera");
-        var enrollment = await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("66777888", "Beca", "Vigente", category.Id));
+        var enrollment = await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("66777888", "Beca", "Vigente", category.Id, Email: "jugador66777888@example.test"));
         // La inscripción toma la hora real; se fija antes del día de generación simulado para no depender de la fecha de ejecución.
         await SetSportsTimestampsAsync(enrollment.EnrollmentId, new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero), null, null);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0))).StatusCode);
@@ -193,8 +193,8 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         using var administrator = Client(factory); await LoginAsync(administrator, "handball-admin@example.test", Password, "club-suspension");
         using var otherAdministrator = Client(factory); await LoginAsync(otherAdministrator, "tenis-admin@example.test", Password, "club-suspension");
         var category = await CreateCategoryAsync(administrator, "Mayores");
-        var first = await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("55111222", "Primera", "Jugadora", category.Id));
-        var second = await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("55111333", "Segunda", "Jugadora", category.Id));
+        var first = await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("55111222", "Primera", "Jugadora", category.Id, Email: "jugador55111222@example.test"));
+        var second = await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("55111333", "Segunda", "Jugadora", category.Id, Email: "jugador55111333@example.test"));
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(8000m))).StatusCode);
         await SetSportsTimestampsAsync(first.EnrollmentId, new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero), null, null);
@@ -329,21 +329,21 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         var categoryA = await CreateCategoryAsync(adminA, "2012"); var categoryB = await CreateCategoryAsync(adminB, "Sub 14");
         var crossScopeToken = await TokenAsync(adminA);
         using (var crossScope = new HttpRequestMessage(HttpMethod.Post, "/api/sports/enrollments")
-        { Content = JsonContent.Create(new CreatePlayerEnrollmentRequest("99888777", "Fuera", "Ámbito", categoryB.Id)) })
+        { Content = JsonContent.Create(new CreatePlayerEnrollmentRequest("99888777", "Fuera", "Ámbito", categoryB.Id, Email: "jugador99888777@example.test")) })
         {
             crossScope.Headers.Add(crossScopeToken.HeaderName, crossScopeToken.Token);
             Assert.Equal(HttpStatusCode.NotFound, (await adminA.SendAsync(crossScope, TestContext.Current.CancellationToken)).StatusCode);
         }
         var enrollmentA = await CreateEnrollmentAsync(adminA, new CreatePlayerEnrollmentRequest(
-            "12.345.678", "Ana", "Pérez", categoryA.Id));
+            "12.345.678", "Ana", "Pérez", categoryA.Id, Email: "jugador12345678@example.test"));
         var enrollmentB = await CreateEnrollmentAsync(adminB, new CreatePlayerEnrollmentRequest(
-            "12345678", "Ana B", "Pérez B", categoryB.Id, Phone: "+54 11 5555-5555"));
+            "12345678", "Ana B", "Pérez B", categoryB.Id, Phone: "+54 11 5555-5555", Email: "jugador12345678@example.test"));
         Assert.Equal(enrollmentA.PlayerId, enrollmentB.PlayerId);
         Assert.NotEqual(enrollmentA.ProfileId, enrollmentB.ProfileId);
 
         var duplicateToken = await TokenAsync(adminA);
         using var duplicate = new HttpRequestMessage(HttpMethod.Post, "/api/sports/enrollments")
-        { Content = JsonContent.Create(new CreatePlayerEnrollmentRequest("12345678", "Ana", "Pérez", categoryA.Id)) };
+        { Content = JsonContent.Create(new CreatePlayerEnrollmentRequest("12345678", "Ana", "Pérez", categoryA.Id, Email: "jugador12345678@example.test")) };
         duplicate.Headers.Add(duplicateToken.HeaderName, duplicateToken.Token);
         Assert.Equal(HttpStatusCode.Conflict, (await adminA.SendAsync(duplicate, TestContext.Current.CancellationToken)).StatusCode);
 
@@ -361,7 +361,45 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         await using var sports = CreateSportsDb();
         Assert.Equal(1, await sports.Players.CountAsync(TestContext.Current.CancellationToken));
         Assert.Equal(2, await sports.PlayerProfiles.IgnoreQueryFilters().CountAsync(TestContext.Current.CancellationToken));
-        Assert.Equal(4, await sports.AuditEvents.IgnoreQueryFilters().CountAsync(TestContext.Current.CancellationToken));
+        // 2 categorías + 2 inscripciones + 2 vínculos del propio jugador como contacto del portal (CON-026).
+        Assert.Equal(6, await sports.AuditEvents.IgnoreQueryFilters().CountAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(2, await sports.GuardianLinks.IgnoreQueryFilters().CountAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    [Trait("SPEC", "SPEC-002;SPEC-016")]
+    [Trait("AC", "AC-002-14;AC-002-15;AC-016-17")]
+    public async Task EnrollmentCreatesGuardiansAtomicallyAndRequiresPlayerEmailWithoutThem()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory(); using var super = Client(factory); await LoginAsync(super, "admin@example.test", Password, null);
+        var club = await CreateClubAsync(super, "Club Altas", "club-altas"); await CreateDelegateAsync(super, club.Id, "delegate-altas@example.test");
+        using var clubDelegate = Client(factory); await LoginAsync(clubDelegate, "delegate-altas@example.test", Password, "club-altas");
+        var discipline = await CreateDisciplineAsync(clubDelegate, "Básquet", "basquet");
+        await CreateFirstAdminAsync(super, club.Id, discipline.Id, "basquet-altas@example.test");
+        using var admin = Client(factory); await LoginAsync(admin, "basquet-altas@example.test", Password, "club-altas");
+        var category = await CreateCategoryAsync(admin, "U13");
+
+        // AC-002-15: sin responsables, el correo del jugador es obligatorio.
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(admin, "/api/sports/enrollments",
+            new CreatePlayerEnrollmentRequest("50111222", "Sin", "Contacto", category.Id))).StatusCode);
+        // AC-002-14: un responsable inválido no deja nada creado.
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(admin, "/api/sports/enrollments",
+            new CreatePlayerEnrollmentRequest("50111222", "Sin", "Contacto", category.Id, Guardians: [new EnrollmentGuardianRequest("Mamá", "no-es-correo")]))).StatusCode);
+        Assert.Empty((await admin.GetFromJsonAsync<List<PlayerEnrollmentResponse>>("/api/sports/enrollments", ct))!);
+
+        var withGuardians = await CreateEnrollmentAsync(admin, new CreatePlayerEnrollmentRequest("50111222", "Con", "Responsables", category.Id,
+            Guardians: [new EnrollmentGuardianRequest("Mamá Responsable", "mama@example.test"), new EnrollmentGuardianRequest("Papá Responsable", "papa@example.test")]));
+        var ownContact = await CreateEnrollmentAsync(admin, new CreatePlayerEnrollmentRequest("50333444", "Jugadora", "Mayor", category.Id, Email: "jugadora@example.test"));
+        var links = (await admin.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!;
+        Assert.Equal(2, links.Count(x => x.EnrollmentId == withGuardians.EnrollmentId));
+        var own = Assert.Single(links, x => x.EnrollmentId == ownContact.EnrollmentId);
+        Assert.Equal("jugadora@example.test", own.GuardianEmail); Assert.Equal("Jugadora Mayor", own.GuardianFullName);
+
+        // AC-016-17: no se revoca el último vínculo vigente; con otro responsable sí.
+        Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(admin, $"/api/sports/guardian-links/{own.Id}/revoke", new RevokeGuardianLinkRequest("sin contacto"))).StatusCode);
+        var first = links.First(x => x.EnrollmentId == withGuardians.EnrollmentId);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(admin, $"/api/sports/guardian-links/{first.Id}/revoke", new RevokeGuardianLinkRequest("cambio de tutor"))).StatusCode);
     }
 
     [Fact]
@@ -377,24 +415,15 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         using var futsalAdmin = Client(factory); using var hockeyAdmin = Client(factory);
         await LoginAsync(futsalAdmin, "futsal-lifecycle@example.test", Password, "club-lifecycle"); await LoginAsync(hockeyAdmin, "hockey-lifecycle@example.test", Password, "club-lifecycle");
         var sub12 = await CreateCategoryAsync(futsalAdmin, "Sub 12"); var sub14 = await CreateCategoryAsync(futsalAdmin, "Sub 14"); var hockeyCategory = await CreateCategoryAsync(hockeyAdmin, "Hockey 2012");
-        var futsalEnrollment = await CreateEnrollmentAsync(futsalAdmin, new CreatePlayerEnrollmentRequest("33444555", "Lara", "Gómez", sub12.Id));
-        var hockeyEnrollment = await CreateEnrollmentAsync(hockeyAdmin, new CreatePlayerEnrollmentRequest("33444555", "Lara", "Gómez", hockeyCategory.Id));
+        var futsalEnrollment = await CreateEnrollmentAsync(futsalAdmin, new CreatePlayerEnrollmentRequest("33444555", "Lara", "Gómez", sub12.Id, Email: "jugador33444555@example.test"));
+        var hockeyEnrollment = await CreateEnrollmentAsync(hockeyAdmin, new CreatePlayerEnrollmentRequest("33444555", "Lara", "Gómez", hockeyCategory.Id, Email: "jugador33444555@example.test"));
         Assert.Equal(futsalEnrollment.ProfileId, hockeyEnrollment.ProfileId);
 
-        var participationResponse = await PostAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/occasional-participations",
-            new CreateOccasionalParticipationRequest(sub14.Id, new DateOnly(2026, 12, 1)));
-        Assert.Equal(HttpStatusCode.Created, participationResponse.StatusCode);
-        var participations = await futsalAdmin.GetFromJsonAsync<List<OccasionalParticipationResponse>>(
-            $"/api/sports/occasional-participations?enrollmentId={futsalEnrollment.EnrollmentId}", TestContext.Current.CancellationToken);
-        Assert.Equal(sub14.Id, Assert.Single(participations!).CategoryId);
-        var enrollmentAfterParticipation = await futsalAdmin.GetFromJsonAsync<List<PlayerEnrollmentResponse>>("/api/sports/enrollments", TestContext.Current.CancellationToken);
-        Assert.Equal(sub12.Id, Assert.Single(enrollmentAfterParticipation!).CategoryId);
-        Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/occasional-participations",
-            new CreateOccasionalParticipationRequest(sub12.Id, new DateOnly(2026, 12, 2)))).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(futsalAdmin, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/occasional-participations",
-            new CreateOccasionalParticipationRequest(hockeyCategory.Id, new DateOnly(2026, 12, 2)))).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(clubDelegate, $"/api/sports/enrollments/{futsalEnrollment.EnrollmentId}/occasional-participations",
-            new CreateOccasionalParticipationRequest(sub14.Id, new DateOnly(2026, 12, 2)))).StatusCode);
+        // CON-026: no hay participaciones ocasionales; el jugador queda en su única categoría.
+        Assert.Equal(HttpStatusCode.NotFound, (await futsalAdmin.GetAsync(
+            $"/api/sports/occasional-participations?enrollmentId={futsalEnrollment.EnrollmentId}", TestContext.Current.CancellationToken)).StatusCode);
+        var enrollmentAfterCreation = await futsalAdmin.GetFromJsonAsync<List<PlayerEnrollmentResponse>>("/api/sports/enrollments", TestContext.Current.CancellationToken);
+        Assert.Equal(sub12.Id, Assert.Single(enrollmentAfterCreation!).CategoryId);
 
         var workbook = CreateXlsx([
             ["DNI", "Nombre", "Apellido", "Categoria"],

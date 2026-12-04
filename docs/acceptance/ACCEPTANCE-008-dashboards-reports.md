@@ -84,10 +84,17 @@
 **Cuando** exporta a Excel o PDF  
 **Entonces** el archivo contiene únicamente información de su disciplina autorizada.
 
+### AC-008-14 — Mes actual e histórico
+
+**Dado** un administrador de club o disciplina
+**Cuando** abre el tablero financiero
+**Entonces** ve primero el mes en curso sin filtros
+**Y** en la vista histórica puede elegir desde, hasta y categoría (CON-026).
+
 ## Pendientes no aceptables todavía
 
 No pueden cerrarse criterios sobre exportación del delegado, frecuencia de actualización ni representación de costos no disponibles hasta contar con definición aprobada.
 
 ## Trazabilidad
 
-Cada escenario deriva de `SPEC-008`, DEC-078–DEC-081, RN-0543–RN-0582, CON-005 y CON-009.
+Cada escenario deriva de `SPEC-008`, DEC-078–DEC-081, RN-0543–RN-0582, CON-005 y CON-009; AC-008-14, de CON-026.

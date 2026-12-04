@@ -65,11 +65,12 @@
 **Y** las cuotas ya generadas no cambian
 **Y** el efecto económico comienza el mes siguiente.
 
-### AC-002-10 — Participación ocasional
+### AC-002-10 — Una sola categoría
 
-**Dado** un jugador que participa ocasionalmente en otra categoría
-**Cuando** se registra esa participación fuera de un cambio formal
-**Entonces** no se crea automáticamente otra inscripción ni una cuota adicional.
+**Dado** un jugador inscripto en una categoría
+**Cuando** se consulta su inscripción
+**Entonces** tiene una única categoría
+**Y** no existe una operación para registrar participaciones ocasionales en otras categorías (CON-026).
 
 ### AC-002-11 — Baja por disciplina
 
@@ -93,6 +94,20 @@
 **Pero cuando** intenta crearlos, modificarlos o inactivarlos
 **Entonces** el backend rechaza la operación.
 
+### AC-002-14 — Alta con responsables
+
+**Dado** un administrador de disciplina
+**Cuando** inscribe un jugador y carga uno o más responsables con nombre y correo
+**Entonces** jugador, inscripción y vínculos se crean juntos
+**Y** si algún dato es inválido no se crea nada.
+
+### AC-002-15 — Alta sin responsable
+
+**Dado** un administrador de disciplina
+**Cuando** inscribe un jugador sin responsables
+**Entonces** el correo del jugador es obligatorio
+**Y** el jugador queda como contacto del portal con ese correo.
+
 ## Trazabilidad
 
-Cada escenario deriva de `SPEC-002`, DEC-013–018, DEC-027–029, RN-0071–0101, RN-0154–0171, CON-005 y CON-013.
+Cada escenario deriva de `SPEC-002`, DEC-013–018, DEC-027–029, RN-0071–0101, RN-0154–0171, CON-005 y CON-013; AC-002-10, AC-002-14 y AC-002-15, de CON-026.

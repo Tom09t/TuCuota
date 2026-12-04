@@ -270,11 +270,6 @@ export interface CreateGuardianLinkRequest {
   guardianEmail: string;
 }
 
-export interface CreateOccasionalParticipationRequest {
-  categoryId: string;
-  participationDate: string;
-}
-
 export interface CreatePlayerEnrollmentRequest {
   dni: string;
   firstName: string;
@@ -284,6 +279,7 @@ export interface CreatePlayerEnrollmentRequest {
   phone?: string | null;
   email?: string | null;
   guardianName?: string | null;
+  guardians?: EnrollmentGuardianRequest[] | null;
 }
 
 export interface CreatePortalCheckoutRequest {
@@ -380,6 +376,11 @@ export interface EditContractVersionRequest {
 export interface EndBenefitRequest {
   endPeriod: string;
   expectedVersion: number;
+}
+
+export interface EnrollmentGuardianRequest {
+  fullName: string;
+  email: string;
 }
 
 export interface EvidenceAccessResponse {
@@ -689,15 +690,6 @@ export interface MonthlyPointResponse {
   collectedExternal: number;
   collectedOnline: number;
   outstanding: number;
-}
-
-export interface OccasionalParticipationResponse {
-  id: string;
-  enrollmentId: string;
-  categoryId: string;
-  categoryName: string;
-  participationDate: string;
-  createdAt: string;
 }
 
 export interface OnlineCheckoutItemResponse {
@@ -1412,30 +1404,6 @@ export async function listPlayerEnrollmentCategoryHistory(enrollmentId: string, 
   const response = await fetch(`${baseUrl}/api/sports/enrollments/${enrollmentId}/category-history`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ListPlayerEnrollmentCategoryHistory failed with HTTP ${response.status}.`);
   return;
-}
-
-export async function listOccasionalParticipations(baseUrl = '', init?: RequestInit): Promise<OccasionalParticipationResponse[]> {
-  const response = await fetch(`${baseUrl}/api/sports/occasional-participations`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
-  if (!response.ok) throw new Error(`ListOccasionalParticipations failed with HTTP ${response.status}.`);
-  return response.json() as Promise<OccasionalParticipationResponse[]>;
-}
-
-export async function createOccasionalParticipation(enrollmentId: string, body: CreateOccasionalParticipationRequest, baseUrl = '', init?: RequestInit): Promise<OccasionalParticipationResponse> {
-  const response = await fetch(`${baseUrl}/api/sports/enrollments/${enrollmentId}/occasional-participations`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
-  if (!response.ok) throw new Error(`CreateOccasionalParticipation failed with HTTP ${response.status}.`);
-  return response.json() as Promise<OccasionalParticipationResponse>;
-}
-
-export async function listOccasionalParticipationsAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<OccasionalParticipationResponse[]> {
-  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/sports/occasional-participations`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
-  if (!response.ok) throw new Error(`ListOccasionalParticipationsAsSuperadministrator failed with HTTP ${response.status}.`);
-  return response.json() as Promise<OccasionalParticipationResponse[]>;
-}
-
-export async function createOccasionalParticipationAsSuperadministrator(clubId: string, disciplineId: string, enrollmentId: string, body: CreateOccasionalParticipationRequest, baseUrl = '', init?: RequestInit): Promise<OccasionalParticipationResponse> {
-  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/sports/enrollments/${enrollmentId}/occasional-participations`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
-  if (!response.ok) throw new Error(`CreateOccasionalParticipationAsSuperadministrator failed with HTTP ${response.status}.`);
-  return response.json() as Promise<OccasionalParticipationResponse>;
 }
 
 export async function listSportsImportBatches(baseUrl = '', init?: RequestInit): Promise<SportsImportBatchResponse[]> {

@@ -59,10 +59,10 @@ public sealed class GuardianPortalTests : IAsyncLifetime
 
         var futsalCategory = await PostAsync<SportsCategoryResponse>(futsalAdmin, "/api/sports/categories", new CreateSportsCategoryRequest("Primera"));
         var hockeyCategory = await PostAsync<SportsCategoryResponse>(hockeyAdmin, "/api/sports/categories", new CreateSportsCategoryRequest("Damas"));
-        var sofiaFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40111222", "Sofía", "Pérez", futsalCategory.Id));
-        var tomasFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40333444", "Tomás", "Pérez", futsalCategory.Id));
-        var otherFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40555666", "Lucía", "Pérez", futsalCategory.Id));
-        var sofiaHockey = await PostAsync<PlayerEnrollmentResponse>(hockeyAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40111222", "Sofía", "Pérez", hockeyCategory.Id));
+        var sofiaFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40111222", "Sofía", "Pérez", futsalCategory.Id, Guardians: [new EnrollmentGuardianRequest("Ana Pérez", "ana@example.test")]));
+        var tomasFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40333444", "Tomás", "Pérez", futsalCategory.Id, Guardians: [new EnrollmentGuardianRequest("Ana Pérez", "ANA@example.test"), new EnrollmentGuardianRequest("Beto Pérez", "beto@example.test")]));
+        var otherFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40555666", "Lucía", "Pérez", futsalCategory.Id, Email: "jugador40555666@example.test"));
+        var sofiaHockey = await PostAsync<PlayerEnrollmentResponse>(hockeyAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40111222", "Sofía", "Pérez", hockeyCategory.Id, Guardians: [new EnrollmentGuardianRequest("Ana Pérez", "ana@example.test")]));
         foreach (var (admin, category) in new[] { (futsalAdmin, futsalCategory), (hockeyAdmin, hockeyCategory) })
         {
             await SendAsync(admin, HttpMethod.Put, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0), HttpStatusCode.OK);
@@ -73,13 +73,16 @@ public sealed class GuardianPortalTests : IAsyncLifetime
             NullLogger<BillingGenerationCoordinator>.Instance).ScanAsync(ct);
 
         // AC-016-07 / AC-016-06: el administrador activa vínculos al confirmarlos; un responsable con varios jugadores y viceversa.
-        var anaSofia = await PostAsync<GuardianLinkResponse>(futsalAdmin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(sofiaFutsal.EnrollmentId, "Ana Pérez", "ana@example.test"));
+        var futsalLinks = (await futsalAdmin.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!;
+        var anaSofia = futsalLinks.Single(x => x.EnrollmentId == sofiaFutsal.EnrollmentId && x.GuardianEmail == "ana@example.test");
         Assert.False(anaSofia.GuardianEmailVerified); Assert.Null(anaSofia.RevokedAt);
-        var anaTomas = await PostAsync<GuardianLinkResponse>(futsalAdmin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(tomasFutsal.EnrollmentId, "Ana Pérez", "ANA@example.test"));
+        var anaTomas = futsalLinks.Single(x => x.EnrollmentId == tomasFutsal.EnrollmentId && x.GuardianFullName == "Ana Pérez");
         Assert.Equal(anaSofia.GuardianId, anaTomas.GuardianId);
         await PostAsync<GuardianLinkResponse>(futsalAdmin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(sofiaFutsal.EnrollmentId, "Beto Pérez", "beto@example.test"));
-        var anaHockey = await PostAsync<GuardianLinkResponse>(hockeyAdmin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(sofiaHockey.EnrollmentId, "Ana Pérez", "ana@example.test"));
+        var anaHockey = Assert.Single((await hockeyAdmin.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!);
         Assert.Equal(anaSofia.GuardianId, anaHockey.GuardianId);
+        // AC-016-17: una inscripción activa no queda sin vínculo vigente.
+        await SendAsync(hockeyAdmin, HttpMethod.Post, $"/api/sports/guardian-links/{anaHockey.Id}/revoke", new RevokeGuardianLinkRequest("último vínculo"), HttpStatusCode.Conflict);
 
         // AC-016-08: no hay dos vínculos activos equivalentes.
         await SendAsync(futsalAdmin, HttpMethod.Post, "/api/sports/guardian-links", new CreateGuardianLinkRequest(sofiaFutsal.EnrollmentId, "Ana", "ana@example.test"), HttpStatusCode.Conflict);
@@ -88,7 +91,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         await SendAsync(hockeyAdmin, HttpMethod.Post, $"/api/sports/guardian-links/{anaTomas.Id}/revoke", new RevokeGuardianLinkRequest("fuera de ámbito"), HttpStatusCode.NotFound);
         Assert.Single((await hockeyAdmin.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!);
         // AC-016-12: el delegado lee todo el club pero no gestiona.
-        Assert.Equal(4, (await clubDelegate.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!.Count);
+        Assert.Equal(6, (await clubDelegate.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!.Count);
         await SendAsync(clubDelegate, HttpMethod.Post, "/api/sports/guardian-links", new CreateGuardianLinkRequest(otherFutsal.EnrollmentId, "Ana", "ana@example.test"), HttpStatusCode.Forbidden);
         await SendAsync(clubDelegate, HttpMethod.Post, $"/api/sports/guardian-links/{anaTomas.Id}/revoke", new RevokeGuardianLinkRequest("delegado"), HttpStatusCode.Forbidden);
 
@@ -100,10 +103,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         Assert.Single(unknown.Destinations); Assert.Equal(unknown.Destinations[0], unknownAgain.Destinations[0]);
         var unknownCode = await SendAsync(guardian, HttpMethod.Post, "/api/portal/access/code", new PortalCodeRequest("club-portal", "99888777", unknown.Destinations[0].Id), HttpStatusCode.Accepted);
         Assert.Empty(mailbox.Messages);
-        // AC-016-10: un jugador sin vínculo (mismo apellido) no ofrece destinos reales.
-        var unlinked = await PostAsync<PortalAccessStartResponse>(guardian, "/api/portal/access/start", new PortalAccessStartRequest("club-portal", "40555666"), HttpStatusCode.OK);
-        await SendAsync(guardian, HttpMethod.Post, "/api/portal/access/code", new PortalCodeRequest("club-portal", "40555666", unlinked.Destinations[0].Id), HttpStatusCode.Accepted);
-        Assert.Empty(mailbox.Messages);
+        // AC-016-10: Lucía (mismo apellido) tiene su propio correo como contacto; la vista de Ana no la incluye (ver AC-016-09).
 
         // D3: varios responsables con vínculo vigente se muestran enmascarados y se elige uno.
         var start = await PostAsync<PortalAccessStartResponse>(guardian, "/api/portal/access/start", new PortalAccessStartRequest("club-portal", "40111222"), HttpStatusCode.OK);
@@ -151,7 +151,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         var tomasFee = (await futsalAdmin.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", ct))!.Single(x => x.EnrollmentId == tomasFutsal.EnrollmentId);
         await SendAsync(guardian, HttpMethod.Post, "/api/portal/payment-preview", new PortalPaymentPreviewRequest([tomasFee.Id]), HttpStatusCode.UnprocessableEntity, portal: true);
         var history = (await futsalAdmin.GetFromJsonAsync<List<GuardianLinkResponse>>($"/api/sports/guardian-links?enrollmentId={tomasFutsal.EnrollmentId}", ct))!;
-        Assert.Equal("cambio de responsable", Assert.Single(history).RevocationReason);
+        Assert.Equal("cambio de responsable", Assert.Single(history, x => x.RevokedAt is not null).RevocationReason);
         await using (var connection = new NpgsqlConnection(_postgres.GetConnectionString()))
         {
             await connection.OpenAsync(ct);
@@ -186,8 +186,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
             new CreateFirstDisciplineAdministratorRequest("voley-limites@example.test", Password), HttpStatusCode.Created);
         using var admin = Client(factory); await LoginAsync(admin, "voley-limites@example.test", "club-limites");
         var category = await PostAsync<SportsCategoryResponse>(admin, "/api/sports/categories", new CreateSportsCategoryRequest("Sub 16"));
-        var enrollment = await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("41222333", "Juana", "Gómez", category.Id));
-        await PostAsync<GuardianLinkResponse>(admin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(enrollment.EnrollmentId, "Marta Gómez", "marta@example.test"));
+        var enrollment = await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("41222333", "Juana", "Gómez", category.Id, Guardians: [new EnrollmentGuardianRequest("Marta Gómez", "marta@example.test")]));
 
         using var guardian = Client(factory);
         var destination = (await PostAsync<PortalAccessStartResponse>(guardian, "/api/portal/access/start", new PortalAccessStartRequest("club-limites", "41222333"), HttpStatusCode.OK)).Destinations.Single().Id;
@@ -261,14 +260,13 @@ public sealed class GuardianPortalTests : IAsyncLifetime
             new CreateFirstDisciplineAdministratorRequest("rugby-avisos@example.test", Password), HttpStatusCode.Created);
         using var admin = Client(factory); await LoginAsync(admin, "rugby-avisos@example.test", "club-avisos");
         var category = await PostAsync<SportsCategoryResponse>(admin, "/api/sports/categories", new CreateSportsCategoryRequest("M15"));
-        var enrollment = await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("43111222", "Bruno", "Díaz", category.Id));
+        var enrollment = await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("43111222", "Bruno", "Díaz", category.Id, Guardians: [new EnrollmentGuardianRequest("Ana Díaz", "ana.avisos@example.test"), new EnrollmentGuardianRequest("Beto Díaz", "beto.avisos@example.test")]));
         await SendAsync(admin, HttpMethod.Put, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0), HttpStatusCode.OK);
         await SendAsync(admin, HttpMethod.Put, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(5000m), HttpStatusCode.OK);
         await new BillingGenerationCoordinator(factory.Services.GetRequiredService<IServiceScopeFactory>(),
             new FixedTimeProvider(new DateTimeOffset(2027, 1, 3, 6, 0, 0, TimeSpan.Zero)), NullLogger<BillingGenerationCoordinator>.Instance).ScanAsync(ct);
         var fee = Assert.Single((await admin.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", ct))!);
-        var ana = await PostAsync<GuardianLinkResponse>(admin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(enrollment.EnrollmentId, "Ana Díaz", "ana.avisos@example.test"));
-        await PostAsync<GuardianLinkResponse>(admin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(enrollment.EnrollmentId, "Beto Díaz", "beto.avisos@example.test"));
+        var ana = (await admin.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!.Single(x => x.GuardianEmail == "ana.avisos@example.test");
 
         // Código de acceso: crítico, siempre se envía y no se puede desactivar.
         using var guardian = Client(factory);
@@ -325,7 +323,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
 
         // 1. Padrón.
         var category = await PostAsync<SportsCategoryResponse>(admin, "/api/sports/categories", new CreateSportsCategoryRequest("U17"));
-        var enrollment = await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("44111222", "Valentina", "Ruiz", category.Id));
+        var enrollment = await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("44111222", "Valentina", "Ruiz", category.Id, Email: "jugador44111222@example.test"));
         // 2. Cuota automática.
         await SendAsync(admin, HttpMethod.Put, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0), HttpStatusCode.OK);
         await SendAsync(admin, HttpMethod.Put, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(9500m), HttpStatusCode.OK);
@@ -334,7 +332,6 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         var fee = Assert.Single((await admin.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", ct))!);
 
         // 3. Consulta del responsable por DNI + OTP.
-        await PostAsync<GuardianLinkResponse>(admin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(enrollment.EnrollmentId, "Laura Ruiz", "laura@example.test"));
         using var guardian = Client(factory);
         var start = await PostAsync<PortalAccessStartResponse>(guardian, "/api/portal/access/start", new PortalAccessStartRequest("club-piloto", "44.111.222"), HttpStatusCode.OK);
         var challenge = await PostAsync<PortalCodeResponse>(guardian, "/api/portal/access/code", new PortalCodeRequest("club-piloto", "44111222", start.Destinations.Single().Id), HttpStatusCode.Accepted);

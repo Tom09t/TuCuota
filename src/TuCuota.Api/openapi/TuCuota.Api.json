@@ -199,217 +199,6 @@
         }
       }
     },
-    "/api/sports/occasional-participations": {
-      "get": {
-        "tags": [
-          "TuCuota.Api"
-        ],
-        "operationId": "ListOccasionalParticipations",
-        "parameters": [
-          {
-            "name": "enrollmentId",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OccasionalParticipationResponse"
-                  }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden"
-          }
-        }
-      }
-    },
-    "/api/sports/enrollments/{enrollmentId}/occasional-participations": {
-      "post": {
-        "tags": [
-          "TuCuota.Api"
-        ],
-        "operationId": "CreateOccasionalParticipation",
-        "parameters": [
-          {
-            "name": "enrollmentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateOccasionalParticipationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OccasionalParticipationResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request"
-          },
-          "403": {
-            "description": "Forbidden"
-          },
-          "404": {
-            "description": "Not Found"
-          },
-          "409": {
-            "description": "Conflict"
-          }
-        }
-      }
-    },
-    "/api/clubs/{clubId}/disciplines/{disciplineId}/sports/occasional-participations": {
-      "get": {
-        "tags": [
-          "TuCuota.Api"
-        ],
-        "operationId": "ListOccasionalParticipationsAsSuperadministrator",
-        "parameters": [
-          {
-            "name": "clubId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "disciplineId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "enrollmentId",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OccasionalParticipationResponse"
-                  }
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found"
-          }
-        }
-      }
-    },
-    "/api/clubs/{clubId}/disciplines/{disciplineId}/sports/enrollments/{enrollmentId}/occasional-participations": {
-      "post": {
-        "tags": [
-          "TuCuota.Api"
-        ],
-        "operationId": "CreateOccasionalParticipationAsSuperadministrator",
-        "parameters": [
-          {
-            "name": "clubId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "disciplineId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "enrollmentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateOccasionalParticipationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OccasionalParticipationResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request"
-          },
-          "404": {
-            "description": "Not Found"
-          },
-          "409": {
-            "description": "Conflict"
-          }
-        }
-      }
-    },
     "/api/sports/imports": {
       "get": {
         "tags": [
@@ -9583,23 +9372,6 @@
           }
         }
       },
-      "CreateOccasionalParticipationRequest": {
-        "required": [
-          "categoryId",
-          "participationDate"
-        ],
-        "type": "object",
-        "properties": {
-          "categoryId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "participationDate": {
-            "type": "string",
-            "format": "date"
-          }
-        }
-      },
       "CreatePlayerEnrollmentRequest": {
         "required": [
           "dni",
@@ -9646,6 +9418,15 @@
               "null",
               "string"
             ]
+          },
+          "guardians": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EnrollmentGuardianRequest"
+            }
           }
         }
       },
@@ -10160,6 +9941,21 @@
               "string"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "EnrollmentGuardianRequest": {
+        "required": [
+          "fullName",
+          "email"
+        ],
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
           }
         }
       },
@@ -11768,42 +11564,6 @@
               "string"
             ],
             "format": "double"
-          }
-        }
-      },
-      "OccasionalParticipationResponse": {
-        "required": [
-          "id",
-          "enrollmentId",
-          "categoryId",
-          "categoryName",
-          "participationDate",
-          "createdAt"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "enrollmentId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "categoryId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "categoryName": {
-            "type": "string"
-          },
-          "participationDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
           }
         }
       },
