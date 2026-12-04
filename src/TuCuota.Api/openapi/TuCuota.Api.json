@@ -4583,6 +4583,51 @@
         }
       }
     },
+    "/api/payments/connection/qr": {
+      "post": {
+        "tags": [
+          "GatewayConnectionEndpoints"
+        ],
+        "operationId": "ConfigureGatewayQr",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigureQrRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayConnectionStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
     "/api/payments/connection/revoke": {
       "post": {
         "tags": [
@@ -9246,6 +9291,66 @@
           }
         }
       },
+      "ConfigureQrRequest": {
+        "required": [
+          "name",
+          "streetName",
+          "streetNumber",
+          "cityName",
+          "stateName"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "streetName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "streetNumber": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "cityName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "stateName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "latitude": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "longitude": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      },
       "ConfirmContractVersionRequest": {
         "required": [
           "expectedVersion"
@@ -9706,6 +9811,12 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "channel": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -11056,6 +11167,23 @@
               "string"
             ],
             "format": "date-time"
+          },
+          "qrEnabled": {
+            "type": "boolean",
+            "default": false
+          },
+          "qrAddress": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "qrConfiguredAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -12011,6 +12139,16 @@
             "items": {
               "$ref": "#/components/schemas/OnlineCheckoutItemResponse"
             }
+          },
+          "channel": {
+            "type": "string",
+            "default": "Redirect"
+          },
+          "qrData": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -13011,6 +13149,10 @@
           },
           "singleDiscipline": {
             "type": "boolean"
+          },
+          "qrPaymentAvailable": {
+            "type": "boolean",
+            "default": false
           }
         }
       },

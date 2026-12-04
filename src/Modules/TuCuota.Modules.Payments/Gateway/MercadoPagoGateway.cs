@@ -47,6 +47,7 @@ public sealed class MercadoPagoGateway(HttpClient http, MercadoPagoOptions optio
     public async Task<GatewayCheckoutSession> CreateCheckoutAsync(GatewayCheckoutRequest request, CancellationToken cancellationToken)
     {
         var minutes = Math.Max(1, (int)Math.Ceiling((request.ExpiresAt - clock.GetUtcNow()).TotalMinutes));
+        if (request.Channel == CheckoutChannels.Qr) return await CreateQrOrderAsync(request, minutes, cancellationToken);
         var returnUrl = AbsoluteReturnUrl(request);
         var body = new OrderRequest("online", "manual", Amount(request.Total), request.ExternalReference, $"PT{minutes}M", "TuCuota",
             request.MarketplaceFee > 0 ? Amount(request.MarketplaceFee) : null,
@@ -59,6 +60,66 @@ public sealed class MercadoPagoGateway(HttpClient http, MercadoPagoOptions optio
         var order = await SendAsync<OrderResponse>(message, cancellationToken);
         if (order.Id is null || order.CheckoutUrl is null) throw new GatewayUnavailableException("mercadopago_order_without_checkout_url");
         return new GatewayCheckoutSession(order.Id, order.CheckoutUrl, request.ExpiresAt);
+    }
+
+    /// <summary>
+    /// QR dinámico con la API de Orders (<c>type: qr</c>, <c>config.qr.mode: dynamic</c>): un código de un solo uso por checkout, con el mismo
+    /// importe, vencimiento y <c>marketplace_fee</c> que el pago online. El contenido a mostrar viene en <c>type_response.qr_data</c>.
+    /// Pendiente de verificar contra el sandbox (docs/r6/R6_QR.md).
+    /// </summary>
+    private async Task<GatewayCheckoutSession> CreateQrOrderAsync(GatewayCheckoutRequest request, int minutes, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.QrPosExternalId)) throw new GatewayUnavailableException("mercadopago_qr_pos_missing");
+        var body = new QrOrderRequest("qr", Amount(request.Total), request.ExternalReference, $"PT{minutes}M", "TuCuota",
+            request.MarketplaceFee > 0 ? Amount(request.MarketplaceFee) : null,
+            request.Items.Select(x => new QrOrderItem(x.Title, Amount(x.Amount), 1, "unit")).ToList(),
+            new QrOrderConfig(new QrConfig(request.QrPosExternalId, "dynamic")),
+            new QrTransactions([new QrPayment(Amount(request.Total))]));
+        using var message = new HttpRequestMessage(HttpMethod.Post, "v1/orders") { Content = JsonContent.Create(body, options: Json) };
+        Authorize(message, request.SellerAccessToken);
+        message.Headers.Add("X-Idempotency-Key", request.IdempotencyKey);
+        var order = await SendAsync<QrOrderResponse>(message, cancellationToken);
+        if (order.Id is null || string.IsNullOrWhiteSpace(order.TypeResponse?.QrData)) throw new GatewayUnavailableException("mercadopago_order_without_qr_data");
+        // Sin página de pago: el responsable escanea el QR desde su billetera. La URL queda vacía a propósito.
+        return new GatewayCheckoutSession(order.Id, string.Empty, request.ExpiresAt, order.TypeResponse.QrData);
+    }
+
+    /// <summary>
+    /// Alta idempotente de sucursal (<c>/users/{user_id}/stores</c>) y caja (<c>/v2/pos</c>) con identificadores externos propios: si ya
+    /// existen, se reutilizan. Mercado Pago pide el domicilio real de la sucursal.
+    /// </summary>
+    public async Task<GatewayQrPointOfSale> CreateQrPointOfSaleAsync(GatewayQrPointOfSaleRequest request, CancellationToken cancellationToken)
+    {
+        var seller = Uri.EscapeDataString(request.SellerAccountId);
+        string? storeId;
+        using (var search = new HttpRequestMessage(HttpMethod.Get, $"users/{seller}/stores/search?external_id={Uri.EscapeDataString(request.ExternalStoreId)}"))
+        {
+            Authorize(search, request.SellerAccessToken);
+            var found = (await SendAsync<SearchResponse<StoreResponse>>(search, cancellationToken)).Results;
+            storeId = found is { Count: > 0 } ? found[0].Id?.ToString(CultureInfo.InvariantCulture) : null;
+        }
+        if (storeId is null)
+        {
+            var store = new StoreRequest(request.Name, request.ExternalStoreId, new StoreLocation(request.StreetNumber, request.StreetName, request.CityName,
+                request.StateName, request.Latitude, request.Longitude, "TuCuota"));
+            using var create = new HttpRequestMessage(HttpMethod.Post, $"users/{seller}/stores") { Content = JsonContent.Create(store, options: Json) };
+            Authorize(create, request.SellerAccessToken);
+            storeId = (await SendAsync<StoreResponse>(create, cancellationToken)).Id?.ToString(CultureInfo.InvariantCulture)
+                ?? throw new GatewayUnavailableException("mercadopago_store_without_id");
+        }
+        using (var search = new HttpRequestMessage(HttpMethod.Get, $"pos?external_id={Uri.EscapeDataString(request.ExternalPosId)}"))
+        {
+            Authorize(search, request.SellerAccessToken);
+            if ((await SendAsync<SearchResponse<PosResponse>>(search, cancellationToken)).Results is { Count: > 0 }) return new GatewayQrPointOfSale(storeId, request.ExternalPosId);
+        }
+        var pos = new PosRequest(request.Name, storeId, request.ExternalPosId, new PosConfig(new PosQrConfig("pdv")));
+        using (var create = new HttpRequestMessage(HttpMethod.Post, "v2/pos") { Content = JsonContent.Create(pos, options: Json) })
+        {
+            Authorize(create, request.SellerAccessToken);
+            create.Headers.Add("X-Idempotency-Key", request.IdempotencyKey);
+            await SendAsync<PosResponse>(create, cancellationToken);
+        }
+        return new GatewayQrPointOfSale(storeId, request.ExternalPosId);
     }
 
     public async Task<GatewayCheckoutStatus> GetCheckoutStatusAsync(string providerReference, string sellerAccessToken, CancellationToken cancellationToken)
@@ -250,6 +311,29 @@ public sealed class MercadoPagoGateway(HttpClient http, MercadoPagoOptions optio
         [property: JsonPropertyName("expiration_time")] string ExpirationTime, string Description,
         [property: JsonPropertyName("marketplace_fee")] string? MarketplaceFee, IReadOnlyList<OrderItem> Items, OrderConfig Config);
 
+    private sealed record QrOrderRequest(string Type, [property: JsonPropertyName("total_amount")] string TotalAmount,
+        [property: JsonPropertyName("external_reference")] string ExternalReference, [property: JsonPropertyName("expiration_time")] string ExpirationTime,
+        string Description, [property: JsonPropertyName("marketplace_fee")] string? MarketplaceFee, IReadOnlyList<QrOrderItem> Items, QrOrderConfig Config,
+        QrTransactions Transactions);
+    private sealed record QrOrderItem(string Title, [property: JsonPropertyName("unit_price")] string UnitPrice, int Quantity,
+        [property: JsonPropertyName("unit_measure")] string UnitMeasure);
+    private sealed record QrOrderConfig(QrConfig Qr);
+    private sealed record QrConfig([property: JsonPropertyName("external_pos_id")] string ExternalPosId, string Mode);
+    private sealed record QrTransactions(IReadOnlyList<QrPayment> Payments);
+    private sealed record QrPayment(string Amount);
+    private sealed record QrOrderResponse(string? Id, [property: JsonPropertyName("type_response")] QrTypeResponse? TypeResponse);
+    private sealed record QrTypeResponse([property: JsonPropertyName("qr_data")] string? QrData);
+    private sealed record SearchResponse<T>(IReadOnlyList<T>? Results);
+    private sealed record StoreRequest(string Name, [property: JsonPropertyName("external_id")] string ExternalId, StoreLocation Location);
+    private sealed record StoreLocation([property: JsonPropertyName("street_number")] string StreetNumber, [property: JsonPropertyName("street_name")] string StreetName,
+        [property: JsonPropertyName("city_name")] string CityName, [property: JsonPropertyName("state_name")] string StateName, decimal? Latitude, decimal? Longitude,
+        string Reference);
+    private sealed record StoreResponse(long? Id);
+    private sealed record PosRequest(string Name, [property: JsonPropertyName("store_id")] string StoreId, [property: JsonPropertyName("external_id")] string ExternalId,
+        PosConfig Config);
+    private sealed record PosConfig(PosQrConfig Qr);
+    private sealed record PosQrConfig([property: JsonPropertyName("operating_mode")] string OperatingMode);
+    private sealed record PosResponse(long? Id);
     private sealed record OrderItem(string Title, [property: JsonPropertyName("unit_price")] string UnitPrice, int Quantity);
     private sealed record OrderConfig(OnlineConfig Online);
     private sealed record OnlineConfig([property: JsonPropertyName("success_url")] string SuccessUrl, [property: JsonPropertyName("failure_url")] string FailureUrl,

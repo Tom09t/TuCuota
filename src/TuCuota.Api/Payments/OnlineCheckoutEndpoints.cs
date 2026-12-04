@@ -72,6 +72,8 @@ public static class OnlineCheckoutEndpoints
         if (key.Length is < 8 or > 100) errors[PaymentEndpoints.IdempotencyHeader] = ["Se requiere una clave idempotente de entre 8 y 100 caracteres."];
         if (feeIds.Length is 0 or > OnlineCheckoutService.MaxFees || feeIds.Contains(Guid.Empty))
             errors["feeIds"] = [$"Elegí entre 1 y {OnlineCheckoutService.MaxFees} cuotas."];
+        var channel = string.IsNullOrWhiteSpace(request.Channel) ? CheckoutChannels.Redirect : request.Channel.Trim();
+        if (!CheckoutChannels.All.Contains(channel)) errors["channel"] = ["Elegí Redirect o Qr."];
         if (errors.Count > 0) return Results.ValidationProblem(errors);
 
         var (clubId, guardianId, sessionId) = GuardianPortalEndpoints.Identity(context);
@@ -80,7 +82,7 @@ public static class OnlineCheckoutEndpoints
         if (view.Fees.Count != feeIds.Length || view.Fees.Any(f => f.Status != FeeStatuses.Pending))
             return Results.UnprocessableEntity(new { code = "fee_not_available" });
 
-        var result = await service.CreateAsync(clubId, guardianId, view.Fees, key, sessionId.ToString(), context.TraceIdentifier, ct);
+        var result = await service.CreateAsync(clubId, guardianId, view.Fees, key, sessionId.ToString(), context.TraceIdentifier, ct, channel);
         return result.Failure switch
         {
             CheckoutCreationFailure.None => result.Replayed ? Results.Ok(ToResponse(result.Checkout!, result.Items))
@@ -94,6 +96,7 @@ public static class OnlineCheckoutEndpoints
             CheckoutCreationFailure.ConnectionSuspended => Results.UnprocessableEntity(new { code = "gateway_connection_suspended" }),
             CheckoutCreationFailure.ConnectionValidating => Results.UnprocessableEntity(new { code = "gateway_connection_validating" }),
             CheckoutCreationFailure.ProviderBlocked => Results.UnprocessableEntity(new { code = "gateway_provider_blocked" }),
+            CheckoutCreationFailure.QrNotConfigured => Results.UnprocessableEntity(new { code = "qr_not_configured" }),
             CheckoutCreationFailure.GatewayUnavailable => Results.Json(new { code = "gateway_unavailable", checkoutId = result.Checkout!.Id },
                 statusCode: StatusCodes.Status503ServiceUnavailable),
             _ => Results.StatusCode(500),
@@ -180,7 +183,7 @@ public static class OnlineCheckoutEndpoints
         x.StatusDetail, x.Currency, x.FeesTotal, x.ServiceCharge, x.ServiceChargeRate, x.Total, x.PricedOn, x.CreatedAt, x.ExpiresAt,
         x.Status == CheckoutStatuses.Pending ? x.RedirectUrl : null, x.PaymentId, x.ResolvedAt, x.LastSyncedAt,
         items.OrderBy(i => i.Period).ThenBy(i => i.FeeId).Select(i => new OnlineCheckoutItemResponse(i.FeeId, i.EnrollmentId, i.Period, i.FeeAmount, i.LateCharge,
-            i.Amount, i.ServiceCharge)).ToList());
+            i.Amount, i.ServiceCharge)).ToList(), x.Channel, x.Status == CheckoutStatuses.Pending ? x.QrData : null);
 
     private static SimulatedCheckoutResponse ToResponse(SimulatedCheckoutView view) => new(view.ProviderReference, view.State.ToString(), view.Request.Currency,
         view.Request.Total, view.Request.MarketplaceFee, view.Request.ExpiresAt, $"{view.Request.ReturnUrl}?checkout={view.Request.CheckoutId}",

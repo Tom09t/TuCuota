@@ -275,6 +275,25 @@ namespace TuCuota.Modules.Payments.Persistence.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<string>("QrAddress")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTimeOffset?>("QrConfiguredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("QrConfiguredBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("QrPosExternalId")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("QrStoreId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<string>("SellerAccountId")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -560,6 +579,13 @@ namespace TuCuota.Modules.Payments.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("Redirect");
+
                     b.Property<Guid>("ClubId")
                         .HasColumnType("uuid");
 
@@ -617,6 +643,10 @@ namespace TuCuota.Modules.Payments.Persistence.Migrations
                     b.Property<string>("ProviderReference")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<string>("QrData")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
 
                     b.Property<string>("RedirectUrl")
                         .HasMaxLength(1000)
@@ -681,6 +711,8 @@ namespace TuCuota.Modules.Payments.Persistence.Migrations
                     b.ToTable("checkouts", "payments", t =>
                         {
                             t.HasCheckConstraint("ck_checkout_amounts", "\"FeesTotal\" > 0 AND \"ServiceCharge\" >= 0 AND \"Total\" = \"FeesTotal\" + \"ServiceCharge\"");
+
+                            t.HasCheckConstraint("ck_checkout_channel", "\"Channel\" IN ('Redirect', 'Qr')");
 
                             t.HasCheckConstraint("ck_checkout_expiry", "\"ExpiresAt\" > \"CreatedAt\"");
 

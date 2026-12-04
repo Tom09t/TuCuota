@@ -52,6 +52,7 @@ jobs:
       - run: docker build --file containers/api.Dockerfile --tag tucuota-api:ci .
       - run: docker build --file containers/worker.Dockerfile --tag tucuota-worker:ci .
       - run: docker build --file containers/web.Dockerfile --tag tucuota-web:ci .
+      - run: docker build --file containers/app.Dockerfile --tag tucuota-app:ci .
 
   security:
     runs-on: ubuntu-latest
@@ -96,10 +97,11 @@ jobs:
           docker build --file containers/api.Dockerfile --tag tucuota-api:security .
           docker build --file containers/worker.Dockerfile --tag tucuota-worker:security .
           docker build --file containers/web.Dockerfile --tag tucuota-web:security .
+          docker build --file containers/app.Dockerfile --tag tucuota-app:security .
       - name: Scan images and generate SBOMs
         run: |
           mkdir --parents artifacts/security
-          for image in api worker web; do
+          for image in api worker web app; do
             docker run --rm \
               --volume /var/run/docker.sock:/var/run/docker.sock \
               --volume "$PWD:/workspace" \

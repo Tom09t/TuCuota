@@ -85,6 +85,7 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
                 table.HasCheckConstraint("ck_checkout_amounts", "\"FeesTotal\" > 0 AND \"ServiceCharge\" >= 0 AND \"Total\" = \"FeesTotal\" + \"ServiceCharge\"");
                 table.HasCheckConstraint("ck_checkout_expiry", "\"ExpiresAt\" > \"CreatedAt\"");
                 table.HasCheckConstraint("ck_checkout_payment", "(\"Status\" = 'Approved') = (\"PaymentId\" IS NOT NULL)");
+                table.HasCheckConstraint("ck_checkout_channel", "\"Channel\" IN ('Redirect', 'Qr')");
             });
             entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.Provider).HasMaxLength(30); entity.Property(x => x.Status).HasMaxLength(30);
@@ -94,6 +95,8 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
             entity.Property(x => x.ProviderReference).HasMaxLength(200); entity.Property(x => x.RedirectUrl).HasMaxLength(1000);
             entity.Property(x => x.ProviderPaymentId).HasMaxLength(200); entity.Property(x => x.LastSyncError).HasMaxLength(500);
             entity.Property(x => x.StatusDetail).HasMaxLength(200);
+            entity.Property(x => x.Channel).HasMaxLength(20).HasDefaultValue(CheckoutChannels.Redirect);
+            entity.Property(x => x.QrData).HasMaxLength(1000);
             entity.Property(x => x.IdempotencyKey).HasMaxLength(100); entity.Property(x => x.RequestHash).HasMaxLength(64);
             entity.Property(x => x.Version).IsConcurrencyToken();
             entity.HasIndex(x => new { x.ClubId, x.GuardianId, x.IdempotencyKey }).IsUnique();
@@ -145,6 +148,8 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
             entity.Property(x => x.EndReason).HasMaxLength(500); entity.Property(x => x.Version).IsConcurrencyToken();
             entity.Property(x => x.Health).HasMaxLength(30).HasDefaultValue(ConnectionHealth.Operational);
             entity.Property(x => x.LastCheckError).HasMaxLength(200);
+            entity.Property(x => x.QrStoreId).HasMaxLength(100); entity.Property(x => x.QrPosExternalId).HasMaxLength(40);
+            entity.Property(x => x.QrAddress).HasMaxLength(300); entity.Property(x => x.QrConfiguredBy).HasMaxLength(200);
             // SPEC-017: una única cuenta receptora vigente por disciplina.
             entity.HasIndex(x => new { x.ClubId, x.DisciplineId }).IsUnique().HasFilter("\"Status\" = 'Active'").HasDatabaseName("ux_connections_active");
             entity.HasIndex(x => new { x.Provider, x.SellerAccountId });

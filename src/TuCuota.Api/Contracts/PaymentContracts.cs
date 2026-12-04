@@ -11,13 +11,14 @@ public sealed record ReversePaymentRequest(string Reason);
 public sealed record PaymentReversalResponse(Guid Id, string Reason, string ReversedBy, string ReversedByRole, DateTimeOffset ReversedAt);
 
 // R6.1 — Checkout online (E1–E3).
-public sealed record CreatePortalCheckoutRequest(IReadOnlyList<Guid> FeeIds);
+/// <summary><c>Channel</c>: <c>Redirect</c> (página de la pasarela, por defecto) o <c>Qr</c> (código para escanear con cualquier billetera).</summary>
+public sealed record CreatePortalCheckoutRequest(IReadOnlyList<Guid> FeeIds, string? Channel = null);
 public sealed record OnlineCheckoutItemResponse(Guid FeeId, Guid EnrollmentId, DateOnly Period, decimal FeeAmount, decimal LateCharge, decimal Amount,
     decimal ServiceCharge);
 public sealed record OnlineCheckoutResponse(Guid Id, Guid DisciplineId, string Provider, string Status, string? StatusDetail, string Currency,
     decimal FeesTotal, decimal ServiceCharge, decimal ServiceChargeRate, decimal Total, DateOnly PricedOn, DateTimeOffset CreatedAt,
     DateTimeOffset ExpiresAt, string? RedirectUrl, Guid? PaymentId, DateTimeOffset? ResolvedAt, DateTimeOffset? LastSyncedAt,
-    IReadOnlyList<OnlineCheckoutItemResponse> Items);
+    IReadOnlyList<OnlineCheckoutItemResponse> Items, string Channel = "Redirect", string? QrData = null);
 public sealed record SimulatedCheckoutResponse(string ProviderReference, string Status, string Currency, decimal Total, decimal MarketplaceFee,
     DateTimeOffset ExpiresAt, string ReturnUrl, IReadOnlyList<SimulatedCheckoutItemResponse> Items);
 public sealed record SimulatedCheckoutItemResponse(string Title, decimal Amount);
@@ -32,7 +33,8 @@ public sealed record OnlineNetEstimateResponse(string Provider, bool OnlinePayme
 /// <summary>R6.3 — Cuenta receptora de la disciplina, sin tokens.</summary>
 public sealed record GatewayConnectionResponse(Guid Id, string Provider, string Status, string SellerAccountId, string SellerLabel, DateTimeOffset TokenExpiresAt,
     DateTimeOffset? LastRefreshedAt, DateTimeOffset ActivatedAt, string ActivatedBy, DateTimeOffset? EndedAt, string? EndReason,
-    string Health, int ConsecutiveFailures, DateTimeOffset? LastCheckedAt, string? LastCheckError, DateTimeOffset? HealthChangedAt);
+    string Health, int ConsecutiveFailures, DateTimeOffset? LastCheckedAt, string? LastCheckError, DateTimeOffset? HealthChangedAt,
+    bool QrEnabled = false, string? QrAddress = null, DateTimeOffset? QrConfiguredAt = null);
 
 /// <summary>
 /// R6.5: <c>Operational</c> indica si la disciplina puede iniciar cobros ahora; <c>UnavailableReason</c> explica por qué no
@@ -58,6 +60,10 @@ public sealed record VerifyGatewayConnectionRequest(Guid ChallengeId, string? Co
 public sealed record VerifyGatewayConnectionResponse(string AuthorizationUrl);
 
 public sealed record RevokeGatewayConnectionRequest(string? Reason);
+
+/// <summary>Domicilio de la sucursal para cobrar con QR. La pasarela lo exige (datos impositivos).</summary>
+public sealed record ConfigureQrRequest(string? Name, string? StreetName, string? StreetNumber, string? CityName, string? StateName, decimal? Latitude = null,
+    decimal? Longitude = null);
 
 /// <summary>Sólo simulador: la persona inicia sesión en la pasarela con una cuenta y autoriza (o rechaza) a TuCuota.</summary>
 public sealed record SimulatedAuthorizeRequest(string? State, string? RedirectUri, string? SellerAccountId, string? SellerLabel, bool Deny = false);

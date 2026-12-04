@@ -39,7 +39,7 @@ public sealed class OnlineCheckoutOptions
 }
 
 public enum CheckoutCreationFailure { None, FeeNotAvailable, MixedDisciplines, MixedCurrencies, FeeInCheckout, IdempotencyKeyReused, GatewayUnavailable, ConnectionUnavailable,
-    ConnectionSuspended, ConnectionValidating, ProviderBlocked }
+    ConnectionSuspended, ConnectionValidating, ProviderBlocked, QrNotConfigured, InvalidChannel }
 
 public sealed record CheckoutCreationResult(CheckoutCreationFailure Failure, OnlineCheckout? Checkout, IReadOnlyList<OnlineCheckoutItem> Items, bool Replayed);
 
@@ -62,10 +62,12 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
     /// <see cref="CheckoutStatuses.Failed"/> y libera las cuotas: el responsable nunca recibió un enlace con el que pagar.
     /// </summary>
     public async Task<CheckoutCreationResult> CreateAsync(Guid clubId, Guid guardianId, IReadOnlyList<Fee> visibleFees, string idempotencyKey,
-        string actorSessionId, string correlationId, CancellationToken ct)
+        string actorSessionId, string correlationId, CancellationToken ct, string channel = CheckoutChannels.Redirect)
     {
+        if (!CheckoutChannels.All.Contains(channel)) return Fail(CheckoutCreationFailure.InvalidChannel);
         var feeIds = visibleFees.Select(x => x.Id).Distinct().OrderBy(x => x).ToArray();
-        var hash = Hash(feeIds);
+        // El canal forma parte del pedido: repetir la clave con otro canal es otro pedido y se rechaza.
+        var hash = Hash(feeIds, channel);
         if (visibleFees.Select(x => x.DisciplineId).Distinct().Count() != 1) return Fail(CheckoutCreationFailure.MixedDisciplines);
         var disciplineId = visibleFees[0].DisciplineId;
         tenant.SetDiscipline(clubId, disciplineId);
@@ -106,6 +108,10 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
                 });
             }
 
+            // Pago con QR (diseño aprobado por Tomi el 2026-12-04): sólo si la cuenta vigente tiene sucursal y caja dadas de alta.
+            if (channel == CheckoutChannels.Qr && string.IsNullOrEmpty(active.QrPosExternalId))
+            { await transaction.RollbackAsync(ct); return Fail(CheckoutCreationFailure.QrNotConfigured); }
+
             var locked = await new FeeSettlementService(billing).LockPendingAsync(feeIds, today, ct);
             if (!locked.Succeeded) { await transaction.RollbackAsync(ct); return Fail(CheckoutCreationFailure.FeeNotAvailable); }
             if (locked.Fees.Select(x => x.Currency).Distinct().Count() != 1) { await transaction.RollbackAsync(ct); return Fail(CheckoutCreationFailure.MixedCurrencies); }
@@ -123,14 +129,14 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
             checkout = new OnlineCheckout
             {
                 Id = checkoutId, ClubId = clubId, DisciplineId = disciplineId, GuardianId = guardianId, Provider = gateway.Provider,
-                Status = CheckoutStatuses.Created, Currency = locked.Fees[0].Currency, FeesTotal = feesTotal, ServiceCharge = serviceCharge,
+                Status = CheckoutStatuses.Created, Channel = channel, Currency = locked.Fees[0].Currency, FeesTotal = feesTotal, ServiceCharge = serviceCharge,
                 ServiceChargeRate = ServiceChargePolicy.Rate, Total = feesTotal + serviceCharge, PricedOn = today, CreatedAt = now,
                 ExpiresAt = now.AddMinutes(Math.Clamp(Options.CheckoutLifetimeMinutes, 5, 24 * 60)), IdempotencyKey = idempotencyKey, RequestHash = hash,
                 ConnectionId = active.Id,
             };
             payments.Checkouts.Add(checkout); payments.CheckoutItems.AddRange(items);
             payments.AuditEvents.Add(Audit(checkout, $"guardian:{guardianId}", "guardian", actorSessionId, correlationId, "payment.checkout.created", null,
-                new { checkout.Status, checkout.Provider, checkout.FeesTotal, checkout.ServiceCharge, checkout.Total, checkout.ExpiresAt, FeeIds = feeIds }));
+                new { checkout.Status, checkout.Provider, checkout.Channel, checkout.FeesTotal, checkout.ServiceCharge, checkout.Total, checkout.ExpiresAt, FeeIds = feeIds }));
             await payments.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
         }
@@ -149,19 +155,20 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
             await DetachAsync(ct);
         }
 
-        await OpenSessionAsync(checkout, items, active!.AccessToken, correlationId, ct);
+        await OpenSessionAsync(checkout, items, active!.AccessToken, active.QrPosExternalId, correlationId, ct);
         return new(checkout.Status == CheckoutStatuses.Failed ? CheckoutCreationFailure.GatewayUnavailable : CheckoutCreationFailure.None, checkout, items, false);
     }
 
-    private async Task OpenSessionAsync(OnlineCheckout checkout, IReadOnlyList<OnlineCheckoutItem> items, string sellerAccessToken, string correlationId,
-        CancellationToken ct)
+    private async Task OpenSessionAsync(OnlineCheckout checkout, IReadOnlyList<OnlineCheckoutItem> items, string sellerAccessToken, string? qrPosExternalId,
+        string correlationId, CancellationToken ct)
     {
         GatewayCheckoutSession? session = null; string? error = null; var detail = "gateway_session_unavailable";
         try
         {
             session = await gateway.CreateCheckoutAsync(new GatewayCheckoutRequest(checkout.Id, checkout.ClubId, checkout.DisciplineId, CheckoutReference.Format(checkout.ClubId, checkout.Id),
                 checkout.Currency, items.Select(x => new GatewayCheckoutItem(x.FeeId, $"Cuota {x.Period:yyyy-MM}", x.Amount + x.ServiceCharge)).ToList(),
-                checkout.Total, checkout.ServiceCharge, checkout.ExpiresAt, $"checkout-{checkout.Id:N}", Options.ReturnUrl, sellerAccessToken), ct);
+                checkout.Total, checkout.ServiceCharge, checkout.ExpiresAt, $"checkout-{checkout.Id:N}", Options.ReturnUrl, sellerAccessToken,
+                checkout.Channel, checkout.Channel == CheckoutChannels.Qr ? qrPosExternalId : null), ct);
         }
         catch (GatewayAuthorizationException exception)
         {
@@ -182,13 +189,15 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
         await TransitionAsync(checkout.Id, CheckoutStatuses.Created, session is null ? CheckoutStatuses.Failed : CheckoutStatuses.Pending, "system:gateway", "system", null,
             correlationId, c =>
             {
-                c.ProviderReference = session?.ProviderReference; c.RedirectUrl = session?.RedirectUrl;
+                c.ProviderReference = session?.ProviderReference; c.RedirectUrl = string.IsNullOrEmpty(session?.RedirectUrl) ? null : session.RedirectUrl;
+                c.QrData = session?.QrData;
                 c.StatusDetail = session is null ? detail : null; c.LastSyncError = error;
             }, ct);
         var current = await LoadAsync(checkout.ClubId, checkout.DisciplineId, checkout.Id, ct);
         if (current is not null)
         {
             checkout.Status = current.Status; checkout.ProviderReference = current.ProviderReference; checkout.RedirectUrl = current.RedirectUrl;
+            checkout.QrData = current.QrData;
             checkout.StatusDetail = current.StatusDetail; checkout.ResolvedAt = current.ResolvedAt; checkout.Version = current.Version;
         }
     }
@@ -513,8 +522,10 @@ public sealed partial class OnlineCheckoutService(IPaymentGateway gateway, Gatew
 
     private static DateOnly Today(DateTimeOffset at) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, Zone).DateTime);
 
-    private static string Hash(Guid[] feeIds) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-        string.Join(',', feeIds.Select(x => x.ToString("N", CultureInfo.InvariantCulture)))))).ToLowerInvariant();
+    // El canal por defecto no altera el hash, así los checkouts anteriores a QR siguen reconociéndose como el mismo pedido.
+    private static string Hash(Guid[] feeIds, string channel) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+        string.Join(',', feeIds.Select(x => x.ToString("N", CultureInfo.InvariantCulture))) + (channel == CheckoutChannels.Redirect ? string.Empty : "|" + channel))))
+        .ToLowerInvariant();
 
     internal static async Task ScopeAsync(DbContext db, Guid clubId, Guid? disciplineId, CancellationToken ct)
     {

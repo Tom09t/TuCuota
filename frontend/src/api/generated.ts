@@ -186,6 +186,16 @@ export interface CommercialContractResponse {
   versions: ContractVersionResponse[];
 }
 
+export interface ConfigureQrRequest {
+  name: string | null;
+  streetName: string | null;
+  streetNumber: string | null;
+  cityName: string | null;
+  stateName: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+}
+
 export interface ConfirmContractVersionRequest {
   expectedVersion: number;
 }
@@ -284,6 +294,7 @@ export interface CreatePlayerEnrollmentRequest {
 
 export interface CreatePortalCheckoutRequest {
   feeIds: string[];
+  channel?: string | null;
 }
 
 export interface CreateScholarshipTypeRequest {
@@ -540,6 +551,9 @@ export interface GatewayConnectionResponse {
   lastCheckedAt: string | null;
   lastCheckError: string | null;
   healthChangedAt: string | null;
+  qrEnabled?: boolean;
+  qrAddress?: string | null;
+  qrConfiguredAt?: string | null;
 }
 
 export interface GatewayConnectionStatusResponse {
@@ -721,6 +735,8 @@ export interface OnlineCheckoutResponse {
   resolvedAt: string | null;
   lastSyncedAt: string | null;
   items: OnlineCheckoutItemResponse[];
+  channel?: string;
+  qrData?: string | null;
 }
 
 export interface OnlineNetEstimateResponse {
@@ -924,6 +940,7 @@ export interface PortalPaymentPreviewResponse {
   serviceCharge: number;
   onlineTotal: number;
   singleDiscipline: boolean;
+  qrPaymentAvailable?: boolean;
 }
 
 export interface PortalPlayerResponse {
@@ -2011,6 +2028,12 @@ export async function completeGatewayConnection(baseUrl = '', init?: RequestInit
   const response = await fetch(`${baseUrl}/api/payments/connection/callback`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`CompleteGatewayConnection failed with HTTP ${response.status}.`);
   return;
+}
+
+export async function configureGatewayQr(body: ConfigureQrRequest, baseUrl = '', init?: RequestInit): Promise<GatewayConnectionStatusResponse> {
+  const response = await fetch(`${baseUrl}/api/payments/connection/qr`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ConfigureGatewayQr failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GatewayConnectionStatusResponse>;
 }
 
 export async function revokeGatewayConnection(body: RevokeGatewayConnectionRequest, baseUrl = '', init?: RequestInit): Promise<GatewayConnectionStatusResponse> {

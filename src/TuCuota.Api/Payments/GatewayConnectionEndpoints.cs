@@ -24,6 +24,8 @@ public static class GatewayConnectionEndpoints
             .Produces<VerifyGatewayConnectionResponse>().Produces(400).Produces(403).Produces(503);
         group.MapGet("/callback", CallbackAsync).RequireAuthorization("DisciplineAdministrator").WithName("CompleteGatewayConnection")
             .Produces(302).Produces(403);
+        group.MapPost("/qr", ConfigureQrAsync).RequireAuthorization("DisciplineAdministrator").WithName("ConfigureGatewayQr")
+            .Produces<GatewayConnectionStatusResponse>().ProducesValidationProblem().Produces(400).Produces(403).Produces(404).Produces(422).Produces(503);
         group.MapPost("/revoke", RevokeAsync).RequireAuthorization("DisciplineAdministrator").WithName("RevokeGatewayConnection")
             .Produces<GatewayConnectionStatusResponse>().ProducesValidationProblem().Produces(400).Produces(403).Produces(404).Produces(503);
 
@@ -147,6 +149,40 @@ public static class GatewayConnectionEndpoints
         return Results.Ok(await BuildStatusAsync(service, context, tenant.ClubId, disciplineId, ct));
     }
 
+    /// <summary>Pago con QR: alta de sucursal y caja en la cuenta vigente con el domicilio que carga el administrador de la disciplina.</summary>
+    private static async Task<IResult> ConfigureQrAsync(ConfigureQrRequest request, HttpContext context, IAntiforgery antiforgery, TenantContext tenant,
+        CancellationToken ct)
+    {
+        if (!await GuardianPortalEndpoints.HasValidAntiforgeryAsync(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
+        if (tenant.DisciplineId is not { } disciplineId) return Results.Forbid();
+        if (context.RequestServices.GetService<GatewayConnectionService>() is not { } service) return Unavailable();
+        var errors = new Dictionary<string, string[]>();
+        string Field(string? value, string key, int max, string message)
+        {
+            var text = (value ?? string.Empty).Trim();
+            if (text.Length == 0 || text.Length > max) errors[key] = [message];
+            return text;
+        }
+        var name = Field(request.Name, "name", 60, "Indicá el nombre de la sucursal (hasta 60 caracteres).");
+        var street = Field(request.StreetName, "streetName", 100, "Indicá la calle (hasta 100 caracteres).");
+        var number = Field(request.StreetNumber, "streetNumber", 10, "Indicá la altura (hasta 10 caracteres).");
+        var city = Field(request.CityName, "cityName", 60, "Indicá la localidad (hasta 60 caracteres).");
+        var state = Field(request.StateName, "stateName", 60, "Indicá la provincia (hasta 60 caracteres).");
+        if (request.Latitude is < -90 or > 90) errors["latitude"] = ["Latitud entre -90 y 90."];
+        if (request.Longitude is < -180 or > 180) errors["longitude"] = ["Longitud entre -180 y 180."];
+        if (errors.Count > 0) return Results.ValidationProblem(errors);
+        var (failure, _) = await service.ConfigureQrAsync(tenant.ClubId, disciplineId, AdministratorId(context),
+            new QrLocation(name, street, number, city, state, request.Latitude, request.Longitude), context.User.FindFirstValue("session_id"),
+            context.TraceIdentifier, ct);
+        return failure switch
+        {
+            QrConfigurationFailure.None => Results.Ok(await BuildStatusAsync(service, context, tenant.ClubId, disciplineId, ct)),
+            QrConfigurationFailure.NoActiveConnection => Results.NotFound(),
+            QrConfigurationFailure.GatewayRejected => Results.UnprocessableEntity(new { code = "qr_rejected_by_gateway" }),
+            _ => Results.Json(new { code = "gateway_unavailable" }, statusCode: StatusCodes.Status503ServiceUnavailable),
+        };
+    }
+
     private static async Task<IResult> ProviderStatusAsync(HttpContext context, CancellationToken ct)
     {
         if (context.RequestServices.GetService<GatewayConnectionService>() is not { } service) return Unavailable();
@@ -185,5 +221,5 @@ public static class GatewayConnectionEndpoints
 
     private static GatewayConnectionResponse ToResponse(GatewayConnection x) => new(x.Id, x.Provider, x.Status, x.SellerAccountId, x.SellerLabel, x.TokenExpiresAt,
         x.LastRefreshedAt, x.ActivatedAt, x.ActivatedBy, x.EndedAt, x.EndReason, x.Health, x.ConsecutiveFailures, x.LastCheckedAt, x.LastCheckError,
-        x.HealthChangedAt);
+        x.HealthChangedAt, x.QrPosExternalId is not null, x.QrAddress, x.QrConfiguredAt);
 }

@@ -29,7 +29,8 @@ public sealed record PortalPaymentPreviewItemResponse(Guid FeeId, Guid Enrollmen
 /// se paga online por disciplina (<c>SingleDiscipline</c>).
 /// </summary>
 public sealed record PortalPaymentPreviewResponse(DateOnly AsOf, string Currency, IReadOnlyList<PortalPaymentPreviewItemResponse> Items,
-    decimal Total, bool OnlinePaymentAvailable, string Notice, decimal ServiceChargeRate, decimal ServiceCharge, decimal OnlineTotal, bool SingleDiscipline);
+    decimal Total, bool OnlinePaymentAvailable, string Notice, decimal ServiceChargeRate, decimal ServiceCharge, decimal OnlineTotal, bool SingleDiscipline,
+    bool QrPaymentAvailable = false);
 public sealed record GuardianMailboxMessageResponse(DateTimeOffset SentAt, string Type, string To, string ClubName, string Subject, string Body, string? Code);
 public sealed record PortalNotificationPreferenceResponse(string Type, string Label, bool Critical, bool Enabled);
 public sealed record UpdatePortalNotificationPreferenceRequest(string Type, bool Enabled);

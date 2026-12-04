@@ -25,6 +25,7 @@ import '@fontsource-variable/inter/wght.css';
 import './styles.css';
 import { applyThemePreference, readThemePreference, ThemeSwitcher } from './theme';
 import { clubThemeStyle } from './clubTheme';
+import { QrPaymentPanel, QrSetup } from './qrPayment';
 
 applyThemePreference(readThemePreference());
 
@@ -598,6 +599,9 @@ function OnlineCollectionAccount() {
           <button className="danger" disabled={revoke.isPending || reason.trim().length < 3} onClick={async () => { if (await confirmAction({ title: '¿Desvincular la cuenta de cobro?', message: 'La disciplina deja de poder cobrar online hasta que vincule una cuenta otra vez.', confirmLabel: 'Desvincular' })) revoke.mutate(); }}>Desvincular cuenta</button>
           {revoke.isError && <p role="alert">No fue posible desvincular la cuenta.</p>}</>}
       </>}
+      {data.canManage && data.active && <QrSetup active={data.active} defaultName="Sede del club"
+        configure={async body => fetch('/api/payments/connection/qr', { ...credentials, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...await csrfHeaders() } })}
+        onSaved={() => queryClient.invalidateQueries({ queryKey: ['gateway-connection'] })} />}
       {data.history.length > 0 && <><h3>Historial</h3><ul>{data.history.map((item: GatewayConnectionResponse) => <li key={item.id}><span>{item.sellerLabel} · desde {new Date(item.activatedAt).toLocaleDateString('es-AR')}{item.endedAt ? ` hasta ${new Date(item.endedAt).toLocaleDateString('es-AR')}` : ''}</span><strong>{connectionStatusLabels[item.status] ?? item.status}</strong></li>)}</ul></>}
     </>}
   </section>;
@@ -886,6 +890,7 @@ function GuardianPortal() {
   const [destinations, setDestinations] = useState<PortalAccessStartResponse | null>(null); const [challenge, setChallenge] = useState<PortalCodeResponse | null>(null);
   const [selected, setSelected] = useState<string[]>([]); const [preview, setPreview] = useState<PortalPaymentPreviewResponse | null>(null);
   const [checkoutKey, setCheckoutKey] = useState(() => crypto.randomUUID());
+  const [qrCheckoutId, setQrCheckoutId] = useState<string | null>(null);
   const [returnedCheckout] = useState(() => new URLSearchParams(location.search).get('checkout'));
   const me = useQuery({ queryKey: ['portal-me'], queryFn: () => getGuardianPortalSession('', portalCredentials) });
   const brandSlug = me.data?.clubSlug ?? initialSlug;
@@ -900,6 +905,9 @@ function GuardianPortal() {
   const previewPayment = useMutation({ mutationFn: async () => previewGuardianPortalPayment({ feeIds: selected }, '', { ...portalCredentials, headers: await portalCsrfHeaders(true) }), onSuccess: data => { setPreview(data); setCheckoutKey(crypto.randomUUID()); } });
   const payOnline = useMutation({ mutationFn: async () => createGuardianPortalCheckout({ feeIds: selected }, '', { ...portalCredentials, headers: { ...await portalCsrfHeaders(true), 'Idempotency-Key': checkoutKey } }),
     onSuccess: checkout => { if (checkout.status === 'Pending' && checkout.redirectUrl) location.assign(checkout.redirectUrl); } });
+  // QR: la clave idempotente es la misma del detalle previo; el servidor rechaza reusarla con otro canal, así que se usa una derivada.
+  const payQr = useMutation({ mutationFn: async () => createGuardianPortalCheckout({ feeIds: selected, channel: 'Qr' }, '', { ...portalCredentials, headers: { ...await portalCsrfHeaders(true), 'Idempotency-Key': `${checkoutKey}-qr` } }),
+    onSuccess: checkout => { setQrCheckoutId(checkout.id); queryClient.invalidateQueries({ queryKey: ['portal-checkouts'] }); } });
   const checkout = useQuery({ queryKey: ['portal-checkout', returnedCheckout], enabled: me.isSuccess && !!returnedCheckout,
     queryFn: () => getGuardianPortalCheckout(returnedCheckout!, '', portalCredentials),
     refetchInterval: query => query.state.data?.status === 'Pending' ? 5000 : false });
@@ -936,6 +944,9 @@ function GuardianPortal() {
     {checkout.data && <section aria-labelledby="portal-checkout-title" role="status" className="result"><h2 id="portal-checkout-title" className="row-title">Tu pago online <Badge tone={checkoutTone(checkout.data.status)}>{checkoutLabels[checkout.data.status] ?? checkout.data.status}</Badge></h2>
       <p>{checkoutMessages[checkout.data.status] ?? checkout.data.status}</p><p className="amount">{money(checkout.data.total)} ARS</p>
       {checkout.data.status === 'Pending' && checkout.data.redirectUrl && <a href={checkout.data.redirectUrl}>Volver a la pasarela de pago</a>}</section>}
+    {qrCheckoutId && <QrPaymentPanel checkoutId={qrCheckoutId} money={money} load={id => getGuardianPortalCheckout(id, '', portalCredentials)}
+      onFinished={() => { setSelected([]); setPreview(null); queryClient.invalidateQueries({ queryKey: ['portal-fees'] }); queryClient.invalidateQueries({ queryKey: ['portal-checkouts'] }); }}
+      onClose={() => setQrCheckoutId(null)} />}
     {fees.isError && <p role="alert">No fue posible consultar tus cuotas.</p>}
     {data && <section aria-labelledby="portal-fees-title"><h2 id="portal-fees-title">Deuda al {data.asOf}</h2><p className="amount">{money(data.totalDue)} ARS</p>
       {data.players.length === 0 && <p>No hay jugadores asociados a tu correo.</p>}
@@ -950,7 +961,9 @@ function GuardianPortal() {
         <tbody>{preview.items.map(item => <tr key={item.feeId}><td>{item.playerName}</td><td>{item.disciplineName}</td><td>{item.period.slice(0, 7)}</td><td>{money(item.amount)}</td><td>{money(item.lateCharge)}</td><td>{money(item.totalDue)}</td></tr>)}</tbody></table>
         <p><strong>Total: {money(preview.total)}</strong></p><p className="notice">{preview.notice}</p>
         {preview.onlinePaymentAvailable && preview.singleDiscipline && <div className="estimate"><p>Pago online: {money(preview.total)} + cargo de servicio {money(preview.serviceCharge)} = <strong>{money(preview.onlineTotal)}</strong></p>
-          <button disabled={payOnline.isPending} onClick={() => payOnline.mutate()}>Pagar online {money(preview.onlineTotal)}</button>
+          <div className="actions"><button disabled={payOnline.isPending || payQr.isPending} onClick={() => payOnline.mutate()}>Pagar online {money(preview.onlineTotal)}</button>
+            {preview.qrPaymentAvailable && <button className="secondary" disabled={payOnline.isPending || payQr.isPending} onClick={() => payQr.mutate()}>Pagar con QR</button>}</div>
+          {payQr.isError && <p role="alert">No fue posible generar el QR. Puede que alguna cuota ya tenga un pago en curso; probá de nuevo en unos minutos.</p>}
           {payOnline.isError && <p role="alert">No fue posible iniciar el pago. Puede que alguna cuota ya tenga un pago en curso o que la pasarela no responda; probá de nuevo en unos minutos.</p>}</div>}</div>}
     </section>}
     {checkouts.data && checkouts.data.length > 0 && <section aria-labelledby="portal-checkouts-title"><h2 id="portal-checkouts-title">Pagos online recientes</h2>
