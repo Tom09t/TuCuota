@@ -42,7 +42,7 @@
 - Importes con cifras tabulares en tablas.
 - PAR-017 se mantiene: CSS propio, sin biblioteca de componentes.
 
-## Fuera de alcance de UI-1
+## Fuera de alcance del rediseño
 
 - Pago con DNI sin cuenta que reemplaza al portal del responsable con código (R5.3): decisión de producto tomada el 2026-12-03; requiere cambio de SPEC y backend antes de tocar la interfaz. Con sólo el DNI se mostrará nombre e inicial del jugador, disciplina, meses e importes, con límite de consultas por IP.
 - Identidad del club en las páginas públicas.
