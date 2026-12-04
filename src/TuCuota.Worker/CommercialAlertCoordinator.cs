@@ -44,13 +44,12 @@ public sealed class CommercialAlertCoordinator(IServiceScopeFactory scopeFactory
     /// </summary>
     public static async Task<IReadOnlyList<PaidFee>> PaidFeesAsync(BillingDbContext billing, Guid clubId, DateOnly month, CancellationToken ct)
     {
-        var from = new DateTimeOffset(month.ToDateTime(TimeOnly.MinValue), Zone.GetUtcOffset(month.ToDateTime(TimeOnly.MinValue)));
-        var nextMonth = month.AddMonths(1).ToDateTime(TimeOnly.MinValue);
-        var to = new DateTimeOffset(nextMonth, Zone.GetUtcOffset(nextMonth));
+        var from = TimeZoneInfo.ConvertTimeToUtc(month.ToDateTime(TimeOnly.MinValue), Zone);
+        var to = TimeZoneInfo.ConvertTimeToUtc(month.AddMonths(1).ToDateTime(TimeOnly.MinValue), Zone);
         await using var transaction = await billing.Database.BeginTransactionAsync(ct);
         await billing.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.club_id', {clubId.ToString()}, true)", ct);
         await billing.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.discipline_id', {string.Empty}, true)", ct);
-        var fees = await billing.Fees.AsNoTracking().Where(x => x.Status == FeeStatuses.Paid && x.SettledAt >= from && x.SettledAt < to)
+        var fees = await billing.Fees.AsNoTracking().Where(x => x.Status == FeeStatuses.Paid && x.SettledAt >= new DateTimeOffset(from) && x.SettledAt < new DateTimeOffset(to))
             .Select(x => new PaidFee(x.DisciplineId, x.Amount)).ToListAsync(ct);
         await transaction.CommitAsync(ct);
         return fees;
