@@ -10,7 +10,7 @@ import { FeeAmountDueResponse, FinancialDashboardResponse, listPayments, registe
 import type { ClubAdministratorResponse, PlayerEnrollmentResponse, CreateClubDisciplineRequest, DashboardTotalsResponse, LoginChoice } from './api/generated';
 import { addClubAdministrator, deactivateClubAdministrator, listAllAdministrators, reactivateClubAdministrator, resetClubAdministratorPassword } from './api/generated';
 import { deletePlayerEnrollment, updateGuardianLink } from './api/generated';
-import { createGuardianLink, endGuardianPortalSession, listGuardianNotificationPreferences, updateGuardianNotificationPreference, getGuardianPortalAntiforgeryToken, getGuardianPortalSession, listGuardianLinks, listGuardianPortalFees, previewGuardianPortalPayment, requestGuardianPortalCode, revokeGuardianLink, startGuardianPortalAccess, verifyGuardianPortalCode } from './api/generated';
+import { createGuardianLink, endGuardianPortalSession, listGuardianNotificationPreferences, updateGuardianNotificationPreference, getGuardianPortalAntiforgeryToken, getGuardianPortalSession, getPublicClubIdentity, listGuardianLinks, listGuardianPortalFees, previewGuardianPortalPayment, requestGuardianPortalCode, revokeGuardianLink, startGuardianPortalAccess, verifyGuardianPortalCode } from './api/generated';
 import type { PortalAccessStartResponse, PortalCodeResponse, PortalPaymentPreviewResponse } from './api/generated';
 import { createGuardianPortalCheckout, getGuardianPortalCheckout, listGuardianPortalCheckouts } from './api/generated';
 import type { OnlineCheckoutResponse, OnlineNetEstimateResponse } from './api/generated';
@@ -24,6 +24,7 @@ import type { InternalNotificationResponse, ReconciliationDifferenceResponse, Re
 import '@fontsource-variable/inter/wght.css';
 import './styles.css';
 import { applyThemePreference, readThemePreference, ThemeSwitcher } from './theme';
+import { clubThemeStyle } from './clubTheme';
 
 applyThemePreference(readThemePreference());
 
@@ -887,6 +888,11 @@ function GuardianPortal() {
   const [checkoutKey, setCheckoutKey] = useState(() => crypto.randomUUID());
   const [returnedCheckout] = useState(() => new URLSearchParams(location.search).get('checkout'));
   const me = useQuery({ queryKey: ['portal-me'], queryFn: () => getGuardianPortalSession('', portalCredentials) });
+  const brandSlug = me.data?.clubSlug ?? initialSlug;
+  const identity = useQuery({ queryKey: ['portal-identity', brandSlug], queryFn: () => getPublicClubIdentity(brandSlug, '', portalCredentials), enabled: !!brandSlug && !me.isLoading, retry: false, staleTime: 5 * 60_000 });
+  const brandStyle = identity.data ? clubThemeStyle(identity.data.primaryColor, identity.data.secondaryColor) : null;
+  const shell = `public pay${brandStyle ? ' branded' : ''}`;
+  const banner = identity.data && <ClubBanner name={identity.data.displayName} logoUrl={identity.data.logoUrl} />;
   const fees = useQuery({ queryKey: ['portal-fees'], queryFn: () => listGuardianPortalFees('', portalCredentials), enabled: me.isSuccess });
   const start = useMutation({ mutationFn: async () => startGuardianPortalAccess({ clubSlug, dni }, '', { ...portalCredentials, headers: await portalCsrfHeaders(false) }), onSuccess: data => { setDestinations(data); setChallenge(null); } });
   const sendCode = useMutation({ mutationFn: async (destinationId: string) => requestGuardianPortalCode({ clubSlug, dni, destinationId }, '', { ...portalCredentials, headers: await portalCsrfHeaders(false) }), onSuccess: setChallenge });
@@ -908,8 +914,8 @@ function GuardianPortal() {
   const step = challenge ? 2 : 1;
   const selectedDisciplines = new Set(fees.data?.players.filter(player => player.fees.some(fee => selected.includes(fee.feeId))).map(player => player.disciplineId) ?? []);
 
-  if (!me.isSuccess) return <main className="public pay"><ThemeSwitcher className="theme-corner" />
-    <header><p className="eyebrow">Pago de cuotas{initialSlug ? ` · ${initialSlug}` : ''}</p><h1>Pagá la cuota</h1><p>Ingresá el DNI del jugador. Te enviamos un código al correo que el club tiene registrado; no necesitás usuario ni contraseña.</p></header>
+  if (!me.isSuccess) return <main className={shell} style={brandStyle ?? undefined}><ThemeSwitcher className="theme-corner" />
+    {banner}<header><p className="eyebrow">Pago de cuotas{initialSlug && !identity.data ? ` · ${initialSlug}` : ''}</p><h1>Pagá la cuota</h1><p>Ingresá el DNI del jugador. Te enviamos un código al correo que el club tiene registrado; no necesitás usuario ni contraseña.</p></header>
     <ol className="steps" aria-label="Pasos"><li aria-current={step === 1 ? 'step' : undefined}>DNI</li><li aria-current={step === 2 ? 'step' : undefined}>Código</li><li>Pago</li></ol>
     <section aria-labelledby="portal-login-title"><h2 id="portal-login-title">{step === 1 ? 'Datos del jugador' : 'Código de verificación'}</h2>
       {!challenge && <form onSubmit={submit(() => start.mutate())}>{!initialSlug && <label>Club<input required value={clubSlug} onChange={event => setClubSlug(event.target.value.toLowerCase())} placeholder="slug-del-club" /></label>}
@@ -924,8 +930,8 @@ function GuardianPortal() {
     </section><p className="scope">Sin datos reales, Producción ni operaciones financieras.</p></main>;
 
   const data = fees.data;
-  return <main className="public pay"><ThemeSwitcher className="theme-corner" />
-    <header><p className="eyebrow">Pago de cuotas · {me.data.clubName}</p><h1>Cuotas pendientes</h1><p>Hola, {me.data.fullName}. Ves los jugadores que el club asoció a {me.data.maskedEmail}.</p></header>
+  return <main className={shell} style={brandStyle ?? undefined}><ThemeSwitcher className="theme-corner" />
+    {banner}<header><p className="eyebrow">Pago de cuotas{identity.data ? '' : ` · ${me.data.clubName}`}</p><h1>Cuotas pendientes</h1><p>Hola, {me.data.fullName}. Ves los jugadores que el club asoció a {me.data.maskedEmail}.</p></header>
     <div className="session"><span>Sesión segura · se cierra tras 30 minutos sin actividad</span><button className="secondary" onClick={() => logout.mutate()}>Salir</button></div>
     {checkout.data && <section aria-labelledby="portal-checkout-title" role="status" className="result"><h2 id="portal-checkout-title" className="row-title">Tu pago online <Badge tone={checkoutTone(checkout.data.status)}>{checkoutLabels[checkout.data.status] ?? checkout.data.status}</Badge></h2>
       <p>{checkoutMessages[checkout.data.status] ?? checkout.data.status}</p><p className="amount">{money(checkout.data.total)} ARS</p>
@@ -954,6 +960,13 @@ function GuardianPortal() {
       {savePreference.isError && <p role="alert">No fue posible guardar la preferencia.</p>}</details></section>}
     <p className="scope">Sin datos reales, Producción ni operaciones financieras.</p>
   </main>;
+}
+
+/** CON-028 — Encabezado del portal con escudo y nombre visible del club; sin escudo (o si no carga) muestra sólo el nombre. */
+function ClubBanner({ name, logoUrl }: { name: string; logoUrl?: string | null }) {
+  const [logoFailed, setLogoFailed] = useState(false);
+  return <div className="club-banner">{logoUrl && !logoFailed && <img src={logoUrl} alt={`Escudo de ${name}`} referrerPolicy="no-referrer" onError={() => setLogoFailed(true)} />}
+    <div><p className="club-tag">Portal de pagos</p><p className="club-name">{name}</p></div></div>;
 }
 
 const roleLabels: Record<string, string> = { Superadministrator: 'Superadministración', Delegate: 'Administración del club', DisciplineAdministrator: 'Administración de disciplina' };

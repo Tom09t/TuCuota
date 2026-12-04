@@ -211,7 +211,7 @@ public static class GuardianPortalEndpoints
         await context.SignInAsync(GuardianAuthentication.Scheme, new ClaimsPrincipal(identity),
             new AuthenticationProperties { IsPersistent = false, ExpiresUtc = session.ExpiresAt });
         await access.Database.CommitTransactionAsync(ct);
-        return Results.Ok(new PortalMeResponse(guardian.Id, guardian.FullName, GuardianPortalSecurity.Mask(guardian.Email), club.Id, club.Name,
+        return Results.Ok(new PortalMeResponse(guardian.Id, guardian.FullName, GuardianPortalSecurity.Mask(guardian.Email), club.Id, club.Name, club.Slug,
             session.ExpiresAt));
     }
 
@@ -221,7 +221,7 @@ public static class GuardianPortalEndpoints
         var guardian = await access.Guardians.AsNoTracking().SingleAsync(x => x.Id == guardianId, ct);
         var club = await access.Clubs.AsNoTracking().SingleAsync(x => x.Id == clubId, ct);
         var session = await access.GuardianSessions.AsNoTracking().SingleAsync(x => x.Id == sessionId, ct);
-        return Results.Ok(new PortalMeResponse(guardian.Id, guardian.FullName, GuardianPortalSecurity.Mask(guardian.Email), club.Id, club.Name,
+        return Results.Ok(new PortalMeResponse(guardian.Id, guardian.FullName, GuardianPortalSecurity.Mask(guardian.Email), club.Id, club.Name, club.Slug,
             session.ExpiresAt));
     }
 

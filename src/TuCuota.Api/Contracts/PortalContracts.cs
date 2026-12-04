@@ -14,7 +14,7 @@ public sealed record PortalAccessStartResponse(IReadOnlyList<PortalDestinationRe
 public sealed record PortalCodeRequest(string ClubSlug, string Dni, string DestinationId);
 public sealed record PortalCodeResponse(Guid ChallengeId, int CodeLifetimeSeconds, int ResendAfterSeconds);
 public sealed record PortalVerifyRequest(string ClubSlug, Guid ChallengeId, string Code);
-public sealed record PortalMeResponse(Guid GuardianId, string FullName, string MaskedEmail, Guid ClubId, string ClubName,
+public sealed record PortalMeResponse(Guid GuardianId, string FullName, string MaskedEmail, Guid ClubId, string ClubName, string ClubSlug,
     DateTimeOffset SessionExpiresAt);
 public sealed record PortalFeeResponse(Guid FeeId, DateOnly Period, DateOnly DueDate, decimal Amount, decimal LateCharge,
     decimal TotalDue, string Status, DateTimeOffset? PaidAt);

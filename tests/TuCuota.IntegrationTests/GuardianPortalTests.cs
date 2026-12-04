@@ -115,7 +115,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         var wrong = message.Code! == "000000" ? "111111" : "000000";
         await SendAsync(guardian, HttpMethod.Post, "/api/portal/access/verify", new PortalVerifyRequest("club-portal", challenge.ChallengeId, wrong), HttpStatusCode.BadRequest);
         var me = await PostAsync<PortalMeResponse>(guardian, "/api/portal/access/verify", new PortalVerifyRequest("club-portal", challenge.ChallengeId, message.Code!), HttpStatusCode.OK);
-        Assert.Equal("Ana Pérez", me.FullName); Assert.Equal("Club Portal", me.ClubName);
+        Assert.Equal("Ana Pérez", me.FullName); Assert.Equal("Club Portal", me.ClubName); Assert.Equal("club-portal", me.ClubSlug);
         using var thief = Client(factory);
         await SendAsync(thief, HttpMethod.Post, "/api/portal/access/verify", new PortalVerifyRequest("club-portal", challenge.ChallengeId, message.Code!), HttpStatusCode.BadRequest);
         Assert.True((await clubDelegate.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!
