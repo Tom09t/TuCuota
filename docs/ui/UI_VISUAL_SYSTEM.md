@@ -1,6 +1,6 @@
 # Sistema visual v1 — tema claro y oscuro
 
-**Estado:** primer corte implementado (UI-1); cortes siguientes pendientes
+**Estado:** UI-1 y UI-2 implementados; cortes siguientes pendientes
 **Fecha:** 2026-12-04
 **Propuesta aprobada:** lienzo de diseño "TuCuota — Rediseño UI" (sistema de diseño, administración y pago con DNI), aprobado por el responsable el 2026-12-03.
 
@@ -12,6 +12,15 @@
 - Ingreso con el mismo formulario, en una columna, con el selector de tema.
 - Tipografía Inter (`@fontsource-variable/inter` 5.3.0, OFL-1.1) incluida en el bundle; no se cargan fuentes ni recursos de terceros en tiempo de ejecución.
 
+## Alcance de UI-2
+
+- Componentes compartidos en `frontend/src/ui.tsx`: pestañas accesibles (`Tabs`, patrón WAI-ARIA con flechas), estados (`Badge`, siempre con texto) e indicadores (`Kpi`).
+- Tablero financiero: cuatro indicadores (emitido, cobrado, deuda vencida, neto) por disciplina o club, el detalle completo plegable con las mismas cifras de antes, filtros en una fila y la evolución mensual en tabla.
+- Pagos (administración de disciplina y delegado): pestañas Movimientos, Registrar pago externo, En revisión, Conciliación y Cuenta de cobro. Cada rol ve sólo las pestañas de las secciones que ya veía. El historial muestra origen y estado (aplicado o revertido) con etiquetas.
+- Pagos del superadministrador: pestañas En revisión y Conciliación.
+- Al volver de vincular la cuenta de cobro (`/cobros-online?connection=…`) se abre Pagos › Cuenta de cobro para mostrar el resultado.
+- Sin cambios de lógica, permisos ni llamadas a la API: el formulario de pago externo y el historial se separaron en dos componentes con el mismo estado y las mismas invalidaciones.
+
 ## Reglas visuales
 
 - Contraste AA (4,5:1) para texto en ambos temas; el acento claro `#2F6B57` lleva texto blanco y el oscuro `#7CC4A6` texto `#0F1412`.
@@ -22,7 +31,7 @@
 
 ## Fuera de alcance de UI-1
 
-- Rediseño interno de cada pantalla (tablas, pestañas y tarjetas de la propuesta): cortes UI-2 en adelante, por sección.
+- Rediseño interno de Cuotas, Padrón, Club, Disciplina, superadministración y páginas públicas: cortes UI-3 en adelante.
 - Pago con DNI sin cuenta que reemplaza al portal del responsable con código (R5.3): decisión de producto tomada el 2026-12-03; requiere cambio de SPEC y backend antes de tocar la interfaz. Con sólo el DNI se mostrará nombre e inicial del jugador, disciplina, meses e importes, con límite de consultas por IP.
 - Identidad del club en las páginas públicas.
 
@@ -30,6 +39,7 @@
 
 - `npm run build`: correcto.
 - Revisión visual con Playwright del ingreso y del panel de administración en tema claro y oscuro, con la API simulada.
+- UI-2: capturas del tablero y de Pagos en ambos temas con datos simulados; la flecha derecha mueve la pestaña activa.
 - Cambio de tema: "Oscuro" fija `data-theme="dark"` y persiste al recargar; "Sistema" lo quita y borra la preferencia.
 
 ## Trazabilidad
