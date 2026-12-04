@@ -12,7 +12,7 @@ public sealed record CurrentSessionResponse(bool Authenticated, string? Email, s
 /// <summary>Alta de club con sus disciplinas y administradores opcionales; todo o nada.</summary>
 public sealed record CreateClubRequest(string Name, string Slug, CreateFirstDelegateRequest? ClubAdministrator = null,
     List<CreateClubDisciplineRequest>? Disciplines = null);
-public sealed record CreateClubDisciplineRequest(string Name, string Slug, CreateFirstDisciplineAdministratorRequest? Administrator = null);
+public sealed record CreateClubDisciplineRequest(string Name, string? Slug = null, CreateFirstDisciplineAdministratorRequest? Administrator = null);
 public sealed record ClubResponse(Guid Id, string Name, string Slug, bool IsActive, DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt, DateTimeOffset? InactivatedAt, DateTimeOffset? ReactivatedAt);
 public sealed record ClubStatusRequest(string Reason);
@@ -20,7 +20,8 @@ public sealed record UpdateClubIdentityRequest(string DisplayName, string? LogoU
     string SecondaryColor, string? CoverImageUrl);
 public sealed record ClubIdentityResponse(Guid ClubId, string Slug, string DisplayName, string? LogoUrl,
     string PrimaryColor, string SecondaryColor, string? CoverImageUrl, DateTimeOffset UpdatedAt);
-public sealed record CreateDisciplineRequest(string Name, string Slug);
+/// <summary>Sin <c>Slug</c>, se genera desde el nombre.</summary>
+public sealed record CreateDisciplineRequest(string Name, string? Slug = null);
 public sealed record DisciplineStatusRequest(string Reason);
 public sealed record DisciplineResponse(Guid Id, Guid ClubId, string Name, string Slug, bool IsActive,
     DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? InactivatedAt, DateTimeOffset? ReactivatedAt);
@@ -30,3 +31,9 @@ public sealed record DelegateStatusRequest(string Reason);
 public sealed record AdministrativeAccountResponse(Guid Id, Guid ClubId, Guid? DisciplineId, string Email, string Role,
     bool IsActive, DateTimeOffset CreatedAt);
 
+/// <summary>Alta de administrador por el superadministrador: sin <c>DisciplineId</c> es administrador del club (delegado general).</summary>
+public sealed record AddClubAdministratorRequest(string Email, string Password, Guid? DisciplineId = null);
+/// <summary>Motivo obligatorio; <c>NewPassword</c> sólo para restablecer la contraseña temporal.</summary>
+public sealed record AdministratorChangeRequest(string Reason, string? NewPassword = null);
+public sealed record ClubAdministratorResponse(Guid Id, Guid ClubId, string ClubName, Guid? DisciplineId, string? DisciplineName, string Email,
+    string Role, bool IsActive, DateTimeOffset CreatedAt, DateTimeOffset? LockedUntil);
