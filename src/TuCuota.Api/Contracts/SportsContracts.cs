@@ -29,3 +29,5 @@ public sealed record SportsImportRowResponse(int RowNumber, string Classificatio
     DateOnly? BirthDate, string? Phone, string? Email, string? GuardianName, bool IsExcluded,
     string? ExcludedBy, DateTimeOffset? ExcludedAt);
 public sealed record UpdateSportsImportRowExclusionRequest(bool IsExcluded);
+/// <summary>Editar un responsable (CON-027).</summary>
+public sealed record UpdateGuardianLinkRequest(string GuardianFullName, string GuardianEmail);

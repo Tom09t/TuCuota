@@ -81,9 +81,6 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         await PostAsync<GuardianLinkResponse>(futsalAdmin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(sofiaFutsal.EnrollmentId, "Beto Pérez", "beto@example.test"));
         var anaHockey = Assert.Single((await hockeyAdmin.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!);
         Assert.Equal(anaSofia.GuardianId, anaHockey.GuardianId);
-        // AC-016-17: una inscripción activa no queda sin vínculo vigente.
-        await SendAsync(hockeyAdmin, HttpMethod.Post, $"/api/sports/guardian-links/{anaHockey.Id}/revoke", new RevokeGuardianLinkRequest("último vínculo"), HttpStatusCode.Conflict);
-
         // AC-016-08: no hay dos vínculos activos equivalentes.
         await SendAsync(futsalAdmin, HttpMethod.Post, "/api/sports/guardian-links", new CreateGuardianLinkRequest(sofiaFutsal.EnrollmentId, "Ana", "ana@example.test"), HttpStatusCode.Conflict);
         // AC-016-11: otra disciplina no gestiona vínculos ajenos.

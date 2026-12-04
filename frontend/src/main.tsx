@@ -1,5 +1,5 @@
-import { FormEvent, StrictMode, useEffect, useState } from 'react';
-import { Badge, Kpi, Pager, Tabs, usePaged } from './ui';
+import { FormEvent, Fragment, StrictMode, useEffect, useState } from 'react';
+import { Badge, ConfirmHost, confirmAction, Kpi, Pager, Tabs, usePaged } from './ui';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
 import { cancelCommercialContractVersion, ClubResponse, confirmCommercialContractVersion, createCommercialContract, listCommercialAlerts, listCommercialContracts, startCommercialContractRenewal } from './api/generated';
@@ -9,6 +9,7 @@ import { confirmFeeRegularization, decideCommercialSettlement, FeeRegularization
 import { FeeAmountDueResponse, FinancialDashboardResponse, listPayments, registerExternalPayment, reverseExternalPayment } from './api/generated';
 import type { ClubAdministratorResponse, PlayerEnrollmentResponse, CreateClubDisciplineRequest, DashboardTotalsResponse, LoginChoice } from './api/generated';
 import { addClubAdministrator, deactivateClubAdministrator, listAllAdministrators, reactivateClubAdministrator, resetClubAdministratorPassword } from './api/generated';
+import { deletePlayerEnrollment, updateGuardianLink } from './api/generated';
 import { createGuardianLink, endGuardianPortalSession, listGuardianNotificationPreferences, updateGuardianNotificationPreference, getGuardianPortalAntiforgeryToken, getGuardianPortalSession, listGuardianLinks, listGuardianPortalFees, previewGuardianPortalPayment, requestGuardianPortalCode, revokeGuardianLink, startGuardianPortalAccess, verifyGuardianPortalCode } from './api/generated';
 import type { PortalAccessStartResponse, PortalCodeResponse, PortalPaymentPreviewResponse } from './api/generated';
 import { createGuardianPortalCheckout, getGuardianPortalCheckout, listGuardianPortalCheckouts } from './api/generated';
@@ -47,7 +48,7 @@ function SportsRegistry({ canWrite, part }: { canWrite: boolean; part: 'categori
   const show = (name: string) => part === name;
   return <section aria-labelledby="registry-title"><h2 id="registry-title">{registryTitles[part]}</h2>
     {canWrite && show('categorias') && <><h3>Nueva categoría</h3><form onSubmit={submit(() => addCategory.mutate())}><label>Nombre<input required maxLength={200} value={categoryName} onChange={event => setCategoryName(event.target.value)} /></label><button disabled={addCategory.isPending}>Crear categoría</button></form></>}
-    {show('categorias') && <><h3>Categorías</h3><ul>{categories.data?.map(item => <li key={item.id}><div><strong>{item.name}</strong><span>{item.isActive ? 'Activa' : 'Inactiva'}</span></div>{canWrite && <button className="secondary" onClick={() => changeCategoryStatus.mutate({ id: item.id, isActive: !item.isActive })}>{item.isActive ? 'Inactivar' : 'Reactivar'}</button>}</li>)}</ul></>}
+    {show('categorias') && <><h3>Categorías</h3><ul>{categories.data?.map(item => <li key={item.id}><div><strong>{item.name}</strong><span>{item.isActive ? 'Activa' : 'Inactiva'}</span></div>{canWrite && <button className="secondary" onClick={async () => { if (!item.isActive || await confirmAction({ title: `¿Inactivar la categoría ${item.name}?`, message: 'No se podrán inscribir jugadores nuevos en esta categoría. Los jugadores que ya están en ella no cambian.', confirmLabel: 'Inactivar' })) changeCategoryStatus.mutate({ id: item.id, isActive: !item.isActive }); }}>{item.isActive ? 'Inactivar' : 'Reactivar'}</button>}</li>)}</ul></>}
     {(addCategory.isError || changeCategoryStatus.isError) && <p role="alert">No fue posible guardar la categoría.</p>}
     {show('importacion') && <>{canWrite && <form onSubmit={submit(() => previewImport.mutate())}><h3>Previsualizar importación Excel</h3><label>Archivo .xlsx<input type="file" required accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={event => setImportFile(event.target.files?.[0] ?? null)} /></label><button disabled={!importFile || previewImport.isPending}>Validar archivo</button></form>}</>}
     {show('importacion') && <>{importPreview && <div><h3>Resultado de {importPreview.originalFileName}</h3><p>{importPreview.validRows} válidas · {importPreview.duplicateRows} duplicadas · {importPreview.errorRows} con error · {importPreview.status === 'confirmed' ? `${importPreview.importedRows} importadas` : 'pendiente de confirmación'}</p><ul>{importPreview.rows.map(row => <li key={row.rowNumber}><div><strong>Fila {row.rowNumber}: {row.classification}{row.isExcluded ? ' · excluida' : ''}</strong><span>{row.dni ?? 'DNI inválido'} · {row.categoryName ?? 'Sin categoría'}{row.errorCode ? ` · ${row.errorCode}` : ''}</span></div>{canWrite && importPreview.status !== 'confirmed' && row.classification !== 'duplicate' && <button className="secondary" onClick={() => changeImportExclusion.mutate({ rowNumber: row.rowNumber, isExcluded: !row.isExcluded })}>{row.isExcluded ? 'Restaurar' : 'Excluir'}</button>}</li>)}</ul>{canWrite && importPreview.status !== 'confirmed' && <button disabled={confirmImport.isPending || importPreview.rows.some(row => row.classification === 'error' && !row.isExcluded)} onClick={() => confirmImport.mutate()}>Confirmar importación</button>}</div>}</>}
@@ -104,78 +105,111 @@ function EnrollmentScreen({ onBack }: { onBack: () => void }) {
   </section>;
 }
 
-/** Ficha del jugador: datos, categoría y responsables (reemplaza la sección Responsables, CON-026). */
-function PlayerDetail({ enrollment, canWrite, onClose }: { enrollment: PlayerEnrollmentResponse; canWrite: boolean; onClose: () => void }) {
-  const [firstName, setFirstName] = useState(enrollment.firstName); const [lastName, setLastName] = useState(enrollment.lastName);
-  const [guardianName, setGuardianName] = useState(''); const [guardianEmail, setGuardianEmail] = useState(''); const [reason, setReason] = useState('');
+/** CON-027: responsables de un jugador. Agregar, editar (nombre o correo) y eliminar con advertencia. */
+function GuardiansPanel({ enrollment, canWrite }: { enrollment: PlayerEnrollmentResponse; canWrite: boolean }) {
+  const [guardianName, setGuardianName] = useState(''); const [guardianEmail, setGuardianEmail] = useState('');
+  const [editing, setEditing] = useState<string | null>(null); const [editName, setEditName] = useState(''); const [editEmail, setEditEmail] = useState('');
   const allLinks = useQuery({ queryKey: ['guardian-links'], queryFn: () => listGuardianLinks('', credentials) });
-  const links = { ...allLinks, data: allLinks.data?.filter(item => item.enrollmentId === enrollment.enrollmentId) };
-  const refresh = () => { queryClient.invalidateQueries({ queryKey: ['guardian-links'] }); };
-  const saveProfile = useMutation({ mutationFn: async () => updatePlayerProfile(enrollment.profileId, { firstName, lastName, email: enrollment.email, phone: enrollment.phone, birthDate: enrollment.birthDate }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }) });
+  const active = (allLinks.data ?? []).filter(item => item.enrollmentId === enrollment.enrollmentId && !item.revokedAt);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['guardian-links'] });
   const addLink = useMutation({ mutationFn: async () => createGuardianLink({ enrollmentId: enrollment.enrollmentId, guardianFullName: guardianName, guardianEmail }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setGuardianName(''); setGuardianEmail(''); refresh(); } });
-  const revoke = useMutation({ mutationFn: async (id: string) => revokeGuardianLink(id, { reason }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setReason(''); refresh(); } });
-  const active = links.data?.filter(item => !item.revokedAt) ?? [];
+  const edit = useMutation({ mutationFn: async (id: string) => updateGuardianLink(id, { guardianFullName: editName, guardianEmail: editEmail }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setEditing(null); refresh(); } });
+  const remove = useMutation({ mutationFn: async (id: string) => revokeGuardianLink(id, { reason: 'Eliminado por el administrador' }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: refresh });
+  const isSelf = (email: string) => !!enrollment.email && email.toLowerCase() === enrollment.email.toLowerCase();
   const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
-  return <section className="player-detail" aria-labelledby="player-detail-title">
-    <div className="section-head"><h3 id="player-detail-title">{enrollment.lastName}, {enrollment.firstName}</h3><button type="button" className="secondary" onClick={onClose}>Cerrar ficha</button></div>
-    <p className="hint">DNI {enrollment.dni} · {enrollment.categoryName}{enrollment.email ? ` · ${enrollment.email}` : ''}</p>
-    {canWrite && <form className="form-grid" onSubmit={submit(() => saveProfile.mutate())}><label>Nombre<input required maxLength={200} value={firstName} onChange={event => setFirstName(event.target.value)} /></label><label>Apellido<input required maxLength={200} value={lastName} onChange={event => setLastName(event.target.value)} /></label><button className="secondary" disabled={saveProfile.isPending}>Guardar ficha</button></form>}
-    {saveProfile.isSuccess && <p role="status">Ficha actualizada.</p>}{saveProfile.isError && <p role="alert">No fue posible guardar la ficha.</p>}
-    <h4>Responsables y contacto del portal</h4>
-    <ul>{links.data?.map(item => <li key={item.id}><div><strong>{item.guardianFullName}{enrollment.email && item.guardianEmail.toLowerCase() === enrollment.email.toLowerCase() ? ' (el propio jugador)' : ''}</strong><span className="row-title">{item.guardianEmail} <Badge tone={item.revokedAt ? 'neutral' : 'success'}>{item.revokedAt ? `Revocado: ${item.revocationReason}` : 'Vigente'}</Badge>{!item.revokedAt && <Badge tone={item.guardianEmailVerified ? 'success' : 'warning'}>{item.guardianEmailVerified ? 'Correo verificado' : 'Sin verificar'}</Badge>}</span></div>
-      {canWrite && !item.revokedAt && <button className="danger" disabled={revoke.isPending || reason.length < 3 || active.length < 2} title={active.length < 2 ? 'Agregá otro responsable antes de revocar el último.' : undefined} onClick={() => revoke.mutate(item.id)}>Revocar</button>}</li>)}</ul>
-    {links.data && links.data.length === 0 && <p className="hint">Sin contacto para el portal. Agregá un responsable o el correo del jugador.</p>}
-    {canWrite && <><label>Motivo para revocar<input minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
-      {active.length < 2 && <p className="hint">El jugador debe conservar al menos un contacto vigente: agregá otro antes de revocar.</p>}
-      <form className="form-grid" onSubmit={submit(() => addLink.mutate())}><label>Nombre del responsable<input required maxLength={200} value={guardianName} onChange={event => setGuardianName(event.target.value)} /></label><label>Correo<input type="email" required maxLength={320} value={guardianEmail} onChange={event => setGuardianEmail(event.target.value)} /></label><button className="secondary" disabled={addLink.isPending}>Agregar responsable</button></form></>}
+  const askRemove = async (id: string, name: string) => {
+    const last = active.length === 1;
+    if (await confirmAction({ title: `¿Eliminar a ${name}?`, message: `Vas a eliminar este responsable de ${enrollment.firstName} ${enrollment.lastName}. Deja de poder consultar y pagar sus cuotas.${last ? ' Es el último responsable: el jugador queda sin contacto para el portal hasta que agregues otro.' : ''}`, confirmLabel: 'Eliminar' })) remove.mutate(id);
+  };
+  return <div className="guardians-panel">
+    {active.length > 0 ? <ul>{active.map(item => <li key={item.id}>{editing === item.id
+      ? <form className="inline-edit" onSubmit={submit(() => edit.mutate(item.id))}><label>Nombre<input required maxLength={200} value={editName} onChange={event => setEditName(event.target.value)} /></label><label>Correo<input type="email" required maxLength={320} value={editEmail} onChange={event => setEditEmail(event.target.value)} /></label><button disabled={edit.isPending}>Guardar</button><button type="button" className="secondary" onClick={() => setEditing(null)}>Cancelar</button></form>
+      : <><div><strong>{isSelf(item.guardianEmail) ? 'El propio jugador' : item.guardianFullName}</strong><span className="row-title">{item.guardianEmail} <Badge tone={item.guardianEmailVerified ? 'success' : 'warning'}>{item.guardianEmailVerified ? 'Correo verificado' : 'Sin verificar'}</Badge></span></div>
+        {canWrite && <div className="row-actions"><button type="button" className="secondary" onClick={() => { setEditing(item.id); setEditName(item.guardianFullName); setEditEmail(item.guardianEmail); edit.reset(); }}>Editar</button><button type="button" className="danger" disabled={remove.isPending} onClick={() => askRemove(item.id, item.guardianFullName)}>Eliminar</button></div>}</>}</li>)}</ul>
+      : <p className="hint">Sin responsables: el jugador no puede entrar al portal. {canWrite ? 'Agregá uno con su nombre y correo.' : ''}</p>}
+    {canWrite && <form className="inline-edit" onSubmit={submit(() => addLink.mutate())}><label>Nombre del responsable<input required maxLength={200} value={guardianName} onChange={event => setGuardianName(event.target.value)} /></label><label>Correo<input type="email" required maxLength={320} value={guardianEmail} onChange={event => setGuardianEmail(event.target.value)} /></label><button disabled={addLink.isPending}>Agregar responsable</button></form>}
+    {edit.isError && <p role="alert">No fue posible guardar el responsable. Revisá el correo o si ya está vinculado.</p>}
     {addLink.isError && <p role="alert">No fue posible agregar el responsable. Puede que ya esté vinculado.</p>}
-    {revoke.isError && <p role="alert">No fue posible revocar: el jugador debe conservar al menos un contacto vigente.</p>}
-    {links.isError && <p role="alert">No fue posible consultar los responsables.</p>}
+    {remove.isError && <p role="alert">No fue posible eliminar el responsable.</p>}
+    {allLinks.isError && <p role="alert">No fue posible consultar los responsables.</p>}
+  </div>;
+}
+
+/** Ficha del jugador: disciplina arriba, datos y categoría (CON-027). */
+function PlayerDetail({ enrollment, disciplineName, canWrite, onClose }: { enrollment: PlayerEnrollmentResponse; disciplineName?: string; canWrite: boolean; onClose: () => void }) {
+  const [firstName, setFirstName] = useState(enrollment.firstName); const [lastName, setLastName] = useState(enrollment.lastName);
+  const saveProfile = useMutation({ mutationFn: async () => updatePlayerProfile(enrollment.profileId, { firstName, lastName, email: enrollment.email, phone: enrollment.phone, birthDate: enrollment.birthDate }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }) });
+  const submit = (event: FormEvent) => { event.preventDefault(); saveProfile.mutate(); };
+  return <section className="player-detail" aria-labelledby="player-detail-title">
+    <div className="section-head"><div><p className="eyebrow">{disciplineName ?? 'Disciplina'}</p><h3 id="player-detail-title">{enrollment.lastName}, {enrollment.firstName}</h3></div><button type="button" className="secondary" onClick={onClose}>Cerrar ficha</button></div>
+    <dl className="profile-facts"><div><dt>Disciplina</dt><dd>{disciplineName ?? '—'}</dd></div><div><dt>Categoría</dt><dd>{enrollment.categoryName}</dd></div><div><dt>DNI</dt><dd>{enrollment.dni}</dd></div><div><dt>Correo</dt><dd>{enrollment.email ?? '—'}</dd></div><div><dt>Estado</dt><dd><Badge tone={enrollment.isActive ? 'success' : 'neutral'}>{enrollment.isActive ? 'Activo' : 'Inactivo'}</Badge></dd></div></dl>
+    {canWrite && <form className="form-grid" onSubmit={submit}><label>Nombre<input required maxLength={200} value={firstName} onChange={event => setFirstName(event.target.value)} /></label><label>Apellido<input required maxLength={200} value={lastName} onChange={event => setLastName(event.target.value)} /></label><button className="secondary" disabled={saveProfile.isPending}>Guardar ficha</button></form>}
+    {saveProfile.isSuccess && <p role="status">Ficha actualizada.</p>}{saveProfile.isError && <p role="alert">No fue posible guardar la ficha.</p>}
   </section>;
 }
 
-type StatusFilter = 'active' | 'inactive' | 'all';
 
-/** CON-026: padrón como cuadro paginado y filtrable; "Inscribir jugadores" abre la pantalla de alta. */
-function PlayerRoster({ canWrite }: { canWrite: boolean }) {
+/** CON-026/027: padrón como cuadro paginado y filtrable; responsables Activo/Inactivo desplegables; bajas con advertencia. */
+function PlayerRoster({ canWrite, view = 'active' }: { canWrite: boolean; view?: 'active' | 'inactive' }) {
   const [screen, setScreen] = useState<'list' | 'new'>('list');
-  const [search, setSearch] = useState(''); const [categoryFilter, setCategoryFilter] = useState(''); const [status, setStatus] = useState<StatusFilter>('active');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [search, setSearch] = useState(''); const [categoryFilter, setCategoryFilter] = useState(''); const status = view;
+  const [selected, setSelected] = useState<string | null>(null); const [guardiansOpen, setGuardiansOpen] = useState<string | null>(null);
   const categories = useQuery({ queryKey: ['sports-categories'], queryFn: () => listSportsCategories('', credentials) });
   const enrollments = useQuery({ queryKey: ['player-enrollments'], queryFn: () => listPlayerEnrollments('', credentials), enabled: screen === 'list' });
   const links = useQuery({ queryKey: ['guardian-links'], queryFn: () => listGuardianLinks('', credentials), enabled: screen === 'list' });
-  const changeEnrollmentStatus = useMutation({ mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => updatePlayerEnrollmentStatus(id, { isActive }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }) });
+  const currentDiscipline = useQuery({ queryKey: ['current-discipline'], queryFn: () => getCurrentDiscipline('', credentials), enabled: canWrite });
+  const disciplines = useQuery({ queryKey: ['disciplines'], queryFn: () => listTenantDisciplines('', credentials), enabled: !canWrite });
+  const disciplineName = (id: string) => canWrite ? currentDiscipline.data?.name : disciplines.data?.find(item => item.id === id)?.name;
+  const invalidate = () => { queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }); queryClient.invalidateQueries({ queryKey: ['guardian-links'] }); queryClient.invalidateQueries({ queryKey: ['fees'] }); };
+  const changeEnrollmentStatus = useMutation({ mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => updatePlayerEnrollmentStatus(id, { isActive }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: invalidate });
+  const removeEnrollment = useMutation({ mutationFn: async (item: PlayerEnrollmentResponse) => deletePlayerEnrollment(item.enrollmentId, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setSelected(null); setGuardiansOpen(null); invalidate(); },
+    onError: async (error, item) => {
+      // CON-027: con cuotas no se elimina; se ofrece inactivar.
+      if (!String(error).includes('HTTP 409')) return;
+      removeEnrollment.reset();
+      if (item.isActive && await confirmAction({ title: 'No se puede eliminar', message: `${item.firstName} ${item.lastName} ya tiene cuotas, por eso no se puede eliminar. ¿Querés inactivarlo? Deja de generar cuotas desde el próximo mes y lo vas a encontrar en Jugadores inactivos.`, confirmLabel: 'Inactivar' }))
+        changeEnrollmentStatus.mutate({ id: item.enrollmentId, isActive: false });
+      else if (!item.isActive) await confirmAction({ title: 'No se puede eliminar', message: `${item.firstName} ${item.lastName} ya tiene cuotas, por eso no se puede eliminar. Queda como inactivo.`, confirmLabel: 'Entendido' });
+    } });
   const changeCategory = useMutation({ mutationFn: async ({ id, categoryId: next }: { id: string; categoryId: string }) => changePlayerEnrollmentCategory(id, { categoryId: next }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }) });
   const needle = search.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); const digits = search.replace(/\D/g, '');
-  const filtered = (enrollments.data ?? []).filter(item => (status === 'all' || item.isActive === (status === 'active'))
+  const filtered = (enrollments.data ?? []).filter(item => item.isActive === (status === 'active')
     && (!categoryFilter || item.categoryId === categoryFilter)
     && (!needle || `${item.firstName} ${item.lastName} ${item.lastName} ${item.firstName}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(needle) || (digits.length > 0 && item.dni.includes(digits))));
-  const paged = usePaged(filtered, 20);
-  useEffect(() => { paged.setPage(0); }, [search, categoryFilter, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const paged = usePaged(filtered, 10);
+  useEffect(() => { paged.setPage(0); }, [search, categoryFilter]); // eslint-disable-line react-hooks/exhaustive-deps
   const guardiansOf = (enrollmentId: string) => (links.data ?? []).filter(item => item.enrollmentId === enrollmentId && !item.revokedAt);
   const current = enrollments.data?.find(item => item.enrollmentId === selected);
+  const toggleStatus = async (item: PlayerEnrollmentResponse) => {
+    if (item.isActive && !await confirmAction({ title: `¿Inactivar a ${item.firstName} ${item.lastName}?`, message: 'Deja de generar cuotas desde el próximo mes. Si la cuota de este mes ya se generó, se mantiene. Podés reactivarlo cuando quieras y vuelve a generar cuotas desde el mes en que lo reactivás.', confirmLabel: 'Inactivar' })) return;
+    changeEnrollmentStatus.mutate({ id: item.enrollmentId, isActive: !item.isActive });
+  };
+  const askDelete = async (item: PlayerEnrollmentResponse) => {
+    if (await confirmAction({ title: `¿Eliminar a ${item.firstName} ${item.lastName}?`, message: 'Vas a hacer una eliminación: el jugador sale del padrón de esta disciplina y sus responsables pierden el acceso. Sólo se puede eliminar si nunca tuvo cuotas; si tiene, te vamos a ofrecer inactivarlo.', confirmLabel: 'Eliminar jugador' })) removeEnrollment.mutate(item);
+  };
   if (screen === 'new') return <EnrollmentScreen onBack={() => setScreen('list')} />;
   return <section aria-labelledby="roster-title">
-    <div className="section-head"><h2 id="roster-title">Jugadores</h2>{canWrite && <button type="button" onClick={() => { setSelected(null); setScreen('new'); }}>Inscribir jugadores</button>}</div>
+    <div className="section-head"><h2 id="roster-title">{view === 'inactive' ? 'Jugadores inactivos' : 'Jugadores'}</h2>{canWrite && view === 'active' && <button type="button" onClick={() => { setSelected(null); setScreen('new'); }}>Inscribir jugadores</button>}</div>
+    {view === 'inactive' && <p className="hint">No generan cuotas. Al reactivarlos vuelven al padrón y se genera la cuota del mes en que los reactivás.</p>}
     <form className="filters" role="search" onSubmit={event => event.preventDefault()}>
       <label>Buscar<input type="search" placeholder="Nombre, apellido o DNI" value={search} onChange={event => setSearch(event.target.value)} /></label>
       <label>Categoría<select value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}><option value="">Todas</option>{categories.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label>Estado<select value={status} onChange={event => setStatus(event.target.value as StatusFilter)}><option value="active">Activos</option><option value="inactive">Inactivos</option><option value="all">Todos</option></select></label>
     </form>
     <div className="table-wrap"><table><caption className="visually-hidden">Padrón de jugadores</caption>
       <thead><tr><th>Jugador</th><th>DNI</th><th>Categoría</th><th>Responsables</th><th>Estado</th><th><span className="visually-hidden">Acciones</span></th></tr></thead>
-      <tbody>{paged.items.map(item => { const guardians = guardiansOf(item.enrollmentId); return <tr key={item.enrollmentId} aria-selected={item.enrollmentId === selected}>
+      <tbody>{paged.items.map(item => { const guardians = guardiansOf(item.enrollmentId); const open = guardiansOpen === item.enrollmentId; return <Fragment key={item.enrollmentId}><tr aria-selected={item.enrollmentId === selected}>
         <td><strong>{item.lastName}, {item.firstName}</strong></td><td>{item.dni}</td>
         <td>{canWrite && item.isActive ? <select aria-label={`Categoría de ${item.firstName} ${item.lastName}`} value={item.categoryId} onChange={event => changeCategory.mutate({ id: item.enrollmentId, categoryId: event.target.value })}>{categories.data?.filter(category => category.isActive || category.id === item.categoryId).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select> : item.categoryName}</td>
-        <td>{guardians.length === 0 ? <Badge tone="warning">Sin contacto</Badge> : guardians.map(link => item.email && link.guardianEmail.toLowerCase() === item.email.toLowerCase() ? 'El propio jugador' : link.guardianFullName).join(', ')}</td>
+        <td><button type="button" className={`status-toggle ${guardians.length ? 'is-active' : 'is-inactive'}`} aria-expanded={open} aria-controls={`guardians-${item.enrollmentId}`} title={guardians.length ? guardians.map(link => link.guardianFullName).join(', ') : 'Sin responsables'} onClick={() => setGuardiansOpen(open ? null : item.enrollmentId)}>{guardians.length ? `Activo · ${guardians.length}` : 'Inactivo'} <span aria-hidden="true">{open ? '▴' : '▾'}</span></button></td>
         <td><Badge tone={item.isActive ? 'success' : 'neutral'}>{item.isActive ? 'Activo' : 'Inactivo'}</Badge></td>
         <td><div className="row-actions"><button type="button" className="secondary" onClick={() => setSelected(item.enrollmentId === selected ? null : item.enrollmentId)}>{item.enrollmentId === selected ? 'Cerrar' : 'Ver ficha'}</button>
-          {canWrite && <button type="button" className={item.isActive ? 'danger' : 'secondary'} onClick={() => changeEnrollmentStatus.mutate({ id: item.enrollmentId, isActive: !item.isActive })}>{item.isActive ? 'Inactivar' : 'Reactivar'}</button>}</div></td>
-      </tr>; })}</tbody></table></div>
-    {enrollments.isSuccess && filtered.length === 0 && <p className="hint">{(enrollments.data?.length ?? 0) === 0 ? 'Todavía no hay jugadores inscriptos.' : 'Ningún jugador coincide con los filtros.'}</p>}
-    <Pager {...paged} />
-    {current && <PlayerDetail key={current.enrollmentId} enrollment={current} canWrite={canWrite} onClose={() => setSelected(null)} />}
-    {(changeEnrollmentStatus.isError || changeCategory.isError) && <p role="alert">No fue posible guardar el cambio. Verificá el estado de la inscripción y la categoría.</p>}
+          {canWrite && <button type="button" className="secondary" onClick={() => toggleStatus(item)}>{item.isActive ? 'Inactivar' : 'Reactivar'}</button>}
+          {canWrite && <button type="button" className="danger" disabled={removeEnrollment.isPending} onClick={() => askDelete(item)}>Eliminar</button>}</div></td>
+      </tr>{open && <tr className="expanded-row" id={`guardians-${item.enrollmentId}`}><td colSpan={6}><GuardiansPanel enrollment={item} canWrite={canWrite} /></td></tr>}</Fragment>; })}</tbody></table></div>
+    {enrollments.isSuccess && filtered.length === 0 && <p className="hint">{view === 'inactive' && !search && !categoryFilter ? 'No hay jugadores inactivos.' : (enrollments.data?.length ?? 0) === 0 ? 'Todavía no hay jugadores inscriptos.' : 'Ningún jugador coincide con los filtros.'}</p>}
+    <Pager {...paged} always />
+    {current && <PlayerDetail key={current.enrollmentId} enrollment={current} disciplineName={disciplineName(current.disciplineId)} canWrite={canWrite} onClose={() => setSelected(null)} />}
+    {(changeEnrollmentStatus.isError || changeCategory.isError || removeEnrollment.isError) && <p role="alert">No fue posible guardar el cambio. Verificá el estado de la inscripción y la categoría.</p>}
     {(enrollments.isError || categories.isError || links.isError) && <p role="alert">No fue posible consultar el padrón.</p>}
   </section>;
 }
@@ -295,7 +329,7 @@ function CommercialSettlements({ clubId, contractIds }: { clubId: string; contra
     <h3>Suspensión comercial</h3><p>Suspender bloquea altas, generación y modificaciones del responsable; las consultas siguen disponibles.</p>
     <label>Motivo de suspensión<input minLength={3} maxLength={500} value={suspendReason} onChange={event => setSuspendReason(event.target.value)} /></label>
     <ul>{contractIds.map(contractId => <li key={contractId}><span>Contrato {contractId.slice(0, 8)}</span>
-      <button className="danger" disabled={suspendReason.length < 3} onClick={() => suspend.mutate(contractId)}>Suspender</button>
+      <button className="danger" disabled={suspendReason.length < 3} onClick={async () => { if (await confirmAction({ title: '¿Suspender al responsable comercial?', message: 'Se bloquea la operación del club y la generación de cuotas hasta que se regularice.', confirmLabel: 'Suspender' })) suspend.mutate(contractId); }}>Suspender</button>
       <button className="secondary" onClick={() => reactivate.mutate({ contractId, regularize: true })}>Reactivar con regularización</button>
       <button className="secondary" onClick={() => reactivate.mutate({ contractId, regularize: false })}>Reactivar sin regularización</button></li>)}</ul>
     {(decide.isError || pay.isError || suspend.isError || reactivate.isError) && <p role="alert">No fue posible completar la operación. Verificá estado, versión y justificación.</p>}
@@ -350,7 +384,7 @@ function CommercialCenter({ clubs }: { clubs: ClubResponse[] }) {
       <h3>Contratos</h3><ul>{contracts.data?.map(contract => <li key={contract.id}><div><strong>{contract.responsibleName}</strong><span>{contract.expiryDate ? `Vence ${contract.expiryDate}` : 'Sin vencimiento pendiente'}{contract.continuityUntil ? ` · continuidad hasta ${contract.continuityUntil}` : ''}{contract.graceEndMonth ? ` · gracia hasta ${contract.graceEndMonth.slice(0, 7)}` : ''}</span>
         <ul>{contract.versions.map(version => <li key={version.id}><span>v{version.number} · {version.status}{version.id === contract.currentVersionId ? ' · vigente' : ''} · desde {version.startMonth.slice(0, 7)}{version.endDate ? ` hasta ${version.endDate}` : ''} · mínimo {version.minimumPercentage.toLocaleString('es-AR')}% por plataforma · cargo {version.penaltyRate.toLocaleString('es-AR')}% por faltante</span>
           {version.status === 'Draft' && <button onClick={() => confirm.mutate({ contractId: contract.id, versionId: version.id, version: version.version })}>Confirmar</button>}
-          {version.number > 1 && version.status !== 'Cancelled' && version.id !== contract.currentVersionId && <button className="danger" disabled={cancelReason.length < 3} onClick={() => cancel.mutate({ contractId: contract.id, versionId: version.id, version: version.version })}>Cancelar renovación</button>}</li>)}</ul></div>
+          {version.number > 1 && version.status !== 'Cancelled' && version.id !== contract.currentVersionId && <button className="danger" disabled={cancelReason.length < 3} onClick={async () => { if (await confirmAction({ title: '¿Cancelar esta versión del contrato?', message: 'La versión queda cancelada y no se aplica. Esta acción no se puede deshacer.', confirmLabel: 'Cancelar versión' })) cancel.mutate({ contractId: contract.id, versionId: version.id, version: version.version }); }}>Cancelar renovación</button>}</li>)}</ul></div>
         <button className="secondary" onClick={() => renew.mutate(contract.id)}>Iniciar renovación</button></li>)}</ul>
       <CommercialSettlements clubId={clubId} contractIds={contracts.data?.map(contract => contract.id) ?? []} /></>}
     {(create.isError || renew.isError || confirm.isError || cancel.isError) && <p role="alert">No fue posible completar la operación. Verificá superposición, versión y justificación.</p>}
@@ -406,7 +440,7 @@ function PaymentHistory({ canWrite }: { canWrite: boolean }) {
     {canWrite && <label>Motivo para revertir un pago mal registrado<input minLength={3} maxLength={500} value={reversalReason} onChange={event => setReversalReason(event.target.value)} /></label>}
     {payments.data?.length === 0 && <p className="hint">Todavía no hay pagos registrados.</p>}
     <ul>{payments.data?.map(item => <li key={item.id}><div><strong className="row-title">{item.amount.toLocaleString('es-AR')} {item.currency} <Badge tone={item.origin === 'Gateway' ? 'info' : 'neutral'}>{originLabels[item.origin] ?? item.origin}</Badge>{item.reversal ? <Badge tone="danger">Revertido</Badge> : <Badge tone="success">Aplicado</Badge>}</strong><span>{item.paidOn} · {paymentMethods[item.method] ?? item.method}{item.methodDetail ? ` (${item.methodDetail})` : ''} · {item.allocations.length} cuota(s): {item.allocations.map(allocation => allocation.period).join(', ')}{item.reversal ? ` · revertido el ${new Date(item.reversal.reversedAt).toLocaleDateString('es-AR')}: ${item.reversal.reason}` : ''}</span></div>
-      {canWrite && !item.reversal && item.origin === 'External' && item.registeredAt.slice(0, 7) === thisMonth && <button className="danger" disabled={reverse.isPending || reversalReason.trim().length < 3} onClick={() => reverse.mutate(item.id)}>Revertir</button>}</li>)}</ul>
+      {canWrite && !item.reversal && item.origin === 'External' && item.registeredAt.slice(0, 7) === thisMonth && <button className="danger" disabled={reverse.isPending || reversalReason.trim().length < 3} onClick={async () => { if (await confirmAction({ title: '¿Revertir este pago?', message: 'La cuota vuelve a quedar pendiente y el pago queda registrado como revertido.', confirmLabel: 'Revertir pago' })) reverse.mutate(item.id); }}>Revertir</button>}</li>)}</ul>
     <p className="hint">Sólo se revierten pagos registrados este mes. Las cuotas vuelven a quedar pendientes y el pago queda en el historial.</p>
     {reverse.isError && <p role="alert">No fue posible revertir el pago. Puede que ya esté revertido o que haya pasado el mes de registro.</p>}
     {payments.isError && <p role="alert">No fue posible consultar los pagos.</p>}
@@ -560,7 +594,7 @@ function OnlineCollectionAccount() {
         {start.isError && <p role="alert">Pediste demasiados códigos. Esperá unos minutos.</p>}
         {verify.isError && <p role="alert">El código es incorrecto o venció.</p>}
         {data.active && <><h3>Desvincular</h3><label>Motivo<input minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
-          <button className="danger" disabled={revoke.isPending || reason.trim().length < 3} onClick={() => revoke.mutate()}>Desvincular cuenta</button>
+          <button className="danger" disabled={revoke.isPending || reason.trim().length < 3} onClick={async () => { if (await confirmAction({ title: '¿Desvincular la cuenta de cobro?', message: 'La disciplina deja de poder cobrar online hasta que vincule una cuenta otra vez.', confirmLabel: 'Desvincular' })) revoke.mutate(); }}>Desvincular cuenta</button>
           {revoke.isError && <p role="alert">No fue posible desvincular la cuenta.</p>}</>}
       </>}
       {data.history.length > 0 && <><h3>Historial</h3><ul>{data.history.map((item: GatewayConnectionResponse) => <li key={item.id}><span>{item.sellerLabel} · desde {new Date(item.activatedAt).toLocaleDateString('es-AR')}{item.endedAt ? ` hasta ${new Date(item.endedAt).toLocaleDateString('es-AR')}` : ''}</span><strong>{connectionStatusLabels[item.status] ?? item.status}</strong></li>)}</ul></>}
@@ -606,7 +640,7 @@ function UncertainCase({ item, superadmin }: { item: UncertainPaymentResponse; s
       {replaces && <label>Motivo de la corrección<input required minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>}
       <button disabled={upload.isPending || !file || (item.status !== 'Uncertain' && !replaces)}>Agregar evidencia</button></form>
     {upload.isError && <p role="alert">No fue posible cargar el archivo. Verificá tipo y tamaño.</p>}
-    {superadmin && item.status === 'Uncertain' && <form onSubmit={event => { event.preventDefault(); resolve.mutate(); }}>
+    {superadmin && item.status === 'Uncertain' && <form onSubmit={async event => { event.preventDefault(); if (await confirmAction({ title: '¿Liberar las cuotas?', message: 'Las cuotas seleccionadas vuelven a quedar impagas y el pago se resuelve como no cobrado.', confirmLabel: 'Liberar cuotas' })) resolve.mutate(); }}>
       <h4>Resolver como impago</h4>
       <p>Sólo con evidencia del proveedor que identifique la operación. Si la pasarela confirma un cobro, no se puede resolver.</p>
       {current.map(e => <label key={e.id}><input type="checkbox" checked={chosen.includes(e.id)} onChange={event => setChosen(event.target.checked ? [...chosen, e.id] : chosen.filter(x => x !== e.id))} /> {e.fileName}</label>)}
@@ -1035,7 +1069,7 @@ function AdministratorsPanel({ clubs }: { clubs: ClubResponse[] }) {
       <ul>{rows.map(item => <li key={item.id} className={action?.id === item.id ? 'stacked' : undefined}><div><strong>{item.email}</strong>
         <span className="row-title">{item.clubName} · {roleOptions[item.role] ?? item.role}{item.disciplineName ? ` · ${item.disciplineName}` : ''} <Badge tone={item.isActive ? 'success' : 'neutral'}>{item.isActive ? 'Activo' : 'Inactivo'}</Badge>{item.lockedUntil && <Badge tone="warning">Bloqueado</Badge>}</span></div>
         {action?.id === item.id
-          ? <form className="inline-confirm" onSubmit={event => { event.preventDefault(); change.mutate(item); }}>
+          ? <form className="inline-confirm" onSubmit={async event => { event.preventDefault(); if (action.type !== 'deactivate' || await confirmAction({ title: `¿Dar de baja a ${item.email}?`, message: 'La cuenta no podrá ingresar y se cierran sus sesiones abiertas. Podés reactivarla después.', confirmLabel: 'Dar de baja' })) change.mutate(item); }}>
               {action.type === 'password' && <label>Nueva contraseña temporal<input type="password" required minLength={12} value={newPassword} onChange={event => setNewPassword(event.target.value)} /></label>}
               <label>Motivo<input autoFocus required minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
               <button className={action.type === 'deactivate' ? 'danger' : undefined} disabled={change.isPending || reason.trim().length < 3}>{action.type === 'deactivate' ? 'Confirmar baja' : action.type === 'reactivate' ? 'Confirmar reactivación' : 'Guardar contraseña'}</button>
@@ -1063,7 +1097,7 @@ function ClubList({ clubs }: { clubs: ClubResponse[] }) {
     {clubs.length === 0 && <p>Todavía no hay clubes. Creá uno desde la pestaña Crear club.</p>}
     <ul>{clubs.map(club => <li key={club.id}><div><strong>{club.name}</strong><span className="row-title">/{club.slug} <Badge tone={club.isActive ? 'success' : 'neutral'}>{club.isActive ? 'Activo' : 'Inactivo'}</Badge></span></div>
       {target === club.id
-        ? <form className="inline-confirm" onSubmit={event => { event.preventDefault(); change.mutate({ id: club.id, active: club.isActive }); }}>
+        ? <form className="inline-confirm" onSubmit={async event => { event.preventDefault(); if (!club.isActive || await confirmAction({ title: `¿Inactivar ${club.name}?`, message: 'Sus administradores no podrán operar y no se generarán cuotas mientras esté inactivo.', confirmLabel: 'Inactivar club' })) change.mutate({ id: club.id, active: club.isActive }); }}>
             <label>Motivo para {club.isActive ? 'inactivar' : 'reactivar'}<input autoFocus required minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
             <button className={club.isActive ? 'danger' : undefined} disabled={change.isPending || reason.trim().length < 3}>{club.isActive ? 'Confirmar inactivación' : 'Confirmar reactivación'}</button>
             <button type="button" className="secondary" onClick={() => { setTarget(null); setReason(''); change.reset(); }}>Cancelar</button></form>
@@ -1137,19 +1171,20 @@ function App() {
   const at = (id: string) => view?.id === id;
   return <div className="shell">
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark" aria-hidden="true">TC</span><span className="brand-text"><strong>{session.data.clubSlug ?? 'Tu Cuota'}</strong><span>{roleLabels[session.data.role ?? ''] ?? session.data.role}</span></span></div>
+      <div className="brand"><span className="brand-mark" aria-hidden="true">TC</span><span className="brand-text"><strong>{session.data.clubSlug ?? 'Tu Cuota'}</strong><span>{roleLabels[session.data.role ?? ''] ?? session.data.role}</span>{currentDiscipline.data && <span className="brand-discipline">{currentDiscipline.data.name}</span>}</span></div>
       <nav className="nav" aria-label="Secciones">{views.map(item => <a key={item.id} href={`#${item.id}`} aria-current={item.id === view?.id ? 'page' : undefined}>{item.label}</a>)}</nav>
       <div className="sidebar-footer"><ThemeSwitcher /><span className="account">{session.data.email}</span><button className="secondary" onClick={() => logout.mutate()}>Cerrar sesión</button></div>
     </aside>
     <main className="content">
-      <header className="page-header"><p className="eyebrow">{roleLabels[session.data.role ?? ''] ?? 'Tu Cuota'}</p><h1>{view?.label ?? 'Tu Cuota'}</h1></header>
+      <header className="page-header"><p className="eyebrow">{roleLabels[session.data.role ?? ''] ?? 'Tu Cuota'}{currentDiscipline.data ? ` · ${currentDiscipline.data.name}` : ''}</p><h1>{view?.label ?? 'Tu Cuota'}</h1></header>
       <InternalNotifications />
       {isTenant && at('tablero') && <Tabs label="Tablero financiero" items={[
         { id: 'mes', label: 'Mes actual', content: <FinancialDashboard isDelegate={isDelegate} mode="current" /> },
         { id: 'historico', label: 'Histórico', content: <FinancialDashboard isDelegate={isDelegate} mode="history" /> },
       ]} />}
       {isTenant && at('padron') && <Tabs label="Padrón deportivo" items={[
-        { id: 'jugadores', label: 'Jugadores', content: <PlayerRoster canWrite={isDisciplineAdministrator} /> },
+        { id: 'jugadores', label: 'Jugadores', content: <PlayerRoster key="activos" canWrite={isDisciplineAdministrator} /> },
+        { id: 'inactivos', label: 'Jugadores inactivos', content: <PlayerRoster key="inactivos" canWrite={isDisciplineAdministrator} view="inactive" /> },
         { id: 'categorias', label: 'Categorías', content: isDisciplineAdministrator && <SportsRegistry part="categorias" canWrite /> },
         { id: 'importacion', label: 'Importación Excel', content: <SportsRegistry part="importacion" canWrite={isDisciplineAdministrator} /> },
       ]} />}
@@ -1187,14 +1222,14 @@ function App() {
         { id: 'delegados', label: 'Delegados', content: <><section aria-labelledby="tenant-create-title"><h2 id="tenant-create-title">Agregar delegado</h2><form onSubmit={submit(() => addTenantDelegate.mutate())}>
           <label>Correo<input type="email" required value={newDelegateEmail} onChange={event => setNewDelegateEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={newDelegatePassword} onChange={event => setNewDelegatePassword(event.target.value)} /></label><button disabled={addTenantDelegate.isPending}>Agregar delegado</button>
         </form>{addTenantDelegate.isError && <p role="alert">No fue posible agregar el delegado.</p>}</section>
-        <section aria-labelledby="tenant-title"><h2 id="tenant-title">Delegados de {session.data.clubSlug}</h2><label>Motivo para la baja<input required minLength={3} maxLength={500} value={deactivationReason} onChange={event => setDeactivationReason(event.target.value)} /></label><ul>{delegates.data?.map(delegate => <li key={delegate.id}><div><strong>{delegate.email}</strong><span className="row-title"><Badge tone={delegate.isActive ? 'success' : 'neutral'}>{delegate.isActive ? 'Activo' : 'Inactivo'}</Badge></span></div>{delegate.isActive && <button className="danger" disabled={deactivateDelegate.isPending || deactivationReason.length < 3} onClick={() => deactivateDelegate.mutate(delegate.id)}>Desactivar</button>}</li>)}</ul>{deactivateDelegate.isError && <p role="alert">No se puede desactivar al último delegado activo.</p>}{delegates.isError && <p role="alert">No fue posible consultar los delegados del club.</p>}</section></> },
+        <section aria-labelledby="tenant-title"><h2 id="tenant-title">Delegados de {session.data.clubSlug}</h2><label>Motivo para la baja<input required minLength={3} maxLength={500} value={deactivationReason} onChange={event => setDeactivationReason(event.target.value)} /></label><ul>{delegates.data?.map(delegate => <li key={delegate.id}><div><strong>{delegate.email}</strong><span className="row-title"><Badge tone={delegate.isActive ? 'success' : 'neutral'}>{delegate.isActive ? 'Activo' : 'Inactivo'}</Badge></span></div>{delegate.isActive && <button className="danger" disabled={deactivateDelegate.isPending || deactivationReason.length < 3} onClick={async () => { if (await confirmAction({ title: `¿Desactivar a ${delegate.email}?`, message: 'La cuenta no podrá ingresar al club.', confirmLabel: 'Desactivar' })) deactivateDelegate.mutate(delegate.id); }}>Desactivar</button>}</li>)}</ul>{deactivateDelegate.isError && <p role="alert">No se puede desactivar al último delegado activo.</p>}{delegates.isError && <p role="alert">No fue posible consultar los delegados del club.</p>}</section></> },
         { id: 'disciplinas', label: 'Disciplinas', content: <><section aria-labelledby="disciplines-title"><h2 id="disciplines-title">Disciplinas</h2><form onSubmit={submit(() => addDiscipline.mutate())} className="club-form"><label>Nombre<input required minLength={2} maxLength={200} value={disciplineName} onChange={event => setDisciplineName(event.target.value)} /></label><button disabled={addDiscipline.isPending}>Crear disciplina</button></form><ul>{disciplines.data?.map(discipline => <li key={discipline.id}><strong>{discipline.name}</strong><span className="row-title"><Badge tone={discipline.isActive ? 'success' : 'neutral'}>{discipline.isActive ? 'Activa' : 'Inactiva'}</Badge></span></li>)}</ul>{addDiscipline.isError && <p role="alert">No fue posible crear la disciplina.</p>}{disciplines.isError && <p role="alert">No fue posible consultar las disciplinas.</p>}</section></> },
         { id: 'identidad', label: 'Identidad visual', content: <><section aria-labelledby="identity-title"><h2 id="identity-title">Identidad visual</h2><form onSubmit={submit(() => updateIdentity.mutate())}><label>Nombre visible<input required minLength={2} maxLength={200} value={displayName} onChange={event => setDisplayName(event.target.value)} /></label><label>URL HTTPS del logotipo<input type="url" value={logoUrl} onChange={event => setLogoUrl(event.target.value)} /></label><label>Color principal<input type="color" value={primaryColor} onChange={event => setPrimaryColor(event.target.value.toUpperCase())} /></label><label>Color secundario<input type="color" value={secondaryColor} onChange={event => setSecondaryColor(event.target.value.toUpperCase())} /></label><label>URL HTTPS de portada<input type="url" value={coverImageUrl} onChange={event => setCoverImageUrl(event.target.value)} /></label><button disabled={updateIdentity.isPending}>Guardar identidad</button></form>{updateIdentity.isSuccess && <p role="status">Identidad actualizada.</p>}{updateIdentity.isError && <p role="alert">No fue posible actualizar la identidad.</p>}</section></> },
       ]} />}
       {isDisciplineAdministrator && at('disciplina') && <>
-        <section aria-labelledby="discipline-scope-title"><h2 id="discipline-scope-title">Ámbito de disciplina</h2>{currentDiscipline.data && <p><strong>{currentDiscipline.data.name}</strong> · /{currentDiscipline.data.slug}</p>}<h3>Agregar administrador</h3><form onSubmit={submit(() => addDisciplineAdministrator.mutate())}><label>Correo<input type="email" required value={disciplineAdminEmail} onChange={event => setDisciplineAdminEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={disciplineAdminPassword} onChange={event => setDisciplineAdminPassword(event.target.value)} /></label><button disabled={addDisciplineAdministrator.isPending}>Agregar administrador</button></form><h3>Administradores</h3><label>Motivo para la baja<input minLength={3} maxLength={500} value={disciplineAdminReason} onChange={event => setDisciplineAdminReason(event.target.value)} /></label><ul>{disciplineAdministrators.data?.map(item => <li key={item.id}><div><strong>{item.email}</strong><span className="row-title"><Badge tone={item.isActive ? 'success' : 'neutral'}>{item.isActive ? 'Activo' : 'Inactivo'}</Badge></span></div>{item.isActive && <button className="danger" disabled={deactivateDisciplineAdministrator.isPending || disciplineAdminReason.length < 3} onClick={() => deactivateDisciplineAdministrator.mutate(item.id)}>Desactivar</button>}</li>)}</ul>{deactivateDisciplineAdministrator.isError && <p role="alert">No se puede desactivar al último administrador activo.</p>}{addDisciplineAdministrator.isError && <p role="alert">No fue posible agregar el administrador.</p>}{(currentDiscipline.isError || disciplineAdministrators.isError) && <p role="alert">No fue posible consultar el ámbito asignado.</p>}</section></>}
+        <section aria-labelledby="discipline-scope-title"><h2 id="discipline-scope-title">Ámbito de disciplina</h2>{currentDiscipline.data && <p><strong>{currentDiscipline.data.name}</strong> · /{currentDiscipline.data.slug}</p>}<h3>Agregar administrador</h3><form onSubmit={submit(() => addDisciplineAdministrator.mutate())}><label>Correo<input type="email" required value={disciplineAdminEmail} onChange={event => setDisciplineAdminEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={disciplineAdminPassword} onChange={event => setDisciplineAdminPassword(event.target.value)} /></label><button disabled={addDisciplineAdministrator.isPending}>Agregar administrador</button></form><h3>Administradores</h3><label>Motivo para la baja<input minLength={3} maxLength={500} value={disciplineAdminReason} onChange={event => setDisciplineAdminReason(event.target.value)} /></label><ul>{disciplineAdministrators.data?.map(item => <li key={item.id}><div><strong>{item.email}</strong><span className="row-title"><Badge tone={item.isActive ? 'success' : 'neutral'}>{item.isActive ? 'Activo' : 'Inactivo'}</Badge></span></div>{item.isActive && <button className="danger" disabled={deactivateDisciplineAdministrator.isPending || disciplineAdminReason.length < 3} onClick={async () => { if (await confirmAction({ title: `¿Desactivar a ${item.email}?`, message: 'La cuenta no podrá ingresar a la disciplina.', confirmLabel: 'Desactivar' })) deactivateDisciplineAdministrator.mutate(item.id); }}>Desactivar</button>}</li>)}</ul>{deactivateDisciplineAdministrator.isError && <p role="alert">No se puede desactivar al último administrador activo.</p>}{addDisciplineAdministrator.isError && <p role="alert">No fue posible agregar el administrador.</p>}{(currentDiscipline.isError || disciplineAdministrators.isError) && <p role="alert">No fue posible consultar el ámbito asignado.</p>}</section></>}
       <p className="scope">Sin datos reales, Producción ni operaciones financieras.</p>
     </main>
   </div>;
 }
-createRoot(document.getElementById('root')!).render(<StrictMode><QueryClientProvider client={queryClient}>{location.pathname.startsWith('/portal') ? <GuardianPortal /> : location.pathname.startsWith('/simulador-pago/autorizar') ? <GatewayAuthorizationSimulator /> : location.pathname.startsWith('/simulador-pago/') ? <GatewaySimulator /> : <App />}</QueryClientProvider></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode><ConfirmHost /><QueryClientProvider client={queryClient}>{location.pathname.startsWith('/portal') ? <GuardianPortal /> : location.pathname.startsWith('/simulador-pago/autorizar') ? <GatewayAuthorizationSimulator /> : location.pathname.startsWith('/simulador-pago/') ? <GatewaySimulator /> : <App />}</QueryClientProvider></StrictMode>);

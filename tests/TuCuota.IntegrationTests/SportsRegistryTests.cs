@@ -367,8 +367,67 @@ public sealed class SportsRegistryTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("SPEC", "SPEC-002;SPEC-003;SPEC-016")]
+    [Trait("AC", "AC-002-16;AC-003-19;AC-016-17")]
+    public async Task ReactivationGeneratesCurrentFeeAndDeletionRequiresNoFees()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 2, 15, 0, 0, TimeSpan.Zero));
+        await using var factory = CreateFactory(clock); using var super = Client(factory); await LoginAsync(super, "admin@example.test", Password, null);
+        var club = await CreateClubAsync(super, "Club Bajas", "club-bajas"); await CreateDelegateAsync(super, club.Id, "delegate-bajas@example.test");
+        using var clubDelegate = Client(factory); await LoginAsync(clubDelegate, "delegate-bajas@example.test", Password, "club-bajas");
+        var discipline = await CreateDisciplineAsync(clubDelegate, "Vóley", "voley");
+        await CreateFirstAdminAsync(super, club.Id, discipline.Id, "voley-bajas@example.test");
+        using var admin = Client(factory); await LoginAsync(admin, "voley-bajas@example.test", Password, "club-bajas");
+        var category = await CreateCategoryAsync(admin, "Mayores");
+        Assert.Equal(HttpStatusCode.OK, (await PutAsync(admin, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PutAsync(admin, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(10000m))).StatusCode);
+        var enrollment = await CreateEnrollmentAsync(admin, new CreatePlayerEnrollmentRequest("51222333", "Ana", "Baja", category.Id, Email: "ana.baja@example.test"));
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(admin, $"/api/sports/enrollments/{enrollment.EnrollmentId}/status", new UpdateEnrollmentStatusRequest(false))).StatusCode);
+
+        // La generación de diciembre corre con la inscripción inactiva: no hay cuota.
+        var scopes = factory.Services.GetRequiredService<IServiceScopeFactory>();
+        await Coordinator(scopes, new DateTimeOffset(2026, 12, 3, 6, 0, 0, TimeSpan.Zero)).ScanAsync(ct);
+        Assert.Empty((await admin.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", ct))!);
+
+        // AC-003-19: al reactivarla en diciembre se genera la cuota de diciembre, una sola vez.
+        clock.UtcNow = new DateTimeOffset(2026, 12, 5, 15, 0, 0, TimeSpan.Zero);
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(admin, $"/api/sports/enrollments/{enrollment.EnrollmentId}/status", new UpdateEnrollmentStatusRequest(true))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(admin, $"/api/sports/enrollments/{enrollment.EnrollmentId}/status", new UpdateEnrollmentStatusRequest(false))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PutAsync(admin, $"/api/sports/enrollments/{enrollment.EnrollmentId}/status", new UpdateEnrollmentStatusRequest(true))).StatusCode);
+        var fee = Assert.Single((await admin.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", ct))!);
+        Assert.Equal(new DateOnly(2026, 12, 1), fee.Period); Assert.Equal(10000m, fee.Amount); Assert.Equal(enrollment.EnrollmentId, fee.EnrollmentId);
+
+        // AC-016-17: editar el nombre conserva el vínculo; cambiar el correo lo reemplaza.
+        var own = Assert.Single((await admin.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!);
+        var renamed = (await (await PutAsync(admin, $"/api/sports/guardian-links/{own.Id}", new UpdateGuardianLinkRequest("Ana B.", "ana.baja@example.test"))).Content.ReadFromJsonAsync<GuardianLinkResponse>(ct))!;
+        Assert.Equal(own.Id, renamed.Id); Assert.Equal("Ana B.", renamed.GuardianFullName);
+        var replaced = (await (await PutAsync(admin, $"/api/sports/guardian-links/{own.Id}", new UpdateGuardianLinkRequest("Mamá de Ana", "mama.ana@example.test"))).Content.ReadFromJsonAsync<GuardianLinkResponse>(ct))!;
+        Assert.NotEqual(own.Id, replaced.Id); Assert.Equal("mama.ana@example.test", replaced.GuardianEmail);
+        var links = (await admin.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!;
+        Assert.Single(links, x => x.RevokedAt is null); Assert.Single(links, x => x.RevokedAt is not null);
+
+        // AC-002-16: con cuotas no se elimina (se ofrece inactivar); sin cuotas sí, y volver a inscribirlo lo recupera.
+        async Task<HttpStatusCode> DeleteAsync(Guid enrollmentId)
+        {
+            using var delete = new HttpRequestMessage(HttpMethod.Delete, $"/api/sports/enrollments/{enrollmentId}");
+            var token = await TokenAsync(admin); delete.Headers.Add(token.HeaderName, token.Token);
+            return (await admin.SendAsync(delete, ct)).StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.Conflict, await DeleteAsync(enrollment.EnrollmentId));
+        var fresh = await CreateEnrollmentAsync(admin, new CreatePlayerEnrollmentRequest("51444555", "Beto", "Nuevo", category.Id, Email: "beto.nuevo@example.test"));
+        Assert.Equal(HttpStatusCode.NoContent, await DeleteAsync(fresh.EnrollmentId));
+        Assert.DoesNotContain((await admin.GetFromJsonAsync<List<PlayerEnrollmentResponse>>("/api/sports/enrollments", ct))!, x => x.EnrollmentId == fresh.EnrollmentId);
+        Assert.DoesNotContain((await admin.GetFromJsonAsync<List<GuardianLinkResponse>>("/api/sports/guardian-links", ct))!, x => x.EnrollmentId == fresh.EnrollmentId);
+        Assert.Equal(HttpStatusCode.NotFound, (await PutAsync(admin, $"/api/sports/enrollments/{fresh.EnrollmentId}/status", new UpdateEnrollmentStatusRequest(true))).StatusCode);
+        Assert.Single((await admin.GetFromJsonAsync<List<FeeResponse>>("/api/billing/fees", ct))!);
+        var restored = await CreateEnrollmentAsync(admin, new CreatePlayerEnrollmentRequest("51444555", "Beto", "Nuevo", category.Id, Email: "beto.nuevo@example.test"));
+        Assert.Equal(fresh.EnrollmentId, restored.EnrollmentId);
+    }
+
+    [Fact]
     [Trait("SPEC", "SPEC-002;SPEC-016")]
-    [Trait("AC", "AC-002-14;AC-002-15;AC-016-17")]
+    [Trait("AC", "AC-002-14;AC-002-15")]
     public async Task EnrollmentCreatesGuardiansAtomicallyAndRequiresPlayerEmailWithoutThem()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -396,10 +455,8 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         var own = Assert.Single(links, x => x.EnrollmentId == ownContact.EnrollmentId);
         Assert.Equal("jugadora@example.test", own.GuardianEmail); Assert.Equal("Jugadora Mayor", own.GuardianFullName);
 
-        // AC-016-17: no se revoca el último vínculo vigente; con otro responsable sí.
-        Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(admin, $"/api/sports/guardian-links/{own.Id}/revoke", new RevokeGuardianLinkRequest("sin contacto"))).StatusCode);
-        var first = links.First(x => x.EnrollmentId == withGuardians.EnrollmentId);
-        Assert.Equal(HttpStatusCode.OK, (await PostAsync(admin, $"/api/sports/guardian-links/{first.Id}/revoke", new RevokeGuardianLinkRequest("cambio de tutor"))).StatusCode);
+        // CON-027: se puede eliminar (revocar) incluso el último vínculo; queda el registro.
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(admin, $"/api/sports/guardian-links/{own.Id}/revoke", new RevokeGuardianLinkRequest("Eliminado por el administrador"))).StatusCode);
     }
 
     [Fact]

@@ -102,6 +102,49 @@ public sealed class FeeGenerationService(BillingDbContext db)
         return run;
     }
 
+    /// <summary>
+    /// CON-027: al reactivar una inscripción en un mes cuya generación ya corrió, se le genera la cuota de ese mes (una sola vez).
+    /// Si la generación del mes todavía no corrió no hace nada: la incluirá el proceso automático. Devuelve la cuota creada o null.
+    /// </summary>
+    public async Task<Fee?> GenerateForReactivationAsync(Guid clubId, Guid disciplineId, DateOnly period, BillingEnrollmentSnapshot enrollment,
+        string actorId, string correlationId, CancellationToken cancellationToken)
+    {
+        var normalizedPeriod = new DateOnly(period.Year, period.Month, 1);
+        var run = await db.GenerationRuns.SingleOrDefaultAsync(x => x.ClubId == clubId && x.DisciplineId == disciplineId && x.Period == normalizedPeriod, cancellationToken);
+        if (run is null || (run.Status != FeeGenerationRunStatus.Completed && run.Status != FeeGenerationRunStatus.CompletedWithErrors)) return null;
+        if (await db.Fees.AnyAsync(x => x.ClubId == clubId && x.DisciplineId == disciplineId && x.Period == normalizedPeriod
+            && x.EnrollmentId == enrollment.EnrollmentId, cancellationToken)) return null;
+        var configuration = await db.Configurations.SingleOrDefaultAsync(x => x.ClubId == clubId && x.DisciplineId == disciplineId, cancellationToken);
+        if (configuration is null) return null;
+        var price = await db.CategoryPrices.Where(x => x.ClubId == clubId && x.DisciplineId == disciplineId
+                && x.CategoryId == enrollment.CategoryId && x.EffectiveFrom <= normalizedPeriod)
+            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefaultAsync(cancellationToken);
+        if (price is null) return null;
+        var policyVersion = await db.LateChargePolicies.Where(x => x.ClubId == clubId && x.DisciplineId == disciplineId)
+            .OrderByDescending(x => x.Number).FirstOrDefaultAsync(cancellationToken);
+        var policy = LateChargePolicySnapshot.From(policyVersion);
+        var benefit = await db.Benefits.SingleOrDefaultAsync(x => x.ClubId == clubId && x.DisciplineId == disciplineId && x.EnrollmentId == enrollment.EnrollmentId
+            && x.Status == BenefitStatuses.Active && x.StartPeriod <= normalizedPeriod && (x.EndPeriod == null || x.EndPeriod >= normalizedPeriod), cancellationToken);
+        var rule = benefit?.ScholarshipRuleVersionId is { } ruleId ? await db.ScholarshipRules.SingleAsync(x => x.Id == ruleId, cancellationToken) : null;
+        var (kind, value) = BenefitCalculator.Resolve(benefit, rule);
+        var fee = new Fee { Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId,
+            EnrollmentId = enrollment.EnrollmentId, CategoryId = enrollment.CategoryId, CategoryPriceVersionId = price.Id,
+            GenerationRunId = run.Id, Period = normalizedPeriod,
+            DueDate = BillingCalendar.DateInMonth(period.Year, period.Month, configuration.DueDay),
+            BaseAmount = price.Amount, Amount = BenefitCalculator.Apply(price.Amount, kind, value), Currency = price.Currency,
+            Status = "Pending", CreatedAt = DateTimeOffset.UtcNow, BenefitId = benefit?.Id, BenefitKind = benefit?.Kind, BenefitValue = value,
+            ScholarshipRuleVersionId = rule?.Id, LateChargePolicyVersionId = policyVersion?.Id, LateChargeEnabled = policy.Enabled,
+            LateChargeGraceDays = policy.GraceDays, LateChargeMode = policy.Mode, LateChargeFixedAmount = policy.FixedAmount,
+            LateChargePercentage = policy.Percentage, LateChargeTiers = policyVersion?.Tiers, Version = 1 };
+        db.Fees.Add(fee); run.GeneratedCount++;
+        db.AuditEvents.Add(new BillingAuditEvent { AuditId = Guid.NewGuid(), OccurredAt = DateTimeOffset.UtcNow,
+            ClubId = clubId, DisciplineId = disciplineId, ActorId = actorId, ActorType = "DisciplineAdministrator", Action = "fee.generated-on-reactivation",
+            ResourceType = "Fee", ResourceId = fee.Id.ToString(), Result = "succeeded",
+            NewValues = JsonSerializer.Serialize(new { fee.EnrollmentId, fee.Period, fee.Amount }), CorrelationId = correlationId, SchemaVersion = 1 });
+        await db.SaveChangesAsync(cancellationToken);
+        return fee;
+    }
+
     public async Task<FeeGenerationRun> RecordFailureAsync(Guid clubId, Guid disciplineId, DateOnly period,
         DateTimeOffset scheduledAt, string errorCode, string correlationId, CancellationToken cancellationToken)
     {

@@ -1325,6 +1325,11 @@ export interface UpdateEnrollmentStatusRequest {
   isActive: boolean;
 }
 
+export interface UpdateGuardianLinkRequest {
+  guardianFullName: string;
+  guardianEmail: string;
+}
+
 export interface UpdateLateChargePolicyRequest {
   enabled: boolean;
   graceDays: number;
@@ -1391,6 +1396,12 @@ export async function updatePlayerProfile(profileId: string, body: UpdatePlayerP
 export async function updatePlayerEnrollmentStatus(enrollmentId: string, body: UpdateEnrollmentStatusRequest, baseUrl = '', init?: RequestInit): Promise<void> {
   const response = await fetch(`${baseUrl}/api/sports/enrollments/${enrollmentId}/status`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`UpdatePlayerEnrollmentStatus failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function deletePlayerEnrollment(enrollmentId: string, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/sports/enrollments/${enrollmentId}`, { ...init, method: 'DELETE', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`DeletePlayerEnrollment failed with HTTP ${response.status}.`);
   return;
 }
 
@@ -2215,6 +2226,12 @@ export async function listGuardianLinks(baseUrl = '', init?: RequestInit): Promi
 export async function createGuardianLink(body: CreateGuardianLinkRequest, baseUrl = '', init?: RequestInit): Promise<GuardianLinkResponse> {
   const response = await fetch(`${baseUrl}/api/sports/guardian-links`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`CreateGuardianLink failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GuardianLinkResponse>;
+}
+
+export async function updateGuardianLink(linkId: string, body: UpdateGuardianLinkRequest, baseUrl = '', init?: RequestInit): Promise<GuardianLinkResponse> {
+  const response = await fetch(`${baseUrl}/api/sports/guardian-links/${linkId}`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateGuardianLink failed with HTTP ${response.status}.`);
   return response.json() as Promise<GuardianLinkResponse>;
 }
 
