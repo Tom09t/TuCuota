@@ -34,6 +34,13 @@
 - Estados activo/inactivo de clubes, delegados, disciplinas y administradores con etiqueta.
 - Páginas públicas actuales (portal con código y simuladores de pasarela de Desarrollo): ancho de lectura, selector de tema y la misma tipografía y tokens. El pago simple con DNI reemplazará al portal cuando se cambie la SPEC y el backend.
 
+## Pago de cuotas (página pública)
+
+- Aclaración del responsable (2026-12-04): consultar cuotas por DNI exige el código de un solo uso enviado al correo que el club asoció al jugador, sin usuario ni contraseña. Es el flujo R5.3 vigente (D1–D3); no cambia la SPEC ni el backend. Se descarta mostrar datos con sólo el DNI.
+- `/portal/<club>` se presenta como "Pago de cuotas": pasos DNI → Código → Pago, el club se toma de la URL (sólo se pide si falta), código con `autocomplete="one-time-code"` y opción de pedir otro.
+- Cuotas agrupadas por jugador y disciplina con estado en etiqueta, deuda total destacada, aviso cuando la selección mezcla disciplinas (cada una cobra en su cuenta), resultado del pago con etiqueta y avisos por correo plegables.
+- Mismas llamadas a la API, sesión, CSRF, idempotencia y mensajes de error que antes.
+
 ## Reglas visuales
 
 - Contraste AA (4,5:1) para texto en ambos temas; el acento claro `#2F6B57` lleva texto blanco y el oscuro `#7CC4A6` texto `#0F1412`.
@@ -44,7 +51,6 @@
 
 ## Fuera de alcance del rediseño
 
-- Pago con DNI sin cuenta que reemplaza al portal del responsable con código (R5.3): decisión de producto tomada el 2026-12-03; requiere cambio de SPEC y backend antes de tocar la interfaz. Con sólo el DNI se mostrará nombre e inicial del jugador, disciplina, meses e importes, con límite de consultas por IP.
 - Identidad del club en las páginas públicas.
 
 ## Evidencia local
@@ -54,6 +60,7 @@
 - UI-2: capturas del tablero y de Pagos en ambos temas con datos simulados; la flecha derecha mueve la pestaña activa.
 - UI-3: capturas de Cuotas (cuotas emitidas con paginado, mora) y Padrón (inscripciones) en ambos temas con datos simulados.
 - UI-4: capturas de Clubes (superadministración), Club (delegado), Configuración y portal en ambos temas con datos simulados.
+- Pago de cuotas: capturas de los pasos DNI, código y cuotas (con selección de dos disciplinas) en ambos temas con la API simulada.
 - Cambio de tema: "Oscuro" fija `data-theme="dark"` y persiste al recargar; "Sistema" lo quita y borra la preferencia.
 
 ## Trazabilidad
