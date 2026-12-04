@@ -1174,20 +1174,14 @@ foreach (var (operation, name) in new[] { ("deactivate", "DeactivateClubAdminist
 app.MapGet("/api/public/clubs/{slug}/identity", async (string slug, AccessDbContext db, CancellationToken cancellationToken) =>
 {
     var normalizedSlug = slug.Trim().ToLowerInvariant();
-    var identity = await db.Clubs.AsNoTracking().Where(item => item.Slug == normalizedSlug && item.IsActive)
-        .Select(item => new ClubIdentityResponse(item.Id, item.Slug, item.DisplayName, item.LogoUrl,
-            item.PrimaryColor, item.SecondaryColor, item.CoverImageUrl, item.UpdatedAt))
-        .SingleOrDefaultAsync(cancellationToken);
-    return identity is null ? Results.NotFound() : Results.Ok(identity);
+    var club = await db.Clubs.AsNoTracking().SingleOrDefaultAsync(item => item.Slug == normalizedSlug && item.IsActive, cancellationToken);
+    return club is null ? Results.NotFound() : Results.Ok(await IdentityResponseAsync(db, club, cancellationToken));
 }).AllowAnonymous().WithName("GetPublicClubIdentity").Produces<ClubIdentityResponse>().Produces(404);
 
 tenantApi.MapGet("/identity", async (AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
 {
-    var identity = await db.Clubs.AsNoTracking().Where(item => item.Id == tenant.ClubId)
-        .Select(item => new ClubIdentityResponse(item.Id, item.Slug, item.DisplayName, item.LogoUrl,
-            item.PrimaryColor, item.SecondaryColor, item.CoverImageUrl, item.UpdatedAt))
-        .SingleOrDefaultAsync(cancellationToken);
-    return identity is null ? Results.NotFound() : Results.Ok(identity);
+    var club = await db.Clubs.AsNoTracking().SingleOrDefaultAsync(item => item.Id == tenant.ClubId, cancellationToken);
+    return club is null ? Results.NotFound() : Results.Ok(await IdentityResponseAsync(db, club, cancellationToken));
 }).WithName("GetTenantClubIdentity").Produces<ClubIdentityResponse>().Produces(404);
 
 tenantApi.MapPut("/identity", (UpdateClubIdentityRequest request, HttpContext context, IAntiforgery antiforgery,
@@ -1208,6 +1202,51 @@ var updateGlobalClubIdentity = clubs.MapPut("/{clubId:guid}/identity", async (Gu
 updateGlobalClubIdentity.WithName("UpdateGlobalClubIdentity").Produces<ClubIdentityResponse>()
     .Produces(400).Produces(404).ProducesValidationProblem();
 
+// CON-029 — Subir, quitar y publicar el escudo del club.
+app.MapGet("/api/public/clubs/{slug}/logo", async (string slug, HttpContext context, AccessDbContext db, CancellationToken cancellationToken) =>
+{
+    var normalizedSlug = slug.Trim().ToLowerInvariant();
+    var logo = await (from club in db.Clubs.AsNoTracking()
+                      join item in db.ClubLogos.AsNoTracking() on club.Id equals item.ClubId
+                      where club.Slug == normalizedSlug && club.IsActive
+                      select item).SingleOrDefaultAsync(cancellationToken);
+    if (logo is null) return Results.NotFound();
+    var headers = context.Response.Headers;
+    headers.XContentTypeOptions = "nosniff";
+    headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+    headers.CacheControl = "public, max-age=86400";
+    return Results.File(logo.Content, logo.ContentType, entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue($"\"{logo.Sha256}\""));
+}).AllowAnonymous().WithName("GetPublicClubLogo").Produces(200).Produces(404);
+
+tenantApi.MapPut("/identity/logo", (IFormFile? file, HttpContext context, IAntiforgery antiforgery,
+    AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+    UploadClubLogoAsync(tenant.ClubId, file, "delegate", context, antiforgery, db, cancellationToken))
+    .WithName("UploadTenantClubLogo").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024))
+    .Accepts<IFormFile>("multipart/form-data").Produces<ClubIdentityResponse>().Produces(400).Produces(404);
+tenantApi.MapDelete("/identity/logo", (HttpContext context, IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant,
+    CancellationToken cancellationToken) => RemoveClubLogoAsync(tenant.ClubId, "delegate", context, antiforgery, db, cancellationToken))
+    .WithName("RemoveTenantClubLogo").Produces<ClubIdentityResponse>().Produces(400).Produces(404);
+
+clubs.MapPut("/{clubId:guid}/identity/logo", async (Guid clubId, IFormFile? file, HttpContext context, IAntiforgery antiforgery,
+    AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    if (!await db.Clubs.AnyAsync(item => item.Id == clubId && item.IsActive, cancellationToken)) return Results.NotFound();
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    var result = await UploadClubLogoAsync(clubId, file, "superadministrator", context, antiforgery, db, cancellationToken);
+    if (context.Response.StatusCode < 400) await db.Database.CommitTransactionAsync(cancellationToken);
+    return result;
+}).WithName("UploadGlobalClubLogo").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024))
+    .Accepts<IFormFile>("multipart/form-data").Produces<ClubIdentityResponse>().Produces(400).Produces(404);
+clubs.MapDelete("/{clubId:guid}/identity/logo", async (Guid clubId, HttpContext context, IAntiforgery antiforgery,
+    AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    if (!await db.Clubs.AnyAsync(item => item.Id == clubId && item.IsActive, cancellationToken)) return Results.NotFound();
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    var result = await RemoveClubLogoAsync(clubId, "superadministrator", context, antiforgery, db, cancellationToken);
+    if (context.Response.StatusCode < 400) await db.Database.CommitTransactionAsync(cancellationToken);
+    return result;
+}).WithName("RemoveGlobalClubLogo").Produces<ClubIdentityResponse>().Produces(400).Produces(404);
+
 app.Run();
 
 static async Task<IResult> UpdateClubIdentityAsync(Guid clubId, UpdateClubIdentityRequest request, string actorType,
@@ -1218,22 +1257,71 @@ static async Task<IResult> UpdateClubIdentityAsync(Guid clubId, UpdateClubIdenti
     var displayName = request.DisplayName.Trim();
     var primaryColor = request.PrimaryColor.Trim().ToUpperInvariant();
     var secondaryColor = request.SecondaryColor.Trim().ToUpperInvariant();
-    var logoUrl = NormalizeHttpsUrl(request.LogoUrl);
     var coverImageUrl = NormalizeHttpsUrl(request.CoverImageUrl);
     if (displayName.Length is < 2 or > 200 || !IsHexColor(primaryColor) || !IsHexColor(secondaryColor)
-        || logoUrl.Invalid || coverImageUrl.Invalid)
+        || coverImageUrl.Invalid)
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["identity"] = ["Nombre, colores o URLs inválidos."] });
     var club = await db.Clubs.SingleOrDefaultAsync(item => item.Id == clubId && item.IsActive, cancellationToken);
     if (club is null) return Results.NotFound();
-    var previous = new { club.DisplayName, club.LogoUrl, club.PrimaryColor, club.SecondaryColor, club.CoverImageUrl };
-    club.DisplayName = displayName; club.LogoUrl = logoUrl.Value; club.PrimaryColor = primaryColor;
+    var previous = new { club.DisplayName, club.PrimaryColor, club.SecondaryColor, club.CoverImageUrl };
+    club.DisplayName = displayName; club.PrimaryColor = primaryColor;
     club.SecondaryColor = secondaryColor; club.CoverImageUrl = coverImageUrl.Value; club.UpdatedAt = DateTimeOffset.UtcNow;
     db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
         actorType, context.User.FindFirstValue("session_id"), "club.identity.updated", "Club", club.Id.ToString(),
-        new { club.DisplayName, club.LogoUrl, club.PrimaryColor, club.SecondaryColor, club.CoverImageUrl }, previousValues: previous));
+        new { club.DisplayName, club.PrimaryColor, club.SecondaryColor, club.CoverImageUrl }, previousValues: previous));
     await db.SaveChangesAsync(cancellationToken);
-    return Results.Ok(new ClubIdentityResponse(club.Id, club.Slug, club.DisplayName, club.LogoUrl,
-        club.PrimaryColor, club.SecondaryColor, club.CoverImageUrl, club.UpdatedAt));
+    return Results.Ok(await IdentityResponseAsync(db, club, cancellationToken));
+}
+
+// CON-029 — Escudo subido como archivo. El logotipo publicado es la ruta pública versionada por su huella.
+static async Task<ClubIdentityResponse> IdentityResponseAsync(AccessDbContext db, Club club, CancellationToken cancellationToken)
+{
+    var sha = await db.ClubLogos.AsNoTracking().Where(item => item.ClubId == club.Id).Select(item => item.Sha256).SingleOrDefaultAsync(cancellationToken);
+    var logoUrl = sha is null ? null : $"/api/public/clubs/{club.Slug}/logo?v={sha[..12]}";
+    return new ClubIdentityResponse(club.Id, club.Slug, club.DisplayName, logoUrl, club.PrimaryColor, club.SecondaryColor, club.CoverImageUrl, club.UpdatedAt);
+}
+
+static async Task<IResult> UploadClubLogoAsync(Guid clubId, IFormFile? file, string actorType, HttpContext context,
+    IAntiforgery antiforgery, AccessDbContext db, CancellationToken cancellationToken)
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    if (file is null || file.Length is <= 0 or > ClubLogoValidator.MaximumBytes) return Results.BadRequest(new { code = "invalid_logo_file" });
+    byte[] content; await using (var input = file.OpenReadStream()) { using var memory = new MemoryStream(); await input.CopyToAsync(memory, cancellationToken); content = memory.ToArray(); }
+    var contentType = ClubLogoValidator.Detect(content);
+    if (contentType is null) return Results.BadRequest(new { code = "invalid_logo_file" });
+    var club = await db.Clubs.SingleOrDefaultAsync(item => item.Id == clubId && item.IsActive, cancellationToken);
+    if (club is null) return Results.NotFound();
+    var sha = Convert.ToHexStringLower(SHA256.HashData(content));
+    var actorId = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+    var logo = await db.ClubLogos.SingleOrDefaultAsync(item => item.ClubId == clubId, cancellationToken);
+    var previous = logo is null ? null : new { logo.Sha256, logo.ContentType };
+    if (logo is null) db.ClubLogos.Add(logo = new ClubLogo { ClubId = clubId, ContentType = contentType, Content = content, Sha256 = sha, UploadedAt = DateTimeOffset.UtcNow, UploadedBy = actorId });
+    else { logo.ContentType = contentType; logo.Content = content; logo.Sha256 = sha; logo.UploadedAt = DateTimeOffset.UtcNow; logo.UploadedBy = actorId; }
+    club.UpdatedAt = DateTimeOffset.UtcNow;
+    db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, actorId, actorType, context.User.FindFirstValue("session_id"),
+        "club.identity.logo-uploaded", "Club", club.Id.ToString(), new { Sha256 = sha, ContentType = contentType, Bytes = content.Length }, previousValues: previous));
+    await db.SaveChangesAsync(cancellationToken);
+    return Results.Ok(await IdentityResponseAsync(db, club, cancellationToken));
+}
+
+static async Task<IResult> RemoveClubLogoAsync(Guid clubId, string actorType, HttpContext context,
+    IAntiforgery antiforgery, AccessDbContext db, CancellationToken cancellationToken)
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var club = await db.Clubs.SingleOrDefaultAsync(item => item.Id == clubId && item.IsActive, cancellationToken);
+    if (club is null) return Results.NotFound();
+    var logo = await db.ClubLogos.SingleOrDefaultAsync(item => item.ClubId == clubId, cancellationToken);
+    if (logo is not null)
+    {
+        db.ClubLogos.Remove(logo); club.UpdatedAt = DateTimeOffset.UtcNow;
+        db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!, actorType,
+            context.User.FindFirstValue("session_id"), "club.identity.logo-removed", "Club", club.Id.ToString(), new { Sha256 = (string?)null },
+            previousValues: new { logo.Sha256, logo.ContentType }));
+        await db.SaveChangesAsync(cancellationToken);
+    }
+    return Results.Ok(await IdentityResponseAsync(db, club, cancellationToken));
 }
 
 static async Task<IResult> CreateAdditionalDisciplineAdministratorAsync(Guid disciplineId,

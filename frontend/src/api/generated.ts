@@ -1316,7 +1316,6 @@ export interface UpdateCategoryPriceRequest {
 
 export interface UpdateClubIdentityRequest {
   displayName: string;
-  logoUrl: string | null;
   primaryColor: string;
   secondaryColor: string;
   coverImageUrl: string | null;
@@ -1580,6 +1579,12 @@ export async function getPublicClubIdentity(slug: string, baseUrl = '', init?: R
   const response = await fetch(`${baseUrl}/api/public/clubs/${slug}/identity`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetPublicClubIdentity failed with HTTP ${response.status}.`);
   return response.json() as Promise<ClubIdentityResponse>;
+}
+
+export async function getPublicClubLogo(slug: string, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/public/clubs/${slug}/logo`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetPublicClubLogo failed with HTTP ${response.status}.`);
+  return;
 }
 
 export async function getBillingConfiguration(baseUrl = '', init?: RequestInit): Promise<BillingConfigurationResponse> {
@@ -2428,6 +2433,20 @@ export async function updateGlobalClubIdentity(clubId: string, body: UpdateClubI
   return response.json() as Promise<ClubIdentityResponse>;
 }
 
+export async function uploadGlobalClubLogo(clubId: string, file: File, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/identity/logo`, { ...init, method: 'PUT', body: form, headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UploadGlobalClubLogo failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
+}
+
+export async function removeGlobalClubLogo(clubId: string, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/identity/logo`, { ...init, method: 'DELETE', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RemoveGlobalClubLogo failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
+}
+
 export async function listTenantDelegates(baseUrl = '', init?: RequestInit): Promise<AdministrativeAccountResponse[]> {
   const response = await fetch(`${baseUrl}/api/tenant/delegates`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ListTenantDelegates failed with HTTP ${response.status}.`);
@@ -2485,6 +2504,20 @@ export async function getTenantClubIdentity(baseUrl = '', init?: RequestInit): P
 export async function updateTenantClubIdentity(body: UpdateClubIdentityRequest, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
   const response = await fetch(`${baseUrl}/api/tenant/identity`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`UpdateTenantClubIdentity failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
+}
+
+export async function uploadTenantClubLogo(file: File, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await fetch(`${baseUrl}/api/tenant/identity/logo`, { ...init, method: 'PUT', body: form, headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UploadTenantClubLogo failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
+}
+
+export async function removeTenantClubLogo(baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const response = await fetch(`${baseUrl}/api/tenant/identity/logo`, { ...init, method: 'DELETE', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RemoveTenantClubLogo failed with HTTP ${response.status}.`);
   return response.json() as Promise<ClubIdentityResponse>;
 }
 

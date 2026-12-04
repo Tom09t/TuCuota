@@ -95,6 +95,14 @@
 **Y** todo texto sobre esos colores mantiene contraste de al menos 4,5:1
 **Pero** si el escudo no carga, se muestra sólo el nombre.
 
+### AC-001-11c — Escudo subido (CON-029)
+
+**Dado** un delegado de un club activo
+**Cuando** sube un PNG, JPG o SVG de hasta 512 KB como escudo
+**Entonces** el portal y la identidad pública lo muestran desde TuCuota y el cambio queda auditado
+**Pero** un archivo de otro tipo, mayor a 512 KB o un SVG con scripts o referencias externas se rechaza
+**Y** un administrador de disciplina no puede subirlo ni quitarlo.
+
 ### AC-001-12 — Autorización en backend
 
 **Dado** una solicitud manipulada desde el cliente

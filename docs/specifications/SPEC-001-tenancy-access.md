@@ -26,6 +26,7 @@ Incluye clubes, slugs, personalización institucional, disciplinas, superadminis
 ### Identidad visual
 
 - Cada club puede configurar nombre visible, logotipo, colores y portada, con valores predeterminados cuando falten.
+- El escudo (logotipo) se sube como archivo PNG, JPG o SVG de hasta 512 KB y lo guarda TuCuota; ya no se carga como URL externa. Se valida el tipo por su contenido; un SVG con scripts, eventos, referencias externas u objetos embebidos se rechaza, y la imagen se sirve con políticas que impiden ejecutar código. Reemplazar o quitar el escudo queda auditado (CON-029).
 - El portal público del club (`/portal/{slug}`) muestra su escudo y nombre visible y usa el color principal en botones, enlaces y foco, y el secundario en la franja del encabezado, tanto en modo claro como oscuro. Si un color no alcanza contraste legible (texto 4,5:1) se ajusta su luminosidad automáticamente sin cambiar el tono; si el escudo no carga se muestra sólo el nombre (CON-028).
 - Solo el superadministrador y el delegado general del propio club pueden modificarla.
 - Los cambios se reflejan en portal y panel y conservan actor y fecha.

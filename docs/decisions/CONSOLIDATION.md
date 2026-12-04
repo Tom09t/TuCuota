@@ -113,3 +113,7 @@ En el padrón, la columna de responsables muestra "Activo" (tiene al menos un co
 ## CON-028 — Aprobada el 2026-12-04 (identidad visual en el portal del club)
 
 El portal público del club (`/portal/{slug}`, antes y después de ingresar) aplica la identidad visual configurada: escudo y nombre visible en el encabezado, color principal en botones, enlaces, foco y acentos, y color secundario en la franja del encabezado. Funciona en modo claro y oscuro: cuando un color no alcanza contraste suficiente con el fondo o con su texto (4,5:1), se aclara u oscurece manteniendo el tono, y el texto sobre él elige claro u oscuro según contraste. Si el escudo no carga o no está configurado, se muestra sólo el nombre. El panel administrativo conserva la paleta de TuCuota. Pedido de Tomi.
+
+## CON-029 — Aprobada el 2026-12-04 (escudo subido como archivo)
+
+El escudo del club deja de cargarse como URL externa: el delegado (o la superadministración) sube una imagen PNG, JPG o SVG de hasta 512 KB que TuCuota guarda y publica en `/api/public/clubs/{slug}/logo`. El tipo se valida por el contenido del archivo y no por su nombre. Por seguridad, un SVG que contenga scripts, manejadores de eventos, `javascript:`, entidades, referencias externas u objetos embebidos se rechaza, y toda imagen se entrega con `nosniff` y una política de contenido aislada. Reemplazar o quitar el escudo queda auditado con su huella anterior y nueva. La portada sigue siendo una URL HTTPS opcional. Pedido de Tomi.
