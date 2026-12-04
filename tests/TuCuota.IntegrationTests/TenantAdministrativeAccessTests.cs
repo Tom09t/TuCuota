@@ -97,6 +97,50 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-15")]
+    [Trait("AC", "AC-001-16")]
+    public async Task SuperadministratorManagesEveryAdministratorAndDisciplineSlugsAreGenerated()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory(); using var super = CreateClient(factory);
+        await LoginAsync(super, "admin@example.test", "Integration-only-Password-42!", null);
+        var club = await PostAsync<ClubResponse>(super, "/api/clubs", new CreateClubRequest("Club Gestión", "club-gestion",
+            new CreateFirstDelegateRequest("primero@example.test", Password), [new CreateClubDisciplineRequest("Hockey Césped")]));
+        var hockey = Assert.Single((await super.GetFromJsonAsync<List<DisciplineResponse>>($"/api/clubs/{club.Id}/disciplines", ct))!);
+        Assert.Equal("hockey-cesped", hockey.Slug);
+
+        // Se agregan administradores en cualquier momento, no sólo el primero.
+        var second = await PostAsync<ClubAdministratorResponse>(super, $"/api/clubs/{club.Id}/administrators", new AddClubAdministratorRequest("segundo@example.test", Password));
+        var hockeyAdmin = await PostAsync<ClubAdministratorResponse>(super, $"/api/clubs/{club.Id}/administrators", new AddClubAdministratorRequest("hockey1@example.test", Password, hockey.Id));
+        await PostAsync<ClubAdministratorResponse>(super, $"/api/clubs/{club.Id}/administrators", new AddClubAdministratorRequest("hockey2@example.test", Password, hockey.Id));
+        Assert.Equal(("Delegate", "DisciplineAdministrator", "Hockey Césped"), (second.Role, hockeyAdmin.Role, hockeyAdmin.DisciplineName!));
+        var all = (await super.GetFromJsonAsync<List<ClubAdministratorResponse>>("/api/clubs/administrators", ct))!.Where(item => item.ClubId == club.Id).ToList();
+        Assert.Equal(4, all.Count); Assert.Equal(2, all.Count(item => item.Role == "Delegate"));
+
+        // Restablecer contraseña y desactivar cierran sesiones; reactivar devuelve el acceso.
+        using var hockeyClient = CreateClient(factory); await LoginAsync(hockeyClient, "hockey1@example.test", Password, null);
+        Assert.Equal(HttpStatusCode.NoContent, await PostStatusAsync(super, $"/api/clubs/{club.Id}/administrators/{hockeyAdmin.Id}/password",
+            new AdministratorChangeRequest("Olvidó la clave", "Nueva-clave-temporal-99")));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await hockeyClient.GetAsync("/api/discipline/current", ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendLoginAsync(CreateClient(factory), "hockey1@example.test", Password, null));
+        await LoginAsync(CreateClient(factory), "hockey1@example.test", "Nueva-clave-temporal-99", null);
+        Assert.Equal(HttpStatusCode.NoContent, await PostStatusAsync(super, $"/api/clubs/{club.Id}/administrators/{second.Id}/deactivate", new AdministratorChangeRequest("Dejó el club")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendLoginAsync(CreateClient(factory), "segundo@example.test", Password, null));
+        Assert.Equal(HttpStatusCode.NoContent, await PostStatusAsync(super, $"/api/clubs/{club.Id}/administrators/{second.Id}/reactivate", new AdministratorChangeRequest("Volvió")));
+        await LoginAsync(CreateClient(factory), "segundo@example.test", Password, null);
+
+        // El administrador del club crea disciplinas sin escribir el identificador; los repetidos se desambiguan.
+        using var clubAdmin = CreateClient(factory); await LoginAsync(clubAdmin, "primero@example.test", Password, null);
+        var futbol = await PostAsync<DisciplineResponse>(clubAdmin, "/api/tenant/disciplines", new CreateDisciplineRequest("Fútbol"));
+        var futbol2 = await PostAsync<DisciplineResponse>(clubAdmin, "/api/tenant/disciplines", new CreateDisciplineRequest("Fútbol"));
+        Assert.Equal(("futbol", "futbol-2"), (futbol.Slug, futbol2.Slug));
+
+        // Sólo el superadministrador gestiona administradores.
+        Assert.Equal(HttpStatusCode.Forbidden, (await clubAdmin.GetAsync("/api/clubs/administrators", ct)).StatusCode);
+    }
+
+    [Fact]
     [Trait("ADR", "ADR-0009")]
     public async Task FiveFailedPasswordsTemporarilyLockTheTenantAccount()
     {
@@ -387,6 +431,22 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
     {
         var token = await GetTokenAsync(client);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/session") { Content = JsonContent.Create(new LoginRequest(email, password)) };
+        request.Headers.Add(token.HeaderName, token.Token);
+        return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
+    }
+    private static async Task<T> PostAsync<T>(HttpClient client, string path, object body)
+    {
+        var token = await GetTokenAsync(client);
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        request.Headers.Add(token.HeaderName, token.Token);
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<T>(TestContext.Current.CancellationToken))!;
+    }
+    private static async Task<HttpStatusCode> PostStatusAsync(HttpClient client, string path, object body)
+    {
+        var token = await GetTokenAsync(client);
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
         request.Headers.Add(token.HeaderName, token.Token);
         return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
     }

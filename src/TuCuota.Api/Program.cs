@@ -551,7 +551,11 @@ var createClub = clubs.MapPost("/", async (CreateClubRequest request, HttpContex
     {
         if (NormalizeDiscipline(new CreateDisciplineRequest(item.Name, item.Slug)) is not { } normalized)
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["disciplines"] = ["Nombre o slug de disciplina inválido."] });
-        disciplines.Add((normalized.Name, normalized.Slug, item.Administrator));
+        var candidate = normalized.Slug;
+        // Los slugs generados dentro del mismo alta se desambiguan; los explícitos repetidos se rechazan abajo.
+        if (!normalized.Explicit)
+            for (var suffix = 2; disciplines.Any(existing => existing.Slug == candidate); suffix++) candidate = $"{normalized.Slug}-{suffix}";
+        disciplines.Add((normalized.Name, candidate, item.Administrator));
     }
     if (disciplines.Count > 50 || disciplines.Select(item => item.Slug).Distinct().Count() != disciplines.Count)
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["disciplines"] = ["Las disciplinas deben tener slugs distintos (hasta 50)."] });
@@ -831,8 +835,8 @@ var createTenantDiscipline = tenantApi.MapPost("/disciplines", async (CreateDisc
     catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
     var normalized = NormalizeDiscipline(request);
     if (normalized is null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["discipline"] = ["Nombre o slug inválido."] });
-    var (name, slug) = normalized.Value;
-    if (await db.Disciplines.AnyAsync(item => item.Slug == slug, cancellationToken))
+    var (name, requestedSlug, explicitSlug) = normalized.Value;
+    if (await AvailableDisciplineSlugAsync(db, requestedSlug, explicitSlug, cancellationToken) is not { } slug)
         return Results.Conflict(new { code = "duplicate_discipline_slug" });
     var discipline = NewDiscipline(tenant.ClubId, name, slug);
     db.Disciplines.Add(discipline);
@@ -864,8 +868,8 @@ var createGlobalDiscipline = clubs.MapPost("/{clubId:guid}/disciplines", async (
     var normalized = NormalizeDiscipline(request);
     if (normalized is null) return Results.ValidationProblem(new Dictionary<string, string[]> { ["discipline"] = ["Nombre o slug inválido."] });
     await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
-    var (name, slug) = normalized.Value;
-    if (await db.Disciplines.AnyAsync(item => item.Slug == slug, cancellationToken))
+    var (name, requestedSlug, explicitSlug) = normalized.Value;
+    if (await AvailableDisciplineSlugAsync(db, requestedSlug, explicitSlug, cancellationToken) is not { } slug)
         return Results.Conflict(new { code = "duplicate_discipline_slug" });
     var discipline = NewDiscipline(clubId, name, slug);
     db.Disciplines.Add(discipline);
@@ -1059,6 +1063,114 @@ var restoreDisciplineAdministrator = clubs.MapPost(
 restoreDisciplineAdministrator.WithName("RestoreDisciplineAdministrator")
     .Produces(204).Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
 
+// Gestión de administradores desde superadministración (2026-12-04): ver todos los de club y disciplina,
+// agregar en cualquier momento (no sólo el primero), restablecer contraseña, desactivar y reactivar con motivo auditado.
+clubs.MapGet("/administrators", async (AccessDbContext db, IServiceScopeFactory scopes, CancellationToken cancellationToken) =>
+{
+    var clubList = await db.Clubs.AsNoTracking().OrderBy(item => item.Name).ToListAsync(cancellationToken);
+    var result = new List<ClubAdministratorResponse>();
+    foreach (var club in clubList)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var clubDb = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        await TenantDatabaseScope.BeginAsync(clubDb, scope.ServiceProvider.GetRequiredService<TenantContext>(), club.Id, cancellationToken);
+        result.AddRange(await ListClubAdministratorsAsync(clubDb, club, cancellationToken));
+        await clubDb.Database.CommitTransactionAsync(cancellationToken);
+    }
+    return Results.Ok(result);
+}).WithName("ListAllAdministrators").Produces<List<ClubAdministratorResponse>>();
+
+clubs.MapGet("/{clubId:guid}/administrators", async (Guid clubId, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    var club = await db.Clubs.AsNoTracking().SingleOrDefaultAsync(item => item.Id == clubId, cancellationToken);
+    if (club is null) return Results.NotFound();
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    var result = await ListClubAdministratorsAsync(db, club, cancellationToken);
+    await db.Database.CommitTransactionAsync(cancellationToken);
+    return Results.Ok(result);
+}).WithName("ListClubAdministrators").Produces<List<ClubAdministratorResponse>>().Produces(404);
+
+var addClubAdministrator = clubs.MapPost("/{clubId:guid}/administrators", async (Guid clubId, AddClubAdministratorRequest request,
+    HttpContext context, IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var club = await db.Clubs.AsNoTracking().SingleOrDefaultAsync(item => item.Id == clubId && item.IsActive, cancellationToken);
+    if (club is null) return Results.NotFound();
+    var email = request.Email.Trim();
+    if (email.Length is < 3 or > 320 || !email.Contains('@') || request.Password.Length is < 12 or > 200)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["administrator"] = ["Correo o contraseña inválidos."] });
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    string? disciplineName = null;
+    if (request.DisciplineId is Guid disciplineId)
+    {
+        disciplineName = await db.Disciplines.Where(item => item.Id == disciplineId && item.IsActive).Select(item => item.Name).SingleOrDefaultAsync(cancellationToken);
+        if (disciplineName is null) return Results.NotFound();
+    }
+    var normalizedEmail = email.ToUpperInvariant();
+    if (await db.AdministrativeAccounts.AnyAsync(item => item.NormalizedEmail == normalizedEmail, cancellationToken))
+        return Results.Conflict(new { code = "duplicate_email" });
+    var role = request.DisciplineId is null ? "Delegate" : "DisciplineAdministrator";
+    var account = new AdministrativeAccount
+    {
+        Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = request.DisciplineId, Email = email, NormalizedEmail = normalizedEmail,
+        PasswordHash = string.Empty, SecurityStamp = Guid.NewGuid().ToString("N"), Role = role, IsActive = true, CreatedAt = DateTimeOffset.UtcNow,
+    };
+    account.PasswordHash = new PasswordHasher<AdministrativeAccount>().HashPassword(account, request.Password);
+    db.AdministrativeAccounts.Add(account);
+    db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "superadministrator", context.User.FindFirstValue("session_id"), role == "Delegate" ? "delegate.created" : "discipline-administrator.created",
+        "AdministrativeAccount", account.Id.ToString(), new { account.Email, account.Role, account.DisciplineId, account.IsActive }));
+    await db.SaveChangesAsync(cancellationToken); await db.Database.CommitTransactionAsync(cancellationToken);
+    return Results.Created($"/api/clubs/{clubId}/administrators/{account.Id}", new ClubAdministratorResponse(account.Id, club.Id, club.Name,
+        account.DisciplineId, disciplineName, account.Email, account.Role, account.IsActive, account.CreatedAt, null));
+});
+addClubAdministrator.WithName("AddClubAdministrator").Produces<ClubAdministratorResponse>(201).Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
+
+var changeAdministrator = async (Guid clubId, Guid accountId, string operation, AdministratorChangeRequest request, HttpContext context,
+    IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+{
+    try { await antiforgery.ValidateRequestAsync(context); }
+    catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    var reason = request.Reason?.Trim() ?? string.Empty;
+    if (reason.Length is < 3 or > 500)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["El motivo es obligatorio (3 a 500 caracteres)."] });
+    if (operation == "password" && (request.NewPassword is null || request.NewPassword.Length is < 12 or > 200))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["password"] = ["La contraseña temporal debe tener entre 12 y 200 caracteres."] });
+    if (!await db.Clubs.AnyAsync(item => item.Id == clubId, cancellationToken)) return Results.NotFound();
+    await TenantDatabaseScope.BeginAsync(db, tenant, clubId, cancellationToken);
+    var account = await db.AdministrativeAccounts.SingleOrDefaultAsync(item => item.Id == accountId, cancellationToken);
+    if (account is null) return Results.NotFound();
+    var now = DateTimeOffset.UtcNow;
+    var prefix = account.Role == "Delegate" ? "delegate" : "discipline-administrator";
+    string action;
+    switch (operation)
+    {
+        case "deactivate":
+            if (!account.IsActive) return Results.Conflict(new { code = "administrator_already_inactive" });
+            account.IsActive = false; action = $"{prefix}.deactivated.superadministrator"; break;
+        case "reactivate":
+            if (account.IsActive) return Results.Conflict(new { code = "administrator_already_active" });
+            account.IsActive = true; account.LockoutEnd = null; account.FailedLoginCount = 0; action = $"{prefix}.restored"; break;
+        default:
+            account.PasswordHash = new PasswordHasher<AdministrativeAccount>().HashPassword(account, request.NewPassword!);
+            account.LockoutEnd = null; account.FailedLoginCount = 0; action = $"{prefix}.password-reset.superadministrator"; break;
+    }
+    account.SecurityStamp = Guid.NewGuid().ToString("N");
+    await db.TenantAdministrativeSessions.Where(item => item.AccountId == account.Id && item.RevokedAt == null)
+        .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.RevokedAt, now), cancellationToken);
+    db.FunctionalAuditEvents.Add(CreateAudit(context, clubId, context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
+        "superadministrator", context.User.FindFirstValue("session_id"), action, "AdministrativeAccount", account.Id.ToString(),
+        new { account.Email, account.Role, account.DisciplineId, account.IsActive }, reason: reason));
+    await db.SaveChangesAsync(cancellationToken); await db.Database.CommitTransactionAsync(cancellationToken);
+    return Results.NoContent();
+};
+foreach (var (operation, name) in new[] { ("deactivate", "DeactivateClubAdministrator"), ("reactivate", "ReactivateClubAdministrator"), ("password", "ResetClubAdministratorPassword") })
+    clubs.MapPost($"/{{clubId:guid}}/administrators/{{accountId:guid}}/{operation}", (Guid clubId, Guid accountId, AdministratorChangeRequest request,
+        HttpContext context, IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+        changeAdministrator(clubId, accountId, operation, request, context, antiforgery, db, tenant, cancellationToken))
+        .WithName(name).Produces(204).Produces(400).Produces(404).Produces(409).ProducesValidationProblem();
+
 app.MapGet("/api/public/clubs/{slug}/identity", async (string slug, AccessDbContext db, CancellationToken cancellationToken) =>
 {
     var normalizedSlug = slug.Trim().ToLowerInvariant();
@@ -1209,12 +1321,51 @@ static string HashRecoveryToken(string token) =>
 static bool IsHexColor(string value) => value.Length == 7 && value[0] == '#'
     && value[1..].All(character => char.IsAsciiHexDigit(character));
 
-static (string Name, string Slug)? NormalizeDiscipline(CreateDisciplineRequest request)
+// Slug automático (2026-12-04): si no se indica, se genera desde el nombre; quien administra no necesita conocerlo.
+static (string Name, string Slug, bool Explicit)? NormalizeDiscipline(CreateDisciplineRequest request)
 {
-    var name = request.Name.Trim(); var slug = request.Slug.Trim().ToLowerInvariant();
+    var name = request.Name.Trim();
+    var explicitSlug = !string.IsNullOrWhiteSpace(request.Slug);
+    var slug = explicitSlug ? request.Slug!.Trim().ToLowerInvariant() : Slugify(name);
+    if (!explicitSlug && slug.Length < 2) slug = "disciplina";
     if (name.Length is < 2 or > 200 || slug.Length is < 2 or > 100
         || slug.Any(character => !(char.IsAsciiLetterOrDigit(character) || character == '-'))) return null;
-    return (name, slug);
+    return (name, slug, explicitSlug);
+}
+
+static async Task<List<ClubAdministratorResponse>> ListClubAdministratorsAsync(AccessDbContext db, Club club, CancellationToken cancellationToken)
+{
+    var disciplines = await db.Disciplines.AsNoTracking().ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
+    var now = DateTimeOffset.UtcNow;
+    return (await db.AdministrativeAccounts.AsNoTracking().OrderBy(item => item.Role).ThenBy(item => item.Email).ToListAsync(cancellationToken))
+        .Select(item => new ClubAdministratorResponse(item.Id, club.Id, club.Name, item.DisciplineId,
+            item.DisciplineId is Guid id && disciplines.TryGetValue(id, out var name) ? name : null, item.Email, item.Role, item.IsActive, item.CreatedAt,
+            item.LockoutEnd > now ? item.LockoutEnd : null))
+        .ToList();
+}
+
+static string Slugify(string value)
+{
+    var builder = new StringBuilder();
+    foreach (var character in value.Normalize(NormalizationForm.FormD))
+    {
+        if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(character) == System.Globalization.UnicodeCategory.NonSpacingMark) continue;
+        var lower = char.ToLowerInvariant(character);
+        if (char.IsAsciiLetterOrDigit(lower)) builder.Append(lower);
+        else if (builder.Length > 0 && builder[^1] != '-') builder.Append('-');
+    }
+    var slug = builder.ToString().Trim('-');
+    return slug.Length > 90 ? slug[..90].Trim('-') : slug;
+}
+
+// Un slug generado se desambigua con sufijo (-2, -3…); uno indicado explícitamente y repetido es un conflicto.
+static async Task<string?> AvailableDisciplineSlugAsync(AccessDbContext db, string slug, bool explicitSlug, CancellationToken cancellationToken)
+{
+    var taken = await db.Disciplines.Where(item => item.Slug == slug || item.Slug.StartsWith(slug + "-"))
+        .Select(item => item.Slug).ToListAsync(cancellationToken);
+    if (!taken.Contains(slug)) return slug;
+    if (explicitSlug) return null;
+    for (var suffix = 2; ; suffix++) if (!taken.Contains($"{slug}-{suffix}")) return $"{slug}-{suffix}";
 }
 
 static Discipline NewDiscipline(Guid clubId, string name, string slug)

@@ -33,6 +33,7 @@ Incluye clubes, slugs, personalización institucional, disciplinas, superadminis
 
 - Un club puede incorporar disciplinas dinámicamente sin alterar datos de las existentes.
 - Superadministrador y delegado general pueden crear disciplinas; solo el superadministrador puede desactivarlas o reactivarlas.
+- El identificador (slug) de la disciplina se genera desde el nombre; si ya existe en el club se agrega un sufijo numérico (CON-025).
 - La desactivación es lógica, no afecta otras disciplinas y conserva datos históricos.
 - Una disciplina inactiva no recibe inscripciones ni cuotas nuevas, pero permite pagar deudas preexistentes.
 - La reactivación ordinaria no genera cuotas retroactivas.
@@ -43,6 +44,8 @@ Incluye clubes, slugs, personalización institucional, disciplinas, superadminis
 - El correo es único dentro de cada club y puede repetirse en clubes diferentes sin compartir estado, permisos o notificaciones.
 - Las cuentas se autentican con correo y contraseña, sin indicar el club: el sistema determina club, disciplina y rol (CON-022). Las contraseñas se almacenan con hash seguro.
 - Si la contraseña es válida para más de una cuenta del mismo correo, el usuario elige con cuál ingresar. Las opciones sólo se revelan después de validar la contraseña.
+- El ingreso y la recuperación de contraseña se presentan en pantallas separadas.
+- El superadministrador ve todos los administradores de club y de disciplina, los agrega en cualquier momento y puede restablecer su contraseña temporal, darlos de baja o reactivarlos con motivo auditado; cada cambio revoca las sesiones abiertas de la cuenta (CON-025).
 - La recuperación se solicita con el correo, usa un enlace temporal de un solo uso por cuenta y afecta únicamente a la cuenta correspondiente.
 - Toda operación privada valida sesión, club, disciplina, rol y estado vigente en el backend.
 

@@ -1,6 +1,12 @@
 // Generated from src/TuCuota.Api/openapi/TuCuota.Api.json.
 // Do not edit manually; run npm run generate:client.
 
+export interface AddClubAdministratorRequest {
+  email: string;
+  password: string;
+  disciplineId?: string | null;
+}
+
 export interface AdministrativeAccountResponse {
   id: string;
   clubId: string;
@@ -9,6 +15,11 @@ export interface AdministrativeAccountResponse {
   role: string;
   isActive: boolean;
   createdAt: string;
+}
+
+export interface AdministratorChangeRequest {
+  reason: string;
+  newPassword?: string | null;
 }
 
 export interface AntiforgeryTokenResponse {
@@ -111,6 +122,19 @@ export interface ChangeScholarshipStatusRequest {
   expectedVersion: number;
 }
 
+export interface ClubAdministratorResponse {
+  id: string;
+  clubId: string;
+  clubName: string;
+  disciplineId: string | null;
+  disciplineName: string | null;
+  email: string;
+  role: string;
+  isActive: boolean;
+  createdAt: string;
+  lockedUntil: string | null;
+}
+
 export interface ClubIdentityResponse {
   clubId: string;
   slug: string;
@@ -205,7 +229,7 @@ export interface ContractVersionResponse {
 
 export interface CreateClubDisciplineRequest {
   name: string;
-  slug: string;
+  slug?: string | null;
   administrator?: null | CreateFirstDisciplineAdministratorRequest;
 }
 
@@ -227,7 +251,7 @@ export interface CreateCommercialContractRequest {
 
 export interface CreateDisciplineRequest {
   name: string;
-  slug: string;
+  slug?: string | null;
 }
 
 export interface CreateFirstDelegateRequest {
@@ -2373,6 +2397,42 @@ export async function exceptionallyDeactivateDisciplineAdministrator(clubId: str
 export async function restoreDisciplineAdministrator(clubId: string, disciplineId: string, accountId: string, body: DelegateStatusRequest, baseUrl = '', init?: RequestInit): Promise<void> {
   const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/administrators/${accountId}/restore`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`RestoreDisciplineAdministrator failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function listAllAdministrators(baseUrl = '', init?: RequestInit): Promise<ClubAdministratorResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/administrators`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListAllAdministrators failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubAdministratorResponse[]>;
+}
+
+export async function listClubAdministrators(clubId: string, baseUrl = '', init?: RequestInit): Promise<ClubAdministratorResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/administrators`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListClubAdministrators failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubAdministratorResponse[]>;
+}
+
+export async function addClubAdministrator(clubId: string, body: AddClubAdministratorRequest, baseUrl = '', init?: RequestInit): Promise<ClubAdministratorResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/administrators`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`AddClubAdministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubAdministratorResponse>;
+}
+
+export async function deactivateClubAdministrator(clubId: string, accountId: string, body: AdministratorChangeRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/administrators/${accountId}/deactivate`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`DeactivateClubAdministrator failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function reactivateClubAdministrator(clubId: string, accountId: string, body: AdministratorChangeRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/administrators/${accountId}/reactivate`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ReactivateClubAdministrator failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function resetClubAdministratorPassword(clubId: string, accountId: string, body: AdministratorChangeRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/administrators/${accountId}/password`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ResetClubAdministratorPassword failed with HTTP ${response.status}.`);
   return;
 }
 

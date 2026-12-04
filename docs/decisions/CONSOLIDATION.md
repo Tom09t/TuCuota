@@ -97,3 +97,7 @@ El superadministrador crea el club junto con sus disciplinas, el administrador d
 ## CON-024 — Aprobada el 2026-12-04 (mínimo porcentual y cargo por faltantes)
 
 El mínimo mensual se expresa como porcentaje del total de cuotas pagadas en el mes por cualquier medio; ese porcentaje debe cobrarse por la plataforma (100 pagadas con 80% ⇒ 80 por plataforma, redondeando hacia arriba). El cargo es la cantidad faltante × importe promedio de las cuotas pagadas del mes (sin recargos) × 5%, porcentaje configurable por contrato. Reemplaza las modalidades fija y por faltante de SPEC-005/SPEC-006. CON-017 sigue vigente para qué cuenta como pago por plataforma; los pagos externos suman sólo al total base. Decisiones de Tomi: promedio de cuotas pagadas del mes (opción A).
+
+## CON-025 — Aprobada el 2026-12-04 (gestión de administradores y slugs automáticos)
+
+El superadministrador ve en una sola lista todos los administradores de club y de disciplina de todos los clubes, y puede agregarlos en cualquier momento (no sólo el primero), restablecer su contraseña temporal, darlos de baja y reactivarlos, siempre con motivo auditado; cada cambio revoca las sesiones abiertas de esa cuenta. El identificador (slug) de una disciplina se genera desde su nombre sin que quien administra lo escriba; si se repite, se agrega un sufijo. Ingreso y recuperación de contraseña se muestran en pantallas separadas.
