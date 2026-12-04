@@ -16,7 +16,8 @@ public sealed record CreateClubDisciplineRequest(string Name, string? Slug = nul
 public sealed record ClubResponse(Guid Id, string Name, string Slug, bool IsActive, DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt, DateTimeOffset? InactivatedAt, DateTimeOffset? ReactivatedAt);
 public sealed record ClubStatusRequest(string Reason);
-public sealed record UpdateClubIdentityRequest(string DisplayName, string? LogoUrl, string PrimaryColor,
+/// <summary>El escudo se sube aparte como archivo (CON-029).</summary>
+public sealed record UpdateClubIdentityRequest(string DisplayName, string PrimaryColor,
     string SecondaryColor, string? CoverImageUrl);
 public sealed record ClubIdentityResponse(Guid ClubId, string Slug, string DisplayName, string? LogoUrl,
     string PrimaryColor, string SecondaryColor, string? CoverImageUrl, DateTimeOffset UpdatedAt);

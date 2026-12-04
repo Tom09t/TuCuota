@@ -1,3 +1,4 @@
+using System.Text;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -343,7 +344,7 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         await CreateDelegateAsync(super, club.Id, "visual-delegate@example.test");
         using var tenant = CreateClient(factory); await LoginAsync(tenant, "visual-delegate@example.test", Password, "visual-club");
         var delegated = await UpdateIdentityAsync(tenant, "/api/tenant/identity", new UpdateClubIdentityRequest(
-            "Visual Club Renovado", "https://assets.example.test/logo.png", "#112233", "#AABBCC", "https://assets.example.test/cover.jpg"));
+            "Visual Club Renovado", "#112233", "#AABBCC", "https://assets.example.test/cover.jpg"));
         Assert.Equal("#112233", delegated.PrimaryColor);
         var publicIdentity = await anonymous.GetFromJsonAsync<ClubIdentityResponse>("/api/public/clubs/visual-club/identity", TestContext.Current.CancellationToken);
         Assert.Equal("Visual Club Renovado", publicIdentity!.DisplayName); Assert.Equal(delegated.LogoUrl, publicIdentity.LogoUrl);
@@ -352,15 +353,88 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         await CreateFirstDisciplineAdministratorAsync(super, club.Id, discipline.Id, "visual-admin@example.test");
         using var disciplineAdmin = CreateClient(factory); await LoginAsync(disciplineAdmin, "visual-admin@example.test", Password, "visual-club");
         Assert.Equal(HttpStatusCode.Forbidden, await SendIdentityUpdateAsync(disciplineAdmin, "/api/tenant/identity",
-            new UpdateClubIdentityRequest("Forbidden", null, "#000000", "#FFFFFF", null)));
+            new UpdateClubIdentityRequest("Forbidden", "#000000", "#FFFFFF", null)));
 
         var global = await UpdateIdentityAsync(super, $"/api/clubs/{club.Id}/identity", new UpdateClubIdentityRequest(
-            "Visual Club Global", null, "#445566", "#DDEEFF", null));
+            "Visual Club Global", "#445566", "#DDEEFF", null));
         Assert.Equal("Visual Club Global", global.DisplayName);
         await using var db = CreateDbContext();
         var audit = await db.FunctionalAuditEvents.IgnoreQueryFilters().Where(item => item.ClubId == club.Id
             && item.Action == "club.identity.updated").ToListAsync(TestContext.Current.CancellationToken);
         Assert.Equal(2, audit.Count); Assert.All(audit, item => Assert.NotNull(item.PreviousValues));
+    }
+
+    [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-11c")]
+    public async Task DelegateUploadsValidatedLogoServedSafelyAndDisciplineAdministratorIsRejected()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory(); using var super = CreateClient(factory);
+        await LoginAsync(super, "admin@example.test", "Integration-only-Password-42!", null);
+        var club = await CreateClubAsync(super, "Escudo Club", "escudo-club");
+        await CreateDelegateAsync(super, club.Id, "escudo-delegate@example.test");
+        using var tenant = CreateClient(factory); await LoginAsync(tenant, "escudo-delegate@example.test", Password, "escudo-club");
+        using var anonymous = CreateClient(factory);
+
+        byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52];
+        var (status, uploaded) = await UploadLogoAsync(tenant, "/api/tenant/identity/logo", png, "escudo.png");
+        Assert.Equal(HttpStatusCode.OK, status); Assert.StartsWith("/api/public/clubs/escudo-club/logo?v=", uploaded!.LogoUrl);
+        var publicIdentity = await anonymous.GetFromJsonAsync<ClubIdentityResponse>("/api/public/clubs/escudo-club/identity", ct);
+        Assert.Equal(uploaded.LogoUrl, publicIdentity!.LogoUrl);
+        using (var served = await anonymous.GetAsync(uploaded.LogoUrl, ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, served.StatusCode); Assert.Equal("image/png", served.Content.Headers.ContentType!.MediaType);
+            Assert.Equal(png, await served.Content.ReadAsByteArrayAsync(ct));
+            Assert.Contains("nosniff", served.Headers.GetValues("X-Content-Type-Options"));
+            Assert.Contains("sandbox", string.Join(' ', served.Headers.GetValues("Content-Security-Policy")));
+        }
+
+        var safeSvg = Encoding.UTF8.GetBytes("<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><style>.a{fill:#123}</style><circle class=\"a\" cx=\"5\" cy=\"5\" r=\"4\"/></svg>");
+        var (svgStatus, svgIdentity) = await UploadLogoAsync(tenant, "/api/tenant/identity/logo", safeSvg, "escudo.svg");
+        Assert.Equal(HttpStatusCode.OK, svgStatus); Assert.NotEqual(uploaded.LogoUrl, svgIdentity!.LogoUrl);
+
+        foreach (var unsafeSvg in new[]
+        {
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"https://tracker.example.test/x.png\"/></svg>",
+            "<!DOCTYPE svg [<!ENTITY x \"y\">]><svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><a href=\"javascript:alert(1)\"><text>x</text></a></svg>",
+        })
+            Assert.Equal(HttpStatusCode.BadRequest, (await UploadLogoAsync(tenant, "/api/tenant/identity/logo", Encoding.UTF8.GetBytes(unsafeSvg), "escudo.svg")).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await UploadLogoAsync(tenant, "/api/tenant/identity/logo", Encoding.UTF8.GetBytes("GIF89a"), "escudo.png")).Status);
+        var oversized = new byte[512 * 1024 + 1]; png.CopyTo(oversized, 0);
+        Assert.Equal(HttpStatusCode.BadRequest, (await UploadLogoAsync(tenant, "/api/tenant/identity/logo", oversized, "escudo.png")).Status);
+
+        var discipline = await CreateTenantDisciplineAsync(tenant, "Escudo Sport", "escudo-sport");
+        await CreateFirstDisciplineAdministratorAsync(super, club.Id, discipline.Id, "escudo-admin@example.test");
+        using var disciplineAdmin = CreateClient(factory); await LoginAsync(disciplineAdmin, "escudo-admin@example.test", Password, "escudo-club");
+        Assert.Equal(HttpStatusCode.Forbidden, (await UploadLogoAsync(disciplineAdmin, "/api/tenant/identity/logo", png, "escudo.png")).Status);
+
+        var token = await GetTokenAsync(tenant);
+        using (var remove = new HttpRequestMessage(HttpMethod.Delete, "/api/tenant/identity/logo"))
+        {
+            remove.Headers.Add(token.HeaderName, token.Token);
+            var removed = await tenant.SendAsync(remove, ct); removed.EnsureSuccessStatusCode();
+            Assert.Null((await removed.Content.ReadFromJsonAsync<ClubIdentityResponse>(ct))!.LogoUrl);
+        }
+        Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync("/api/public/clubs/escudo-club/logo", ct)).StatusCode);
+
+        await using var db = CreateDbContext();
+        var actions = await db.FunctionalAuditEvents.IgnoreQueryFilters().Where(item => item.ClubId == club.Id && item.Action.StartsWith("club.identity.logo"))
+            .Select(item => item.Action).ToListAsync(ct);
+        Assert.Equal(2, actions.Count(item => item == "club.identity.logo-uploaded")); Assert.Single(actions, "club.identity.logo-removed");
+    }
+
+    private static async Task<(HttpStatusCode Status, ClubIdentityResponse? Identity)> UploadLogoAsync(HttpClient client, string path, byte[] content, string fileName)
+    {
+        var token = await GetTokenAsync(client);
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(content), "file", fileName } };
+        using var request = new HttpRequestMessage(HttpMethod.Put, path) { Content = form };
+        request.Headers.Add(token.HeaderName, token.Token);
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        return (response.StatusCode, response.IsSuccessStatusCode ? await response.Content.ReadFromJsonAsync<ClubIdentityResponse>(TestContext.Current.CancellationToken) : null);
     }
 
     [Fact]

@@ -17,6 +17,7 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
     public DbSet<FunctionalAuditEvent> FunctionalAuditEvents => Set<FunctionalAuditEvent>();
     public DbSet<Club> Clubs => Set<Club>();
+    public DbSet<ClubLogo> ClubLogos => Set<ClubLogo>();
     public DbSet<Discipline> Disciplines => Set<Discipline>();
     public DbSet<PlatformAdministrator> PlatformAdministrators => Set<PlatformAdministrator>();
     public DbSet<AdministrativeSession> AdministrativeSessions => Set<AdministrativeSession>();
@@ -31,6 +32,16 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema("access");
+        modelBuilder.Entity<ClubLogo>(entity =>
+        {
+            entity.ToTable("club_logos");
+            entity.HasKey(logo => logo.ClubId);
+            entity.Property(logo => logo.ContentType).HasMaxLength(40);
+            entity.Property(logo => logo.Sha256).HasMaxLength(64);
+            entity.Property(logo => logo.UploadedBy).HasMaxLength(200);
+            entity.HasOne<Club>().WithOne().HasForeignKey<ClubLogo>(logo => logo.ClubId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<Club>(entity =>
         {
             entity.ToTable("clubs");

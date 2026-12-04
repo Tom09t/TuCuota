@@ -294,3 +294,9 @@ button.danger-solid { background: var(--danger-fg); border-color: var(--danger-f
 .powered-by .wordmark { font-size: 1rem; }
 .brand-text .wordmark, .brand-text .wordmark span { font-size: 1.6rem; overflow-wrap: normal; }
 .brand-text .wordmark { margin-bottom: .4rem; }
+
+/* CON-029 — Subida del escudo. */
+.logo-uploader { display: flex; gap: 1.25rem; align-items: flex-start; flex-wrap: wrap; margin-bottom: 1.25rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--border); }
+.logo-uploader form { flex: 1 1 18rem; }
+.logo-preview { width: 96px; height: 96px; flex: none; display: grid; place-items: center; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-2, var(--bg)); color: var(--text-muted); font-size: .8rem; text-align: center; }
+.logo-preview img { max-width: 84px; max-height: 84px; object-fit: contain; }
