@@ -586,8 +586,6 @@ var createClub = clubs.MapPost("/", async (CreateClubRequest request, HttpContex
     };
     await TenantDatabaseScope.BeginAsync(db, tenant, club.Id, cancellationToken);
     db.Clubs.Add(club);
-    // R6.8: con el rol restringido el RLS de la auditoría exige el ámbito del club nuevo (antes sólo pasaba como dueño o superusuario).
-    await TenantDatabaseScope.BeginAsync(db, tenant, club.Id, cancellationToken);
     db.FunctionalAuditEvents.Add(new FunctionalAuditEvent
     {
         AuditId = Guid.NewGuid(), OccurredAt = now, ClubId = club.Id,
