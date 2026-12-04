@@ -87,12 +87,58 @@
 **Y** queda auditado
 **Pero** un administrador de disciplina no puede modificarlo.
 
+### AC-001-11b — Identidad en el portal (CON-028)
+
+**Dado** un club activo con escudo y colores configurados
+**Cuando** alguien abre `/portal/{slug}` en modo claro u oscuro
+**Entonces** ve el escudo y el nombre visible, y los botones y la franja del encabezado usan los colores del club
+**Y** todo texto sobre esos colores mantiene contraste de al menos 4,5:1
+**Pero** si el escudo no carga, se muestra sólo el nombre.
+
+### AC-001-11c — Escudo subido (CON-029)
+
+**Dado** un delegado de un club activo
+**Cuando** sube un PNG, JPG o SVG de hasta 512 KB como escudo
+**Entonces** el portal y la identidad pública lo muestran desde TuCuota y el cambio queda auditado
+**Pero** un archivo de otro tipo, mayor a 512 KB o un SVG con scripts o referencias externas se rechaza
+**Y** un administrador de disciplina no puede subirlo ni quitarlo.
+
 ### AC-001-12 — Autorización en backend
 
 **Dado** una solicitud manipulada desde el cliente
 **Cuando** la cuenta no pertenece al club o disciplina solicitados
 **Entonces** el backend rechaza la operación sin exponer información del ámbito ajeno.
 
+### AC-001-13 — Ingreso sin club
+
+**Dado** un correo con cuentas en uno o varios clubes
+**Cuando** ingresa con correo y contraseña, sin indicar el club
+**Entonces** con una sola cuenta válida accede directamente con su club, disciplina y rol
+**Y** con varias cuentas válidas elige con cuál entrar
+**Pero** con una contraseña inválida no se revela en qué clubes existe el correo.
+
+### AC-001-14 — Alta de club con disciplinas
+
+**Dado** un superadministrador
+**Cuando** crea un club con su administrador, sus disciplinas y el administrador de cada disciplina
+**Entonces** todo se crea en una sola operación y cada administrador ingresa con su ámbito
+**Y** si algún dato es inválido o un correo se repite dentro del club, no se crea nada.
+
+### AC-001-15 — Gestión de administradores
+
+**Dado** un superadministrador
+**Cuando** consulta los administradores
+**Entonces** ve los de club y de disciplina de todos los clubes, con club, disciplina y estado
+**Y** puede agregar más en cualquier momento, restablecer su contraseña, darlos de baja o reactivarlos con motivo auditado
+**Pero** un administrador de club no accede a esa gestión global.
+
+### AC-001-16 — Slug automático de disciplina
+
+**Dado** un administrador del club
+**Cuando** crea una disciplina indicando sólo su nombre
+**Entonces** el sistema genera el identificador
+**Y** si ya existe uno igual en el club, agrega un sufijo numérico.
+
 ## Trazabilidad
 
-Cada escenario deriva de `SPEC-001`, DEC-001–012, DEC-019–026, RN-0001–0070, RN-0102–0153 y CON-004–014.
+Cada escenario deriva de `SPEC-001`, DEC-001–012, DEC-019–026, RN-0001–0070, RN-0102–0153 y CON-004–014; AC-001-13 y AC-001-14 derivan de CON-022 y CON-023; AC-001-15 y AC-001-16, de CON-025.

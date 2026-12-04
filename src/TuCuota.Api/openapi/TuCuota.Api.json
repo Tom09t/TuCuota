@@ -141,6 +141,39 @@
         }
       }
     },
+    "/api/sports/enrollments/{enrollmentId}": {
+      "delete": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "DeletePlayerEnrollment",
+        "parameters": [
+          {
+            "name": "enrollmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
     "/api/sports/enrollments/{enrollmentId}/category": {
       "put": {
         "tags": [
@@ -195,217 +228,6 @@
         "responses": {
           "200": {
             "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/sports/occasional-participations": {
-      "get": {
-        "tags": [
-          "TuCuota.Api"
-        ],
-        "operationId": "ListOccasionalParticipations",
-        "parameters": [
-          {
-            "name": "enrollmentId",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OccasionalParticipationResponse"
-                  }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Forbidden"
-          }
-        }
-      }
-    },
-    "/api/sports/enrollments/{enrollmentId}/occasional-participations": {
-      "post": {
-        "tags": [
-          "TuCuota.Api"
-        ],
-        "operationId": "CreateOccasionalParticipation",
-        "parameters": [
-          {
-            "name": "enrollmentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateOccasionalParticipationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OccasionalParticipationResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request"
-          },
-          "403": {
-            "description": "Forbidden"
-          },
-          "404": {
-            "description": "Not Found"
-          },
-          "409": {
-            "description": "Conflict"
-          }
-        }
-      }
-    },
-    "/api/clubs/{clubId}/disciplines/{disciplineId}/sports/occasional-participations": {
-      "get": {
-        "tags": [
-          "TuCuota.Api"
-        ],
-        "operationId": "ListOccasionalParticipationsAsSuperadministrator",
-        "parameters": [
-          {
-            "name": "clubId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "disciplineId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "enrollmentId",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OccasionalParticipationResponse"
-                  }
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found"
-          }
-        }
-      }
-    },
-    "/api/clubs/{clubId}/disciplines/{disciplineId}/sports/enrollments/{enrollmentId}/occasional-participations": {
-      "post": {
-        "tags": [
-          "TuCuota.Api"
-        ],
-        "operationId": "CreateOccasionalParticipationAsSuperadministrator",
-        "parameters": [
-          {
-            "name": "clubId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "disciplineId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "enrollmentId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateOccasionalParticipationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OccasionalParticipationResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request"
-          },
-          "404": {
-            "description": "Not Found"
-          },
-          "409": {
-            "description": "Conflict"
           }
         }
       }
@@ -1404,6 +1226,32 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/public/clubs/{slug}/logo": {
+      "get": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "GetPublicClubLogo",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
           },
           "404": {
             "description": "Not Found"
@@ -6308,6 +6156,59 @@
         }
       }
     },
+    "/api/sports/guardian-links/{linkId}": {
+      "put": {
+        "tags": [
+          "GuardianLinkEndpoints"
+        ],
+        "operationId": "UpdateGuardianLink",
+        "parameters": [
+          {
+            "name": "linkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGuardianLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardianLinkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
     "/api/sports/guardian-links/{linkId}/revoke": {
       "post": {
         "tags": [
@@ -7444,6 +7345,298 @@
         }
       }
     },
+    "/api/clubs/administrators": {
+      "get": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "ListAllAdministrators",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClubAdministratorResponse"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/clubs/{clubId}/administrators": {
+      "get": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "ListClubAdministrators",
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClubAdministratorResponse"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "AddClubAdministrator",
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddClubAdministratorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubAdministratorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
+    "/api/clubs/{clubId}/administrators/{accountId}/deactivate": {
+      "post": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "DeactivateClubAdministrator",
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdministratorChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
+    "/api/clubs/{clubId}/administrators/{accountId}/reactivate": {
+      "post": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "ReactivateClubAdministrator",
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdministratorChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
+    "/api/clubs/{clubId}/administrators/{accountId}/password": {
+      "post": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "ResetClubAdministratorPassword",
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "accountId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdministratorChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpValidationProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
     "/api/clubs/{clubId}/identity": {
       "put": {
         "tags": [
@@ -7491,6 +7684,93 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/api/clubs/{clubId}/identity/logo": {
+      "put": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "UploadGlobalClubLogo",
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "$ref": "#/components/schemas/IFormFile"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubIdentityResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "RemoveGlobalClubLogo",
+        "parameters": [
+          {
+            "name": "clubId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubIdentityResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
           },
           "404": {
             "description": "Not Found"
@@ -7888,6 +8168,71 @@
         }
       }
     },
+    "/api/tenant/identity/logo": {
+      "put": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "UploadTenantClubLogo",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "$ref": "#/components/schemas/IFormFile"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubIdentityResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "RemoveTenantClubLogo",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubIdentityResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/api/discipline/current": {
       "get": {
         "tags": [
@@ -8040,6 +8385,28 @@
   },
   "components": {
     "schemas": {
+      "AddClubAdministratorRequest": {
+        "required": [
+          "email",
+          "password"
+        ],
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "disciplineId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "AdministrativeAccountResponse": {
         "required": [
           "id",
@@ -8079,6 +8446,23 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "AdministratorChangeRequest": {
+        "required": [
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "newPassword": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -8559,6 +8943,67 @@
           }
         }
       },
+      "ClubAdministratorResponse": {
+        "required": [
+          "id",
+          "clubId",
+          "clubName",
+          "disciplineId",
+          "disciplineName",
+          "email",
+          "role",
+          "isActive",
+          "createdAt",
+          "lockedUntil"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clubId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clubName": {
+            "type": "string"
+          },
+          "disciplineId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "disciplineName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lockedUntil": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "ClubIdentityResponse": {
         "required": [
           "clubId",
@@ -8886,30 +9331,26 @@
       },
       "ContractConditionsDto": {
         "required": [
-          "minimumPayments",
-          "penaltyMode",
-          "penaltyAmount"
+          "minimumPercentage"
         ],
         "type": "object",
         "properties": {
-          "minimumPayments": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "penaltyMode": {
-            "type": "string"
-          },
-          "penaltyAmount": {
+          "minimumPercentage": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
               "number",
               "string"
             ],
             "format": "double"
+          },
+          "penaltyRate": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "default": 5
           }
         }
       },
@@ -8920,9 +9361,8 @@
           "status",
           "startMonth",
           "endDate",
-          "minimumPayments",
-          "penaltyMode",
-          "penaltyAmount",
+          "minimumPercentage",
+          "penaltyRate",
           "copiedFromVersionId",
           "cancellationReason",
           "confirmedBy",
@@ -8959,18 +9399,15 @@
             ],
             "format": "date"
           },
-          "minimumPayments": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "minimumPercentage": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
-              "integer",
+              "number",
               "string"
             ],
-            "format": "int32"
+            "format": "double"
           },
-          "penaltyMode": {
-            "type": "string"
-          },
-          "penaltyAmount": {
+          "penaltyRate": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
               "number",
@@ -9027,6 +9464,33 @@
           }
         }
       },
+      "CreateClubDisciplineRequest": {
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "administrator": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreateFirstDisciplineAdministratorRequest"
+              }
+            ]
+          }
+        }
+      },
       "CreateClubRequest": {
         "required": [
           "name",
@@ -9039,6 +9503,25 @@
           },
           "slug": {
             "type": "string"
+          },
+          "clubAdministrator": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreateFirstDelegateRequest"
+              }
+            ]
+          },
+          "disciplines": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CreateClubDisciplineRequest"
+            }
           }
         }
       },
@@ -9088,8 +9571,7 @@
       },
       "CreateDisciplineRequest": {
         "required": [
-          "name",
-          "slug"
+          "name"
         ],
         "type": "object",
         "properties": {
@@ -9097,7 +9579,10 @@
             "type": "string"
           },
           "slug": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -9151,23 +9636,6 @@
           }
         }
       },
-      "CreateOccasionalParticipationRequest": {
-        "required": [
-          "categoryId",
-          "participationDate"
-        ],
-        "type": "object",
-        "properties": {
-          "categoryId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "participationDate": {
-            "type": "string",
-            "format": "date"
-          }
-        }
-      },
       "CreatePlayerEnrollmentRequest": {
         "required": [
           "dni",
@@ -9214,6 +9682,15 @@
               "null",
               "string"
             ]
+          },
+          "guardians": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/EnrollmentGuardianRequest"
+            }
           }
         }
       },
@@ -9308,6 +9785,15 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "choices": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/LoginChoice"
+            }
           }
         }
       },
@@ -9719,6 +10205,21 @@
               "string"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "EnrollmentGuardianRequest": {
+        "required": [
+          "fullName",
+          "email"
+        ],
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
           }
         }
       },
@@ -11104,6 +11605,40 @@
           }
         }
       },
+      "LoginChoice": {
+        "required": [
+          "clubId",
+          "clubName",
+          "role",
+          "disciplineName",
+          "superadministrator"
+        ],
+        "type": "object",
+        "properties": {
+          "clubId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "clubName": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "disciplineName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "superadministrator": {
+            "type": "boolean"
+          }
+        }
+      },
       "LoginRequest": {
         "required": [
           "email",
@@ -11117,10 +11652,17 @@
           "password": {
             "type": "string"
           },
-          "clubSlug": {
+          "clubId": {
             "type": [
               "null",
               "string"
+            ],
+            "format": "uuid"
+          },
+          "superadministrator": {
+            "type": [
+              "null",
+              "boolean"
             ]
           }
         }
@@ -11132,9 +11674,12 @@
           "contractVersionId",
           "month",
           "countedPayments",
+          "totalPaidFees",
+          "minimumPercentage",
           "minimumPayments",
-          "penaltyMode",
-          "penaltyAmount",
+          "missingPayments",
+          "averageFeeAmount",
+          "penaltyRate",
           "graceExempt",
           "charge",
           "settlementId",
@@ -11166,6 +11711,22 @@
             ],
             "format": "int32"
           },
+          "totalPaidFees": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "minimumPercentage": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
           "minimumPayments": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
@@ -11174,10 +11735,23 @@
             ],
             "format": "int32"
           },
-          "penaltyMode": {
-            "type": "string"
+          "missingPayments": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
           },
-          "penaltyAmount": {
+          "averageFeeAmount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "penaltyRate": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
               "number",
@@ -11254,42 +11828,6 @@
               "string"
             ],
             "format": "double"
-          }
-        }
-      },
-      "OccasionalParticipationResponse": {
-        "required": [
-          "id",
-          "enrollmentId",
-          "categoryId",
-          "categoryName",
-          "participationDate",
-          "createdAt"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "enrollmentId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "categoryId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "categoryName": {
-            "type": "string"
-          },
-          "participationDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
           }
         }
       },
@@ -12256,6 +12794,7 @@
           "maskedEmail",
           "clubId",
           "clubName",
+          "clubSlug",
           "sessionExpiresAt"
         ],
         "type": "object",
@@ -12275,6 +12814,9 @@
             "format": "uuid"
           },
           "clubName": {
+            "type": "string"
+          },
+          "clubSlug": {
             "type": "string"
           },
           "sessionExpiresAt": {
@@ -13148,14 +13690,10 @@
       },
       "RequestPasswordRecoveryRequest": {
         "required": [
-          "clubSlug",
           "email"
         ],
         "type": "object",
         "properties": {
-          "clubSlug": {
-            "type": "string"
-          },
           "email": {
             "type": "string"
           }
@@ -13163,15 +13701,11 @@
       },
       "ResetPasswordRequest": {
         "required": [
-          "clubSlug",
           "token",
           "newPassword"
         ],
         "type": "object",
         "properties": {
-          "clubSlug": {
-            "type": "string"
-          },
           "token": {
             "type": "string"
           },
@@ -14423,7 +14957,6 @@
       "UpdateClubIdentityRequest": {
         "required": [
           "displayName",
-          "logoUrl",
           "primaryColor",
           "secondaryColor",
           "coverImageUrl"
@@ -14432,12 +14965,6 @@
         "properties": {
           "displayName": {
             "type": "string"
-          },
-          "logoUrl": {
-            "type": [
-              "null",
-              "string"
-            ]
           },
           "primaryColor": {
             "type": "string"
@@ -14461,6 +14988,21 @@
         "properties": {
           "isActive": {
             "type": "boolean"
+          }
+        }
+      },
+      "UpdateGuardianLinkRequest": {
+        "required": [
+          "guardianFullName",
+          "guardianEmail"
+        ],
+        "type": "object",
+        "properties": {
+          "guardianFullName": {
+            "type": "string"
+          },
+          "guardianEmail": {
+            "type": "string"
           }
         }
       },

@@ -24,6 +24,7 @@ Definir la autenticación temporal del portal y la relación autorizada entre re
 - No se presume vínculo por apellido, domicilio o contacto coincidente.
 - Crear un vínculo lo activa al confirmarlo el administrador, sin aprobación o prueba de parentesco adicional; esto no reemplaza el OTP.
 - No se permiten vínculos activos duplicados para responsable, jugador y ámbito.
+- Los vínculos se cargan al inscribir al jugador; si no tiene responsable, el propio jugador queda vinculado con su correo como contacto del portal (CON-026).
 
 ## Gestión y permisos
 
@@ -37,6 +38,8 @@ Definir la autenticación temporal del portal y la relación autorizada entre re
 
 - Revocar tiene efecto inmediato: impide nuevas consultas y pagos basados en ese vínculo y se refleja en sesiones activas.
 - No elimina jugador o responsable ni anula pagos, cuotas o comprobantes históricos.
+- En la administración, revocar se presenta como "Eliminar" con advertencia previa. Se puede eliminar el último vínculo; el jugador queda sin contacto para el portal hasta que se agregue otro (CON-027, reemplaza la regla de último vínculo de CON-026).
+- Editar un responsable: cambiar sólo el nombre actualiza la identidad; cambiar el correo revoca el vínculo y crea otro con el nuevo correo (CON-027).
 - Altas, modificaciones y revocaciones conservan responsable, fecha, hora y valores anterior y nuevo.
 - El acceso efectivo siempre requiere simultáneamente vínculo vigente y sesión OTP autenticada.
 
@@ -60,5 +63,5 @@ Estos puntos requieren aprobación funcional y de seguridad.
 
 - DEC-117–DEC-120.
 - RN-1000–RN-1061, con RN-1048 conservada solo como histórica.
-- CON-005 y CON-011.
+- CON-005, CON-011, CON-026 y CON-027.
 - `MATERIAL_REVIEW_06.md`.

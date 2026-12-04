@@ -107,10 +107,17 @@
 **Cuando** falta una sesión OTP válida o un vínculo vigente  
 **Entonces** no puede consultar ni pagar cuotas del jugador.
 
+### AC-016-17 — Eliminar y editar responsables
+
+**Dado** una inscripción con un único vínculo vigente
+**Cuando** el administrador confirma eliminarlo
+**Entonces** el vínculo queda revocado con su registro y el jugador queda sin contacto para el portal
+**Y** al cambiar el correo de un responsable se revoca el vínculo anterior y se crea uno nuevo (CON-027).
+
 ## Pendientes no aceptables todavía
 
 No pueden cerrarse criterios cuantitativos de OTP, sesión y límites ni el procedimiento de primer contacto hasta contar con definiciones aprobadas.
 
 ## Trazabilidad
 
-Cada escenario deriva de `SPEC-016`, DEC-117–DEC-120, RN-1000–RN-1061 y CON-005, bajo la precedencia de CON-011. RN-1048 permanece histórica.
+Cada escenario deriva de `SPEC-016`, DEC-117–DEC-120, RN-1000–RN-1061 y CON-005 (AC-016-17, de CON-027), bajo la precedencia de CON-011. RN-1048 permanece histórica.

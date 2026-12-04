@@ -177,6 +177,38 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
                     b.ToTable("clubs", "access");
                 });
 
+            modelBuilder.Entity("TuCuota.Modules.Access.Clubs.ClubLogo", b =>
+                {
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("UploadedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UploadedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("ClubId");
+
+                    b.ToTable("club_logos", "access");
+                });
+
             modelBuilder.Entity("TuCuota.Modules.Access.Clubs.Discipline", b =>
                 {
                     b.Property<Guid>("Id")
@@ -413,6 +445,26 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_administrative_accounts_role_scope", "(\"Role\" = 'Delegate' AND \"DisciplineId\" IS NULL) OR (\"Role\" = 'DisciplineAdministrator' AND \"DisciplineId\" IS NOT NULL)");
                         });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Access.Identity.AdministrativeLoginEntry", b =>
+                {
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("NormalizedEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.HasKey("AccountId");
+
+                    b.HasIndex("NormalizedEmail");
+
+                    b.ToTable("administrative_login_directory", "access");
                 });
 
             modelBuilder.Entity("TuCuota.Modules.Access.Identity.AdministrativeSession", b =>
@@ -749,6 +801,15 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_outbox_messages_lease", "(\"LeaseOwner\" IS NULL) = (\"LeaseExpiresAt\" IS NULL)");
                         });
+                });
+
+            modelBuilder.Entity("TuCuota.Modules.Access.Clubs.ClubLogo", b =>
+                {
+                    b.HasOne("TuCuota.Modules.Access.Clubs.Club", null)
+                        .WithOne()
+                        .HasForeignKey("TuCuota.Modules.Access.Clubs.ClubLogo", "ClubId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("TuCuota.Modules.Access.Guardians.GuardianOtpChallenge", b =>

@@ -129,6 +129,13 @@
 
 No pueden cerrarse escenarios sobre días inexistentes del mes ni sobre el cálculo monetario de tramos progresivos tras recalcular una cuota hasta que exista definición funcional aprobada.
 
+### AC-003-19 — Inactivación y reactivación
+
+**Dado** una inscripción con la cuota del mes ya generada
+**Cuando** el administrador la inactiva
+**Entonces** la cuota del mes se conserva
+**Y** al reactivarla en un mes cuya generación ya corrió se genera la cuota de ese mes una sola vez (CON-027).
+
 ## Trazabilidad
 
-Cada escenario deriva de `SPEC-003`, DEC-030–045, RN-0172–0277, RN-C001–RN-C005, CON-003, CON-015 y CON-016.
+Cada escenario deriva de `SPEC-003`, DEC-030–045, RN-0172–0277, RN-C001–RN-C005, CON-003, CON-015 y CON-016; AC-003-19, de CON-027.

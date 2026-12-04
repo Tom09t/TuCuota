@@ -7,7 +7,8 @@ namespace TuCuota.Modules.Commercial.Services;
 
 public sealed record CommercialActor(string ActorId, string ActorType, string? SessionId, string CorrelationId);
 
-public sealed record ContractConditions(int MinimumPayments, string PenaltyMode, decimal PenaltyAmount);
+/// <summary>Mínimo como porcentaje del total de cuotas pagadas del mes y tasa sobre la cuota promedio por faltante.</summary>
+public sealed record ContractConditions(decimal MinimumPercentage, decimal PenaltyRate = CommercialDefaults.PenaltyRate);
 
 public enum CommercialOutcome { Succeeded, Invalid, NotFound, Conflict, StaleVersion, NotAllowed }
 
@@ -38,12 +39,12 @@ public sealed class ContractService(CommercialDbContext db)
         var contract = new CommercialContract { Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId, ResponsibleName = responsibleName.Trim(),
             GraceEndMonth = graceEndMonth, CreatedBy = actor.ActorId, CreatedAt = now, UpdatedAt = now, Version = 1 };
         var version = new ContractVersion { Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId, ContractId = contract.Id, Number = 1,
-            Status = ContractVersionStatuses.Confirmed, StartMonth = startMonth, EndDate = endDate, MinimumPayments = conditions.MinimumPayments,
-            PenaltyMode = conditions.PenaltyMode, PenaltyAmount = conditions.PenaltyAmount, ConfirmedBy = actor.ActorId, ConfirmedAt = now,
+            Status = ContractVersionStatuses.Confirmed, StartMonth = startMonth, EndDate = endDate, MinimumPercentage = conditions.MinimumPercentage,
+            PenaltyRate = conditions.PenaltyRate, ConfirmedBy = actor.ActorId, ConfirmedAt = now,
             CreatedBy = actor.ActorId, CreatedAt = now, UpdatedAt = now, Version = 1 };
         db.Contracts.Add(contract); db.Versions.Add(version);
         Record(contract, version.Id, "contract.created", null, new { contract.ResponsibleName, contract.DisciplineId, contract.GraceEndMonth,
-            version.StartMonth, version.EndDate, version.MinimumPayments, version.PenaltyMode, version.PenaltyAmount }, null, actor);
+            version.StartMonth, version.EndDate, version.MinimumPercentage, version.PenaltyRate }, null, actor);
         await db.SaveChangesAsync(ct);
         return CommercialResult.Ok(contract);
     }
@@ -62,11 +63,11 @@ public sealed class ContractService(CommercialDbContext db)
         var version = contract is null ? null : await VersionForMonthAsync(contractId, today, ct);
         if (contract is null || version is null) return new CommercialResult<ContractVersion>(CommercialOutcome.NotFound);
         if (version.Version != expectedVersion) return new CommercialResult<ContractVersion>(CommercialOutcome.StaleVersion, CurrentVersion: version.Version);
-        var previous = new { version.MinimumPayments, version.PenaltyMode, version.PenaltyAmount };
-        version.MinimumPayments = conditions.MinimumPayments; version.PenaltyMode = conditions.PenaltyMode; version.PenaltyAmount = conditions.PenaltyAmount;
+        var previous = new { version.MinimumPercentage, version.PenaltyRate };
+        version.MinimumPercentage = conditions.MinimumPercentage; version.PenaltyRate = conditions.PenaltyRate;
         version.Version++; version.UpdatedAt = DateTimeOffset.UtcNow;
         Record(contract!, version.Id, "contract.conditions-changed", previous,
-            new { version.MinimumPayments, version.PenaltyMode, version.PenaltyAmount, AppliesFromMonth = Month(today) }, null, actor);
+            new { version.MinimumPercentage, version.PenaltyRate, AppliesFromMonth = Month(today) }, null, actor);
         await db.SaveChangesAsync(ct);
         return CommercialResult.Ok(version);
     }
@@ -109,8 +110,8 @@ public sealed class ContractService(CommercialDbContext db)
         if (start <= Month(today)) start = Month(today).AddMonths(1);
         var now = DateTimeOffset.UtcNow;
         var draft = new ContractVersion { Id = Guid.NewGuid(), ClubId = contract.ClubId, DisciplineId = contract.DisciplineId, ContractId = contractId,
-            Number = number, Status = ContractVersionStatuses.Draft, StartMonth = start, EndDate = null, MinimumPayments = current.MinimumPayments,
-            PenaltyMode = current.PenaltyMode, PenaltyAmount = current.PenaltyAmount, CopiedFromVersionId = current.Id,
+            Number = number, Status = ContractVersionStatuses.Draft, StartMonth = start, EndDate = null, MinimumPercentage = current.MinimumPercentage,
+            PenaltyRate = current.PenaltyRate, CopiedFromVersionId = current.Id,
             CreatedBy = actor.ActorId, CreatedAt = now, UpdatedAt = now, Version = 1 };
         db.Versions.Add(draft);
         Record(contract, draft.Id, "contract.renewal-drafted", null, Snapshot(draft), null, actor);
@@ -132,8 +133,8 @@ public sealed class ContractService(CommercialDbContext db)
         if (version.Status == ContractVersionStatuses.Confirmed && await OverlapAsync(version, startMonth, today, ct) is { } overlap)
             return new CommercialResult<ContractVersion>(CommercialOutcome.Conflict, Error: overlap);
         var previous = Snapshot(version);
-        version.StartMonth = startMonth; version.EndDate = endDate; version.MinimumPayments = conditions.MinimumPayments;
-        version.PenaltyMode = conditions.PenaltyMode; version.PenaltyAmount = conditions.PenaltyAmount; version.Version++; version.UpdatedAt = DateTimeOffset.UtcNow;
+        version.StartMonth = startMonth; version.EndDate = endDate; version.MinimumPercentage = conditions.MinimumPercentage;
+        version.PenaltyRate = conditions.PenaltyRate; version.Version++; version.UpdatedAt = DateTimeOffset.UtcNow;
         var contract = await db.Contracts.SingleAsync(x => x.Id == version.ContractId, ct);
         Record(contract, version.Id, "contract.renewal-edited", previous, Snapshot(version), null, actor);
         await db.SaveChangesAsync(ct);
@@ -225,9 +226,10 @@ public sealed class ContractService(CommercialDbContext db)
     }
 
     private static string? Validate(ContractConditions x) =>
-        x.MinimumPayments is < 0 or > 1_000_000 ? "El mínimo mensual debe estar entre 0 y 1.000.000 pagos."
-        : x.PenaltyMode is not (PenaltyModes.FixedMonthly or PenaltyModes.PerMissingPayment) ? "La modalidad debe ser FixedMonthly o PerMissingPayment."
-        : x.PenaltyAmount < 0 || decimal.Round(x.PenaltyAmount, 2, MidpointRounding.AwayFromZero) != x.PenaltyAmount ? "El importe debe ser no negativo y tener como máximo dos decimales."
+        x.MinimumPercentage is < 0 or > 100 || decimal.Round(x.MinimumPercentage, 2) != x.MinimumPercentage
+            ? "El mínimo mensual debe ser un porcentaje entre 0 y 100, con hasta dos decimales."
+        : x.PenaltyRate is < 0 or > 100 || decimal.Round(x.PenaltyRate, 2) != x.PenaltyRate
+            ? "El cargo por faltante debe ser un porcentaje entre 0 y 100, con hasta dos decimales."
         : null;
 
     private static string? ValidatePeriod(DateOnly startMonth, DateOnly? endDate) =>
@@ -237,7 +239,7 @@ public sealed class ContractService(CommercialDbContext db)
     private static string? ValidateName(string name) =>
         string.IsNullOrWhiteSpace(name) || name.Trim().Length is < 2 or > 200 ? "El responsable debe tener entre 2 y 200 caracteres." : null;
 
-    private static object Snapshot(ContractVersion x) => new { x.Number, x.Status, x.StartMonth, x.EndDate, x.MinimumPayments, x.PenaltyMode, x.PenaltyAmount, x.CancellationReason };
+    private static object Snapshot(ContractVersion x) => new { x.Number, x.Status, x.StartMonth, x.EndDate, x.MinimumPercentage, x.PenaltyRate, x.CancellationReason };
 
     private void Record(CommercialContract contract, Guid? versionId, string kind, object? previous, object values, string? reason, CommercialActor actor)
     {

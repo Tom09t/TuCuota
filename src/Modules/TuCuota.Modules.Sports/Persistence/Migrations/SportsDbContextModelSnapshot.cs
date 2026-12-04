@@ -404,6 +404,13 @@ namespace TuCuota.Modules.Sports.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeletedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<Guid>("DisciplineId")
                         .HasColumnType("uuid");
 
@@ -431,41 +438,6 @@ namespace TuCuota.Modules.Sports.Persistence.Migrations
                     b.ToTable("enrollments", "sports", t =>
                         {
                             t.HasCheckConstraint("ck_enrollments_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
-                        });
-                });
-
-            modelBuilder.Entity("TuCuota.Modules.Sports.Registry.OccasionalParticipation", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("CategoryId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("ClubId")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<Guid>("DisciplineId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("EnrollmentId")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateOnly>("ParticipationDate")
-                        .HasColumnType("date");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ClubId", "DisciplineId", "CategoryId");
-
-                    b.HasIndex("ClubId", "DisciplineId", "EnrollmentId", "ParticipationDate");
-
-                    b.ToTable("occasional_participations", "sports", t =>
-                        {
-                            t.HasCheckConstraint("ck_occasional_participations_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid");
                         });
                 });
 
@@ -596,23 +568,6 @@ namespace TuCuota.Modules.Sports.Persistence.Migrations
                     b.HasOne("TuCuota.Modules.Sports.Registry.SportsCategory", null)
                         .WithMany()
                         .HasForeignKey("ClubId", "DisciplineId", "CategoryId")
-                        .HasPrincipalKey("ClubId", "DisciplineId", "Id")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("TuCuota.Modules.Sports.Registry.OccasionalParticipation", b =>
-                {
-                    b.HasOne("TuCuota.Modules.Sports.Registry.SportsCategory", null)
-                        .WithMany()
-                        .HasForeignKey("ClubId", "DisciplineId", "CategoryId")
-                        .HasPrincipalKey("ClubId", "DisciplineId", "Id")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("TuCuota.Modules.Sports.Registry.Enrollment", null)
-                        .WithMany()
-                        .HasForeignKey("ClubId", "DisciplineId", "EnrollmentId")
                         .HasPrincipalKey("ClubId", "DisciplineId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();

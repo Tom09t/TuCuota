@@ -17,6 +17,8 @@ Incluye clubes, slugs, personalización institucional, disciplinas, superadminis
 
 - Cada club tiene identificador y slug únicos, portal propio, configuración y datos aislados.
 - Solo el superadministrador crea, inactiva y reactiva clubes.
+- El alta de un club incluye sus disciplinas, el administrador del club (delegado general) y el administrador de cada disciplina; todo se crea en una sola operación o no se crea nada (CON-023).
+- Inactivar o reactivar un club exige un motivo, que se pide al momento de la acción.
 - La baja es lógica y conserva administradores, jugadores, cuotas, pagos e historial.
 - Un club inactivo no genera cuotas nuevas, pero admite pagos de cuotas preexistentes.
 - La reactivación no genera cuotas por períodos inactivos; registra fecha y retoma la generación prospectiva.
@@ -24,6 +26,8 @@ Incluye clubes, slugs, personalización institucional, disciplinas, superadminis
 ### Identidad visual
 
 - Cada club puede configurar nombre visible, logotipo, colores y portada, con valores predeterminados cuando falten.
+- El escudo (logotipo) se sube como archivo PNG, JPG o SVG de hasta 512 KB y lo guarda TuCuota; ya no se carga como URL externa. Se valida el tipo por su contenido; un SVG con scripts, eventos, referencias externas u objetos embebidos se rechaza, y la imagen se sirve con políticas que impiden ejecutar código. Reemplazar o quitar el escudo queda auditado (CON-029).
+- El portal público del club (`/portal/{slug}`) muestra su escudo y nombre visible y usa el color principal en botones, enlaces y foco, y el secundario en la franja del encabezado, tanto en modo claro como oscuro. Si un color no alcanza contraste legible (texto 4,5:1) se ajusta su luminosidad automáticamente sin cambiar el tono; si el escudo no carga se muestra sólo el nombre (CON-028).
 - Solo el superadministrador y el delegado general del propio club pueden modificarla.
 - Los cambios se reflejan en portal y panel y conservan actor y fecha.
 
@@ -31,6 +35,7 @@ Incluye clubes, slugs, personalización institucional, disciplinas, superadminis
 
 - Un club puede incorporar disciplinas dinámicamente sin alterar datos de las existentes.
 - Superadministrador y delegado general pueden crear disciplinas; solo el superadministrador puede desactivarlas o reactivarlas.
+- El identificador (slug) de la disciplina se genera desde el nombre; si ya existe en el club se agrega un sufijo numérico (CON-025).
 - La desactivación es lógica, no afecta otras disciplinas y conserva datos históricos.
 - Una disciplina inactiva no recibe inscripciones ni cuotas nuevas, pero permite pagar deudas preexistentes.
 - La reactivación ordinaria no genera cuotas retroactivas.
@@ -39,8 +44,11 @@ Incluye clubes, slugs, personalización institucional, disciplinas, superadminis
 
 - Cada cuenta administrativa pertenece a un único club; una persona que administra varios clubes utiliza cuentas independientes.
 - El correo es único dentro de cada club y puede repetirse en clubes diferentes sin compartir estado, permisos o notificaciones.
-- Las cuentas se autentican con correo y contraseña; las contraseñas se almacenan con hash seguro.
-- La recuperación usa un enlace temporal de un solo uso y afecta únicamente a la cuenta correspondiente.
+- Las cuentas se autentican con correo y contraseña, sin indicar el club: el sistema determina club, disciplina y rol (CON-022). Las contraseñas se almacenan con hash seguro.
+- Si la contraseña es válida para más de una cuenta del mismo correo, el usuario elige con cuál ingresar. Las opciones sólo se revelan después de validar la contraseña.
+- El ingreso y la recuperación de contraseña se presentan en pantallas separadas.
+- El superadministrador ve todos los administradores de club y de disciplina, los agrega en cualquier momento y puede restablecer su contraseña temporal, darlos de baja o reactivarlos con motivo auditado; cada cambio revoca las sesiones abiertas de la cuenta (CON-025).
+- La recuperación se solicita con el correo, usa un enlace temporal de un solo uso por cuenta y afecta únicamente a la cuenta correspondiente.
 - Toda operación privada valida sesión, club, disciplina, rol y estado vigente en el backend.
 
 ### Roles efectivos

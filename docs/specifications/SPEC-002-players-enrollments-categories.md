@@ -27,6 +27,9 @@ Incluye alta individual e importación, datos personales, identidad global por D
 - Una operación no puede registrar jugadores en otro club o disciplina.
 - La ausencia de datos opcionales no impide el alta.
 - La categoría se asigna a la inscripción de la disciplina, no a la identidad global.
+- En el alta individual se pueden cargar uno o más responsables (nombre y correo); jugador, inscripción y vínculos se crean en una sola operación (CON-026).
+- Si no se carga ningún responsable, el correo del jugador es obligatorio y el propio jugador queda como contacto del portal (SPEC-016).
+- El padrón se consulta en un cuadro paginado con filtros por nombre o DNI, categoría y estado; el alta se hace desde una pantalla propia que no lista jugadores.
 
 ### Inscripciones
 
@@ -43,13 +46,15 @@ Incluye alta individual e importación, datos personales, identidad global por D
 - Cada inscripción tiene una única categoría activa.
 - Un cambio conserva categoría anterior, nueva, fecha e historial.
 - La nueva categoría produce efectos económicos desde el mes siguiente y no modifica cuotas ya generadas.
-- Una participación ocasional en otra categoría no crea otra inscripción ni una cuota adicional.
+- No existen participaciones ocasionales: el jugador queda en la única categoría de su inscripción hasta un cambio formal (CON-026).
 
 ### Bajas lógicas
 
 - La baja se realiza exclusivamente por inscripción y disciplina.
 - No existe una operación que dé de baja simultáneamente al jugador de todas las disciplinas del club.
 - La baja conserva cuotas, pagos e historial y no afecta otras disciplinas o clubes.
+- Una inscripción puede inactivarse (y reactivarse desde la sección de jugadores inactivos) o eliminarse. Eliminar sólo se permite si nunca tuvo cuotas; si tiene, se rechaza y se ofrece inactivar. La eliminación saca al jugador del padrón y revoca sus responsables, conservando únicamente la auditoría; inscribirlo de nuevo en la disciplina recupera esa inscripción (CON-027).
+- Toda acción destructiva (inactivar, eliminar, quitar responsables, inactivar categorías o administradores) pide confirmación con una advertencia (CON-027).
 
 ## Autorización
 
@@ -69,6 +74,6 @@ Incluye alta individual e importación, datos personales, identidad global por D
 
 - DEC-013–DEC-018, DEC-027–DEC-029.
 - RN-0071–RN-0101, RN-0154–RN-0171.
-- CON-005, CON-013.
+- CON-005, CON-013, CON-026, CON-027.
 - `MATERIAL_REVIEW_03.md`.
 

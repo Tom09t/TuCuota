@@ -1,6 +1,12 @@
 // Generated from src/TuCuota.Api/openapi/TuCuota.Api.json.
 // Do not edit manually; run npm run generate:client.
 
+export interface AddClubAdministratorRequest {
+  email: string;
+  password: string;
+  disciplineId?: string | null;
+}
+
 export interface AdministrativeAccountResponse {
   id: string;
   clubId: string;
@@ -9,6 +15,11 @@ export interface AdministrativeAccountResponse {
   role: string;
   isActive: boolean;
   createdAt: string;
+}
+
+export interface AdministratorChangeRequest {
+  reason: string;
+  newPassword?: string | null;
 }
 
 export interface AntiforgeryTokenResponse {
@@ -111,6 +122,19 @@ export interface ChangeScholarshipStatusRequest {
   expectedVersion: number;
 }
 
+export interface ClubAdministratorResponse {
+  id: string;
+  clubId: string;
+  clubName: string;
+  disciplineId: string | null;
+  disciplineName: string | null;
+  email: string;
+  role: string;
+  isActive: boolean;
+  createdAt: string;
+  lockedUntil: string | null;
+}
+
 export interface ClubIdentityResponse {
   clubId: string;
   slug: string;
@@ -182,9 +206,8 @@ export interface ContractChangeResponse {
 }
 
 export interface ContractConditionsDto {
-  minimumPayments: number;
-  penaltyMode: string;
-  penaltyAmount: number;
+  minimumPercentage: number;
+  penaltyRate?: number;
 }
 
 export interface ContractVersionResponse {
@@ -193,9 +216,8 @@ export interface ContractVersionResponse {
   status: string;
   startMonth: string;
   endDate: string | null;
-  minimumPayments: number;
-  penaltyMode: string;
-  penaltyAmount: number;
+  minimumPercentage: number;
+  penaltyRate: number;
   copiedFromVersionId: string | null;
   cancellationReason: string | null;
   confirmedBy: string | null;
@@ -205,9 +227,17 @@ export interface ContractVersionResponse {
   version: number;
 }
 
+export interface CreateClubDisciplineRequest {
+  name: string;
+  slug?: string | null;
+  administrator?: null | CreateFirstDisciplineAdministratorRequest;
+}
+
 export interface CreateClubRequest {
   name: string;
   slug: string;
+  clubAdministrator?: null | CreateFirstDelegateRequest;
+  disciplines?: CreateClubDisciplineRequest[] | null;
 }
 
 export interface CreateCommercialContractRequest {
@@ -221,7 +251,7 @@ export interface CreateCommercialContractRequest {
 
 export interface CreateDisciplineRequest {
   name: string;
-  slug: string;
+  slug?: string | null;
 }
 
 export interface CreateFirstDelegateRequest {
@@ -240,11 +270,6 @@ export interface CreateGuardianLinkRequest {
   guardianEmail: string;
 }
 
-export interface CreateOccasionalParticipationRequest {
-  categoryId: string;
-  participationDate: string;
-}
-
 export interface CreatePlayerEnrollmentRequest {
   dni: string;
   firstName: string;
@@ -254,6 +279,7 @@ export interface CreatePlayerEnrollmentRequest {
   phone?: string | null;
   email?: string | null;
   guardianName?: string | null;
+  guardians?: EnrollmentGuardianRequest[] | null;
 }
 
 export interface CreatePortalCheckoutRequest {
@@ -277,6 +303,7 @@ export interface CurrentSessionResponse {
   clubId?: string | null;
   clubSlug?: string | null;
   disciplineId?: string | null;
+  choices?: LoginChoice[] | null;
 }
 
 export interface DashboardTotalsResponse {
@@ -349,6 +376,11 @@ export interface EditContractVersionRequest {
 export interface EndBenefitRequest {
   endPeriod: string;
   expectedVersion: number;
+}
+
+export interface EnrollmentGuardianRequest {
+  fullName: string;
+  email: string;
 }
 
 export interface EvidenceAccessResponse {
@@ -619,10 +651,19 @@ export interface LateChargeTierDto {
   percentage: number;
 }
 
+export interface LoginChoice {
+  clubId: string | null;
+  clubName: string;
+  role: string;
+  disciplineName: string | null;
+  superadministrator: boolean;
+}
+
 export interface LoginRequest {
   email: string;
   password: string;
-  clubSlug?: string | null;
+  clubId?: string | null;
+  superadministrator?: boolean | null;
 }
 
 export interface MonthlyClosureResponse {
@@ -631,9 +672,12 @@ export interface MonthlyClosureResponse {
   contractVersionId: string;
   month: string;
   countedPayments: number;
+  totalPaidFees: number;
+  minimumPercentage: number;
   minimumPayments: number;
-  penaltyMode: string;
-  penaltyAmount: number;
+  missingPayments: number;
+  averageFeeAmount: number;
+  penaltyRate: number;
   graceExempt: boolean;
   charge: number;
   settlementId: string | null;
@@ -646,15 +690,6 @@ export interface MonthlyPointResponse {
   collectedExternal: number;
   collectedOnline: number;
   outstanding: number;
-}
-
-export interface OccasionalParticipationResponse {
-  id: string;
-  enrollmentId: string;
-  categoryId: string;
-  categoryName: string;
-  participationDate: string;
-  createdAt: string;
 }
 
 export interface OnlineCheckoutItemResponse {
@@ -849,6 +884,7 @@ export interface PortalMeResponse {
   maskedEmail: string;
   clubId: string;
   clubName: string;
+  clubSlug: string;
   sessionExpiresAt: string;
 }
 
@@ -1017,12 +1053,10 @@ export interface ReplaceBenefitRequest {
 }
 
 export interface RequestPasswordRecoveryRequest {
-  clubSlug: string;
   email: string;
 }
 
 export interface ResetPasswordRequest {
-  clubSlug: string;
   token: string;
   newPassword: string;
 }
@@ -1282,7 +1316,6 @@ export interface UpdateCategoryPriceRequest {
 
 export interface UpdateClubIdentityRequest {
   displayName: string;
-  logoUrl: string | null;
   primaryColor: string;
   secondaryColor: string;
   coverImageUrl: string | null;
@@ -1290,6 +1323,11 @@ export interface UpdateClubIdentityRequest {
 
 export interface UpdateEnrollmentStatusRequest {
   isActive: boolean;
+}
+
+export interface UpdateGuardianLinkRequest {
+  guardianFullName: string;
+  guardianEmail: string;
 }
 
 export interface UpdateLateChargePolicyRequest {
@@ -1361,6 +1399,12 @@ export async function updatePlayerEnrollmentStatus(enrollmentId: string, body: U
   return;
 }
 
+export async function deletePlayerEnrollment(enrollmentId: string, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/sports/enrollments/${enrollmentId}`, { ...init, method: 'DELETE', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`DeletePlayerEnrollment failed with HTTP ${response.status}.`);
+  return;
+}
+
 export async function changePlayerEnrollmentCategory(enrollmentId: string, body: ChangeEnrollmentCategoryRequest, baseUrl = '', init?: RequestInit): Promise<void> {
   const response = await fetch(`${baseUrl}/api/sports/enrollments/${enrollmentId}/category`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ChangePlayerEnrollmentCategory failed with HTTP ${response.status}.`);
@@ -1371,30 +1415,6 @@ export async function listPlayerEnrollmentCategoryHistory(enrollmentId: string, 
   const response = await fetch(`${baseUrl}/api/sports/enrollments/${enrollmentId}/category-history`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ListPlayerEnrollmentCategoryHistory failed with HTTP ${response.status}.`);
   return;
-}
-
-export async function listOccasionalParticipations(baseUrl = '', init?: RequestInit): Promise<OccasionalParticipationResponse[]> {
-  const response = await fetch(`${baseUrl}/api/sports/occasional-participations`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
-  if (!response.ok) throw new Error(`ListOccasionalParticipations failed with HTTP ${response.status}.`);
-  return response.json() as Promise<OccasionalParticipationResponse[]>;
-}
-
-export async function createOccasionalParticipation(enrollmentId: string, body: CreateOccasionalParticipationRequest, baseUrl = '', init?: RequestInit): Promise<OccasionalParticipationResponse> {
-  const response = await fetch(`${baseUrl}/api/sports/enrollments/${enrollmentId}/occasional-participations`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
-  if (!response.ok) throw new Error(`CreateOccasionalParticipation failed with HTTP ${response.status}.`);
-  return response.json() as Promise<OccasionalParticipationResponse>;
-}
-
-export async function listOccasionalParticipationsAsSuperadministrator(clubId: string, disciplineId: string, baseUrl = '', init?: RequestInit): Promise<OccasionalParticipationResponse[]> {
-  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/sports/occasional-participations`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
-  if (!response.ok) throw new Error(`ListOccasionalParticipationsAsSuperadministrator failed with HTTP ${response.status}.`);
-  return response.json() as Promise<OccasionalParticipationResponse[]>;
-}
-
-export async function createOccasionalParticipationAsSuperadministrator(clubId: string, disciplineId: string, enrollmentId: string, body: CreateOccasionalParticipationRequest, baseUrl = '', init?: RequestInit): Promise<OccasionalParticipationResponse> {
-  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/disciplines/${disciplineId}/sports/enrollments/${enrollmentId}/occasional-participations`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
-  if (!response.ok) throw new Error(`CreateOccasionalParticipationAsSuperadministrator failed with HTTP ${response.status}.`);
-  return response.json() as Promise<OccasionalParticipationResponse>;
 }
 
 export async function listSportsImportBatches(baseUrl = '', init?: RequestInit): Promise<SportsImportBatchResponse[]> {
@@ -1559,6 +1579,12 @@ export async function getPublicClubIdentity(slug: string, baseUrl = '', init?: R
   const response = await fetch(`${baseUrl}/api/public/clubs/${slug}/identity`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`GetPublicClubIdentity failed with HTTP ${response.status}.`);
   return response.json() as Promise<ClubIdentityResponse>;
+}
+
+export async function getPublicClubLogo(slug: string, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/public/clubs/${slug}/logo`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`GetPublicClubLogo failed with HTTP ${response.status}.`);
+  return;
 }
 
 export async function getBillingConfiguration(baseUrl = '', init?: RequestInit): Promise<BillingConfigurationResponse> {
@@ -2209,6 +2235,12 @@ export async function createGuardianLink(body: CreateGuardianLinkRequest, baseUr
   return response.json() as Promise<GuardianLinkResponse>;
 }
 
+export async function updateGuardianLink(linkId: string, body: UpdateGuardianLinkRequest, baseUrl = '', init?: RequestInit): Promise<GuardianLinkResponse> {
+  const response = await fetch(`${baseUrl}/api/sports/guardian-links/${linkId}`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UpdateGuardianLink failed with HTTP ${response.status}.`);
+  return response.json() as Promise<GuardianLinkResponse>;
+}
+
 export async function revokeGuardianLink(linkId: string, body: RevokeGuardianLinkRequest, baseUrl = '', init?: RequestInit): Promise<GuardianLinkResponse> {
   const response = await fetch(`${baseUrl}/api/sports/guardian-links/${linkId}/revoke`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`RevokeGuardianLink failed with HTTP ${response.status}.`);
@@ -2359,9 +2391,59 @@ export async function restoreDisciplineAdministrator(clubId: string, disciplineI
   return;
 }
 
+export async function listAllAdministrators(baseUrl = '', init?: RequestInit): Promise<ClubAdministratorResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/administrators`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListAllAdministrators failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubAdministratorResponse[]>;
+}
+
+export async function listClubAdministrators(clubId: string, baseUrl = '', init?: RequestInit): Promise<ClubAdministratorResponse[]> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/administrators`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListClubAdministrators failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubAdministratorResponse[]>;
+}
+
+export async function addClubAdministrator(clubId: string, body: AddClubAdministratorRequest, baseUrl = '', init?: RequestInit): Promise<ClubAdministratorResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/administrators`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`AddClubAdministrator failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubAdministratorResponse>;
+}
+
+export async function deactivateClubAdministrator(clubId: string, accountId: string, body: AdministratorChangeRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/administrators/${accountId}/deactivate`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`DeactivateClubAdministrator failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function reactivateClubAdministrator(clubId: string, accountId: string, body: AdministratorChangeRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/administrators/${accountId}/reactivate`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ReactivateClubAdministrator failed with HTTP ${response.status}.`);
+  return;
+}
+
+export async function resetClubAdministratorPassword(clubId: string, accountId: string, body: AdministratorChangeRequest, baseUrl = '', init?: RequestInit): Promise<void> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/administrators/${accountId}/password`, { ...init, method: 'POST', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ResetClubAdministratorPassword failed with HTTP ${response.status}.`);
+  return;
+}
+
 export async function updateGlobalClubIdentity(clubId: string, body: UpdateClubIdentityRequest, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
   const response = await fetch(`${baseUrl}/api/clubs/${clubId}/identity`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`UpdateGlobalClubIdentity failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
+}
+
+export async function uploadGlobalClubLogo(clubId: string, file: File, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/identity/logo`, { ...init, method: 'PUT', body: form, headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UploadGlobalClubLogo failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
+}
+
+export async function removeGlobalClubLogo(clubId: string, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const response = await fetch(`${baseUrl}/api/clubs/${clubId}/identity/logo`, { ...init, method: 'DELETE', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RemoveGlobalClubLogo failed with HTTP ${response.status}.`);
   return response.json() as Promise<ClubIdentityResponse>;
 }
 
@@ -2422,6 +2504,20 @@ export async function getTenantClubIdentity(baseUrl = '', init?: RequestInit): P
 export async function updateTenantClubIdentity(body: UpdateClubIdentityRequest, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
   const response = await fetch(`${baseUrl}/api/tenant/identity`, { ...init, method: 'PUT', body: JSON.stringify(body), headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`UpdateTenantClubIdentity failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
+}
+
+export async function uploadTenantClubLogo(file: File, baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await fetch(`${baseUrl}/api/tenant/identity/logo`, { ...init, method: 'PUT', body: form, headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`UploadTenantClubLogo failed with HTTP ${response.status}.`);
+  return response.json() as Promise<ClubIdentityResponse>;
+}
+
+export async function removeTenantClubLogo(baseUrl = '', init?: RequestInit): Promise<ClubIdentityResponse> {
+  const response = await fetch(`${baseUrl}/api/tenant/identity/logo`, { ...init, method: 'DELETE', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`RemoveTenantClubLogo failed with HTTP ${response.status}.`);
   return response.json() as Promise<ClubIdentityResponse>;
 }
 

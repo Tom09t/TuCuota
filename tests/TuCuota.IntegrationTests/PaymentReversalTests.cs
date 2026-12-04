@@ -51,7 +51,7 @@ public sealed class PaymentReversalTests : IAsyncLifetime
         using var admin = Client(factory); await LoginAsync(admin, "futsal-reversa@example.test", "club-reversa");
         using var hockeyAdmin = Client(factory); await LoginAsync(hockeyAdmin, "hockey-reversa@example.test", "club-reversa");
         var category = await PostAsync<SportsCategoryResponse>(admin, "/api/sports/categories", new CreateSportsCategoryRequest("Primera"));
-        await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("42111222", "Pago", "Revertido", category.Id));
+        await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("42111222", "Pago", "Revertido", category.Id, Email: "jugador42111222@example.test"));
         await SendAsync(admin, HttpMethod.Put, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0), HttpStatusCode.OK);
         await SendAsync(admin, HttpMethod.Put, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(8000m), HttpStatusCode.OK);
         await new BillingGenerationCoordinator(factory.Services.GetRequiredService<IServiceScopeFactory>(),
@@ -140,7 +140,7 @@ public sealed class PaymentReversalTests : IAsyncLifetime
     });
     private static HttpClient Client(WebApplicationFactory<Program> factory) => factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
     private static async Task LoginAsync(HttpClient client, string email, string? clubSlug) =>
-        await SendAsync(client, HttpMethod.Post, "/api/auth/session", new LoginRequest(email, Password, clubSlug), HttpStatusCode.OK);
+        await SendAsync(client, HttpMethod.Post, "/api/auth/session", new LoginRequest(email, Password), HttpStatusCode.OK);
 
     private static async Task<T> PostAsync<T>(HttpClient client, string path, object body, HttpStatusCode expected = HttpStatusCode.Created)
     {

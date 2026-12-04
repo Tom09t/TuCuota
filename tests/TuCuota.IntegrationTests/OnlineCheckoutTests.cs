@@ -926,16 +926,16 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         var hockeyAdmin = Client(factory); await LoginAsync(hockeyAdmin, "hockey-online@example.test", "club-online");
         // Contrato comercial del club para observar el conteo por cuota (AC-005-06).
         await SendAsync(super, HttpMethod.Post, $"/api/clubs/{club.Id}/commercial/contracts",
-            new CreateCommercialContractRequest(null, "Club Online", new DateOnly(2026, 12, 1), null, new ContractConditionsDto(10, "FixedMonthly", 1000m), null), HttpStatusCode.Created);
+            new CreateCommercialContractRequest(null, "Club Online", new DateOnly(2026, 12, 1), null, new ContractConditionsDto(10m), null), HttpStatusCode.Created);
 
         var futsalCategory = await PostAsync<SportsCategoryResponse>(futsalAdmin, "/api/sports/categories", new CreateSportsCategoryRequest("Primera"));
         var hockeyCategory = await PostAsync<SportsCategoryResponse>(hockeyAdmin, "/api/sports/categories", new CreateSportsCategoryRequest("Damas"));
-        var sofiaFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40111222", "Sofía", "Pérez", futsalCategory.Id));
-        var tomasFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40333444", "Tomás", "Pérez", futsalCategory.Id));
-        var lucasFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40777888", "Lucas", "Pérez", futsalCategory.Id));
-        var otherFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40555666", "Lucía", "Gómez", futsalCategory.Id));
-        var sofiaHockey = await PostAsync<PlayerEnrollmentResponse>(hockeyAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40111222", "Sofía", "Pérez", hockeyCategory.Id));
-        var lucasHockey = await PostAsync<PlayerEnrollmentResponse>(hockeyAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40777888", "Lucas", "Pérez", hockeyCategory.Id));
+        var sofiaFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40111222", "Sofía", "Pérez", futsalCategory.Id, Guardians: [new EnrollmentGuardianRequest("Ana Pérez", "ana@example.test")]));
+        var tomasFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40333444", "Tomás", "Pérez", futsalCategory.Id, Guardians: [new EnrollmentGuardianRequest("Ana Pérez", "ana@example.test")]));
+        var lucasFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40777888", "Lucas", "Pérez", futsalCategory.Id, Guardians: [new EnrollmentGuardianRequest("Ana Pérez", "ana@example.test")]));
+        var otherFutsal = await PostAsync<PlayerEnrollmentResponse>(futsalAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40555666", "Lucía", "Gómez", futsalCategory.Id, Email: "jugador40555666@example.test"));
+        var sofiaHockey = await PostAsync<PlayerEnrollmentResponse>(hockeyAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40111222", "Sofía", "Pérez", hockeyCategory.Id, Guardians: [new EnrollmentGuardianRequest("Ana Pérez", "ana@example.test")]));
+        var lucasHockey = await PostAsync<PlayerEnrollmentResponse>(hockeyAdmin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("40777888", "Lucas", "Pérez", hockeyCategory.Id, Guardians: [new EnrollmentGuardianRequest("Ana Pérez", "ana@example.test")]));
         foreach (var (admin, category, amount) in new[] { (futsalAdmin, futsalCategory, 10000m), (hockeyAdmin, hockeyCategory, 8000m) })
         {
             await SendAsync(admin, HttpMethod.Put, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0), HttpStatusCode.OK);
@@ -950,10 +950,6 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         // R6.3: cada disciplina vincula su cuenta receptora (OTP + OAuth) antes de cobrar online.
         await LinkAsync(factory, futsalAdmin, "futsal-online@example.test", "seller-futsal");
         await LinkAsync(factory, hockeyAdmin, "hockey-online@example.test", "seller-hockey");
-        foreach (var e in new[] { sofiaFutsal, tomasFutsal, lucasFutsal })
-            await PostAsync<GuardianLinkResponse>(futsalAdmin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(e.EnrollmentId, "Ana Pérez", "ana@example.test"));
-        foreach (var e in new[] { sofiaHockey, lucasHockey })
-            await PostAsync<GuardianLinkResponse>(hockeyAdmin, "/api/sports/guardian-links", new CreateGuardianLinkRequest(e.EnrollmentId, "Ana Pérez", "ana@example.test"));
         var guardian = Client(factory);
         var start = await PostAsync<PortalAccessStartResponse>(guardian, "/api/portal/access/start", new PortalAccessStartRequest("club-online", "40111222"), HttpStatusCode.OK);
         var challenge = await PostAsync<PortalCodeResponse>(guardian, "/api/portal/access/code", new PortalCodeRequest("club-online", "40111222", start.Destinations.Single().Id), HttpStatusCode.Accepted);
@@ -1045,7 +1041,7 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
     private static HttpClient Client(WebApplicationFactory<Program> factory) => factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
 
     private static async Task LoginAsync(HttpClient client, string email, string? clubSlug) =>
-        await SendAsync(client, HttpMethod.Post, "/api/auth/session", new LoginRequest(email, Password, clubSlug), HttpStatusCode.OK);
+        await SendAsync(client, HttpMethod.Post, "/api/auth/session", new LoginRequest(email, Password), HttpStatusCode.OK);
 
     private static async Task<T> PostAsync<T>(HttpClient client, string path, object body, HttpStatusCode expected = HttpStatusCode.Created, bool portal = false)
     {
