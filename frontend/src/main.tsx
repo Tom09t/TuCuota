@@ -406,6 +406,7 @@ async function portalCsrfHeaders(authenticated: boolean) {
 const statusLabels: Record<string, string> = { Pending: 'Pendiente', Overdue: 'Vencida', Paid: 'Pagada' };
 const feeTone = (status: string) => status === 'Paid' ? 'success' : status === 'Overdue' ? 'danger' : status === 'Pending' ? 'warning' : 'neutral';
 const checkoutLabels: Record<string, string> = { Created: 'Iniciando', Pending: 'En curso', Approved: 'Aprobado', Rejected: 'Rechazado', Expired: 'Vencido', Cancelled: 'Cancelado', Failed: 'No iniciado', Uncertain: 'En revisión', Released: 'Sin cobro' };
+const checkoutTone = (status: string) => status === 'Approved' ? 'success' : status === 'Pending' || status === 'Created' || status === 'Uncertain' ? 'warning' : status === 'Rejected' || status === 'Failed' ? 'danger' : 'neutral';
 const checkoutMessages: Record<string, string> = {
   Pending: 'Estamos esperando la confirmación de la pasarela. Cerrar esta página no cancela el pago.',
   Approved: 'Pago aprobado. Las cuotas quedaron pagadas.',
@@ -783,45 +784,54 @@ function GuardianPortal() {
   const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
   const toggle = (feeId: string) => { setPreview(null); setSelected(current => current.includes(feeId) ? current.filter(id => id !== feeId) : [...current, feeId]); };
 
-  if (!me.isSuccess) return <main className="public"><ThemeSwitcher className="theme-corner" /><header><p className="eyebrow">Portal del responsable</p><h1>Consultá tus cuotas</h1><p>Ingresá con el DNI del jugador y un código que te enviamos por correo.</p></header>
-    <section aria-labelledby="portal-login-title"><h2 id="portal-login-title">Ingresar</h2>
-      <form onSubmit={submit(() => start.mutate())}><label>Club<input required value={clubSlug} onChange={event => setClubSlug(event.target.value.toLowerCase())} placeholder="slug-del-club" /></label>
-        <label>DNI del jugador<input required inputMode="numeric" value={dni} onChange={event => setDni(event.target.value)} /></label><button disabled={start.isPending}>Continuar</button></form>
+  const step = challenge ? 2 : 1;
+  const selectedDisciplines = new Set(fees.data?.players.filter(player => player.fees.some(fee => selected.includes(fee.feeId))).map(player => player.disciplineId) ?? []);
+
+  if (!me.isSuccess) return <main className="public pay"><ThemeSwitcher className="theme-corner" />
+    <header><p className="eyebrow">Pago de cuotas{initialSlug ? ` · ${initialSlug}` : ''}</p><h1>Pagá la cuota</h1><p>Ingresá el DNI del jugador. Te enviamos un código al correo que el club tiene registrado; no necesitás usuario ni contraseña.</p></header>
+    <ol className="steps" aria-label="Pasos"><li aria-current={step === 1 ? 'step' : undefined}>DNI</li><li aria-current={step === 2 ? 'step' : undefined}>Código</li><li>Pago</li></ol>
+    <section aria-labelledby="portal-login-title"><h2 id="portal-login-title">{step === 1 ? 'Datos del jugador' : 'Código de verificación'}</h2>
+      {!challenge && <form onSubmit={submit(() => start.mutate())}>{!initialSlug && <label>Club<input required value={clubSlug} onChange={event => setClubSlug(event.target.value.toLowerCase())} placeholder="slug-del-club" /></label>}
+        <label>DNI del jugador<input required inputMode="numeric" autoComplete="off" value={dni} onChange={event => setDni(event.target.value)} placeholder="Sin puntos" /></label><button disabled={start.isPending}>Continuar</button></form>}
       {destinations && !challenge && <><h3>¿A qué correo te enviamos el código?</h3><ul>{destinations.destinations.map(item => <li key={item.id}><span>{item.maskedEmail}</span><button disabled={sendCode.isPending} onClick={() => sendCode.mutate(item.id)}>Enviar código</button></li>)}</ul>
-        <p className="hint">Si el correo no aparece, pedile al club que registre tu vínculo con el jugador.</p></>}
-      {challenge && <form onSubmit={submit(() => verify.mutate())}><p role="status">Si el correo está vinculado, te llegó un código de 6 dígitos. Vence en {Math.round(challenge.codeLifetimeSeconds / 60)} minutos.</p>
-        <label>Código<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={event => setCode(event.target.value)} /></label><button disabled={verify.isPending}>Ingresar</button></form>}
+        <p className="hint">Si tu correo no aparece, pedile al club que lo registre para este jugador.</p></>}
+      {challenge && <form onSubmit={submit(() => verify.mutate())}><p role="status">Si el correo está registrado, te llegó un código de 6 dígitos. Vence en {Math.round(challenge.codeLifetimeSeconds / 60)} minutos.</p>
+        <label>Código<input className="code-input" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={event => setCode(event.target.value)} /></label>
+        <div className="actions"><button disabled={verify.isPending}>Ver cuotas</button><button type="button" className="secondary" onClick={() => { setChallenge(null); setCode(''); }}>Pedir otro código</button></div></form>}
       {(start.isError || sendCode.isError) && <p role="alert">No fue posible continuar. Revisá los datos o esperá un momento antes de volver a intentar.</p>}
       {verify.isError && <p role="alert">El código es incorrecto o venció. Podés pedir uno nuevo.</p>}
     </section><p className="scope">Sin datos reales, Producción ni operaciones financieras.</p></main>;
 
   const data = fees.data;
-  return <main className="public"><ThemeSwitcher className="theme-corner" /><header><p className="eyebrow">Portal del responsable · {me.data.clubName}</p><h1>Hola, {me.data.fullName}</h1><p>Ves sólo los jugadores que el club vinculó a tu correo ({me.data.maskedEmail}).</p></header>
+  return <main className="public pay"><ThemeSwitcher className="theme-corner" />
+    <header><p className="eyebrow">Pago de cuotas · {me.data.clubName}</p><h1>Cuotas pendientes</h1><p>Hola, {me.data.fullName}. Ves los jugadores que el club asoció a {me.data.maskedEmail}.</p></header>
     <div className="session"><span>Sesión segura · se cierra tras 30 minutos sin actividad</span><button className="secondary" onClick={() => logout.mutate()}>Salir</button></div>
+    {checkout.data && <section aria-labelledby="portal-checkout-title" role="status" className="result"><h2 id="portal-checkout-title" className="row-title">Tu pago online <Badge tone={checkoutTone(checkout.data.status)}>{checkoutLabels[checkout.data.status] ?? checkout.data.status}</Badge></h2>
+      <p>{checkoutMessages[checkout.data.status] ?? checkout.data.status}</p><p className="amount">{money(checkout.data.total)} ARS</p>
+      {checkout.data.status === 'Pending' && checkout.data.redirectUrl && <a href={checkout.data.redirectUrl}>Volver a la pasarela de pago</a>}</section>}
     {fees.isError && <p role="alert">No fue posible consultar tus cuotas.</p>}
-    {data && <section aria-labelledby="portal-fees-title"><h2 id="portal-fees-title">Deuda al {data.asOf}: {money(data.totalDue)}</h2>
-      {data.players.length === 0 && <p>No tenés jugadores vinculados vigentes.</p>}
-      {data.players.map(player => <div key={player.enrollmentId}><h3>{player.playerName} · {player.disciplineName} · {player.categoryName}</h3><p>Pendiente: {money(player.totalDue)}</p>
-        <ul>{player.fees.map(fee => <li key={fee.feeId}><label><input type="checkbox" disabled={fee.status === 'Paid'} checked={selected.includes(fee.feeId)} onChange={() => toggle(fee.feeId)} />
-          <strong>Cuota {fee.period.slice(0, 7)} · {statusLabels[fee.status] ?? fee.status}</strong></label>
+    {data && <section aria-labelledby="portal-fees-title"><h2 id="portal-fees-title">Deuda al {data.asOf}</h2><p className="amount">{money(data.totalDue)} ARS</p>
+      {data.players.length === 0 && <p>No hay jugadores asociados a tu correo.</p>}
+      {data.players.map(player => <div key={player.enrollmentId} className="stack"><h3 className="row-title">{player.playerName} <Badge tone="info">{player.disciplineName}</Badge><span className="hint">{player.categoryName}</span></h3>
+        <ul>{player.fees.map(fee => <li key={fee.feeId} className="fee-row"><label><input type="checkbox" disabled={fee.status === 'Paid'} checked={selected.includes(fee.feeId)} onChange={() => toggle(fee.feeId)} />
+          <span className="row-title"><strong>Cuota {fee.period.slice(0, 7)}</strong> <Badge tone={feeTone(fee.status)}>{statusLabels[fee.status] ?? fee.status}</Badge></span></label>
           <span>{fee.status === 'Paid' ? `Pagada${fee.paidAt ? ` el ${new Date(fee.paidAt).toLocaleDateString('es-AR')}` : ''}` : `${money(fee.amount)}${fee.lateCharge > 0 ? ` + recargo ${money(fee.lateCharge)}` : ''} = ${money(fee.totalDue)} · vence ${fee.dueDate}`}</span></li>)}</ul></div>)}
-      <button disabled={selected.length === 0 || previewPayment.isPending} onClick={() => previewPayment.mutate()}>Ver detalle a pagar</button>
+      {selectedDisciplines.size > 1 && <p className="notice">Para pagar online elegí cuotas de una sola disciplina: cada disciplina cobra en su propia cuenta.</p>}
+      <button disabled={selected.length === 0 || previewPayment.isPending} onClick={() => previewPayment.mutate()}>Ver detalle a pagar{selected.length ? ` (${selected.length})` : ''}</button>
       {previewPayment.isError && <p role="alert">Alguna cuota elegida ya no está disponible. Actualizá la página.</p>}
-      {preview && <div><h3>Detalle previo</h3><table><thead><tr><th>Jugador</th><th>Disciplina</th><th>Período</th><th>Cuota</th><th>Recargo</th><th>Total</th></tr></thead>
+      {preview && <div className="stack"><h3>Detalle previo</h3><table><thead><tr><th>Jugador</th><th>Disciplina</th><th>Período</th><th>Cuota</th><th>Recargo</th><th>Total</th></tr></thead>
         <tbody>{preview.items.map(item => <tr key={item.feeId}><td>{item.playerName}</td><td>{item.disciplineName}</td><td>{item.period.slice(0, 7)}</td><td>{money(item.amount)}</td><td>{money(item.lateCharge)}</td><td>{money(item.totalDue)}</td></tr>)}</tbody></table>
-        <p><strong>Total: {money(preview.total)}</strong></p><p role="status">{preview.notice}</p>
-        {preview.onlinePaymentAvailable && preview.singleDiscipline && <div><p>Pago online: {money(preview.total)} + cargo de servicio {money(preview.serviceCharge)} = <strong>{money(preview.onlineTotal)}</strong></p>
+        <p><strong>Total: {money(preview.total)}</strong></p><p className="notice">{preview.notice}</p>
+        {preview.onlinePaymentAvailable && preview.singleDiscipline && <div className="estimate"><p>Pago online: {money(preview.total)} + cargo de servicio {money(preview.serviceCharge)} = <strong>{money(preview.onlineTotal)}</strong></p>
           <button disabled={payOnline.isPending} onClick={() => payOnline.mutate()}>Pagar online {money(preview.onlineTotal)}</button>
           {payOnline.isError && <p role="alert">No fue posible iniciar el pago. Puede que alguna cuota ya tenga un pago en curso o que la pasarela no responda; probá de nuevo en unos minutos.</p>}</div>}</div>}
     </section>}
-    {checkout.data && <section aria-labelledby="portal-checkout-title" role="status"><h2 id="portal-checkout-title">Tu pago online</h2>
-      <p>{checkoutMessages[checkout.data.status] ?? checkout.data.status} · {money(checkout.data.total)}</p>
-      {checkout.data.status === 'Pending' && checkout.data.redirectUrl && <a href={checkout.data.redirectUrl}>Volver a la pasarela de pago</a>}</section>}
     {checkouts.data && checkouts.data.length > 0 && <section aria-labelledby="portal-checkouts-title"><h2 id="portal-checkouts-title">Pagos online recientes</h2>
-      <ul>{checkouts.data.map((item: OnlineCheckoutResponse) => <li key={item.id}><span>{new Date(item.createdAt).toLocaleString('es-AR')} · {item.items.length} cuota(s) · {money(item.total)}</span><strong>{checkoutLabels[item.status] ?? item.status}</strong></li>)}</ul></section>}
-    {preferences.data && <section aria-labelledby="portal-preferences-title"><h2 id="portal-preferences-title">Avisos por correo</h2>
+      <ul>{checkouts.data.map((item: OnlineCheckoutResponse) => <li key={item.id}><span>{new Date(item.createdAt).toLocaleString('es-AR')} · {item.items.length} cuota(s) · {money(item.total)}</span><Badge tone={checkoutTone(item.status)}>{checkoutLabels[item.status] ?? item.status}</Badge></li>)}</ul></section>}
+    {preferences.data && <section aria-labelledby="portal-preferences-title"><details className="detail"><summary id="portal-preferences-title">Avisos por correo</summary>
       <ul>{preferences.data.map(item => <li key={item.type}><label><input type="checkbox" checked={item.enabled} disabled={item.critical || savePreference.isPending} onChange={event => savePreference.mutate({ type: item.type, enabled: event.target.checked })} />{item.label}</label>{item.critical && <span className="hint">Obligatorio para ingresar</span>}</li>)}</ul>
-      {savePreference.isError && <p role="alert">No fue posible guardar la preferencia.</p>}</section>}
+      {savePreference.isError && <p role="alert">No fue posible guardar la preferencia.</p>}</details></section>}
+    <p className="scope">Sin datos reales, Producción ni operaciones financieras.</p>
   </main>;
 }
 

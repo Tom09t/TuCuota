@@ -195,6 +195,18 @@ form.form-grid { max-width: 46rem; grid-template-columns: repeat(auto-fit, minma
 form.form-grid > button { grid-column: 1 / -1; }
 .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .75rem; font-size: .87rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .pager > span:first-child { margin-right: auto; }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; gap: .5rem; counter-reset: step; }
+.steps li { counter-increment: step; display: flex; align-items: center; gap: .5rem; padding: .4rem .75rem .4rem .4rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-muted); font-size: .87rem; }
+.steps li::before { content: counter(step); width: 1.5rem; height: 1.5rem; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); font-weight: 600; font-size: .8rem; }
+.steps li[aria-current='step'] { color: var(--text); border-color: var(--accent); font-weight: 600; }
+.steps li[aria-current='step']::before { background: var(--accent); color: var(--on-accent); }
+.pay .amount { font-size: 1.6rem; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.pay .fee-row label { display: flex; align-items: center; gap: .65rem; color: var(--text); }
+.pay .fee-row strong { color: var(--text); }
+.pay section > button, .pay .estimate > button { align-self: flex-start; }
+.code-input { font-size: 1.4rem; letter-spacing: .4em; font-variant-numeric: tabular-nums; max-width: 12rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.notice { color: var(--info-fg); background: var(--info-bg); border: 1px solid var(--info-border); border-radius: var(--radius); padding: .65rem .85rem; }
 form.filters { display: grid; max-width: none; grid-template-columns: repeat(auto-fit, minmax(11rem, 14rem)); gap: .75rem 1rem; align-items: end; }
 
 @media (min-width: 40.01rem) {
