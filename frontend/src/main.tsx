@@ -1,4 +1,5 @@
 import { FormEvent, StrictMode, useEffect, useState } from 'react';
+import { Badge, Kpi, Tabs } from './ui';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
 import { cancelCommercialContractVersion, ClubResponse, confirmCommercialContractVersion, createCommercialContract, listCommercialAlerts, listCommercialContracts, startCommercialContractRenewal } from './api/generated';
@@ -249,7 +250,7 @@ const paymentMethods: Record<string, string> = { Cash: 'Efectivo', BankTransfer:
 const originLabels: Record<string, string> = { External: 'Pago externo', Gateway: 'Pasarela' };
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
 
-function ExternalPayments({ canWrite }: { canWrite: boolean }) {
+function ExternalPaymentForm() {
   const [selected, setSelected] = useState<string[]>([]); const [method, setMethod] = useState('Cash');
   const [methodDetail, setMethodDetail] = useState(''); const [paidOn, setPaidOn] = useState(today()); const [notes, setNotes] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
@@ -259,7 +260,6 @@ function ExternalPayments({ canWrite }: { canWrite: boolean }) {
     if (!response.ok) throw new Error(`ListFeeAmountsDue failed with HTTP ${response.status}.`);
     return response.json() as Promise<FeeAmountDueResponse[]>;
   }, enabled: paidOn !== '' });
-  const payments = useQuery({ queryKey: ['payments'], queryFn: () => listPayments('', credentials) });
   const pending = fees.data?.filter(item => item.status === 'Pending') ?? [];
   const total = pending.filter(item => selected.includes(item.id)).reduce((sum, item) => sum + item.totalDue, 0);
   const register = useMutation({
@@ -270,12 +270,8 @@ function ExternalPayments({ canWrite }: { canWrite: boolean }) {
     onError: (error: Error) => { if (error.message.includes('HTTP')) setIdempotencyKey(crypto.randomUUID()); },
   });
   const toggle = (id: string) => { setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]); setIdempotencyKey(crypto.randomUUID()); };
-  const [reversalReason, setReversalReason] = useState('');
-  const reverse = useMutation({ mutationFn: async (id: string) => reverseExternalPayment(id, { reason: reversalReason }, '', { ...credentials, headers: await csrfHeaders() }),
-    onSuccess: () => { setReversalReason(''); ['fees', 'fee-amounts-due', 'payments'].forEach(key => queryClient.invalidateQueries({ queryKey: [key] })); } });
-  const thisMonth = new Date().toISOString().slice(0, 7);
-  return <section aria-labelledby="payments-title"><h2 id="payments-title">Pagos externos</h2><p>Registro de cobros en efectivo, transferencia u otros medios. Cada cuota se cancela por su importe completo; no se procesa dinero.</p>
-    {canWrite && <form onSubmit={event => { event.preventDefault(); register.mutate(); }}>
+  return <section aria-labelledby="payments-title"><h2 id="payments-title">Registrar pago externo</h2><p>Registro de cobros en efectivo, transferencia u otros medios. Cada cuota se cancela por su importe completo; no se procesa dinero.</p>
+    <form onSubmit={event => { event.preventDefault(); register.mutate(); }}>
       <fieldset><legend>Cuotas pendientes</legend>{pending.length === 0 && <p className="hint">No hay cuotas pendientes.</p>}
         {pending.map(item => <label key={item.id}><input type="checkbox" checked={selected.includes(item.id)} onChange={() => toggle(item.id)} />Período {item.period} · vence {item.dueDate} · inscripción {item.enrollmentId.slice(0, 8)} · <strong>{item.totalDue.toLocaleString('es-AR')} {item.currency}</strong>{item.lateCharge > 0 ? ` (incluye recargo ${item.lateCharge.toLocaleString('es-AR')})` : ''}</label>)}</fieldset>
       <p><strong>Total a registrar: {total.toLocaleString('es-AR', { minimumFractionDigits: 2 })} ARS</strong></p>
@@ -284,11 +280,21 @@ function ExternalPayments({ canWrite }: { canWrite: boolean }) {
       <label>Fecha de pago<input type="date" required max={today()} value={paidOn} onChange={event => setPaidOn(event.target.value)} /></label>
       <label>Observaciones (opcional)<input maxLength={500} value={notes} onChange={event => setNotes(event.target.value)} /></label>
       <button disabled={register.isPending || selected.length === 0}>Registrar pago externo</button>
-    </form>}
+    </form>
     {register.isError && <p role="alert">No fue posible registrar el pago. Verificá que las cuotas sigan pendientes y vuelvan a intentarlo.</p>}
-    <h3>Historial de pagos</h3>
+  </section>;
+}
+
+function PaymentHistory({ canWrite }: { canWrite: boolean }) {
+  const payments = useQuery({ queryKey: ['payments'], queryFn: () => listPayments('', credentials) });
+  const [reversalReason, setReversalReason] = useState('');
+  const reverse = useMutation({ mutationFn: async (id: string) => reverseExternalPayment(id, { reason: reversalReason }, '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: () => { setReversalReason(''); ['fees', 'fee-amounts-due', 'payments'].forEach(key => queryClient.invalidateQueries({ queryKey: [key] })); } });
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  return <section aria-labelledby="history-title"><h2 id="history-title">Movimientos</h2><p>Pagos registrados en el club y cobrados online, con su estado. Los externos y los online se muestran por separado en el tablero.</p>
     {canWrite && <label>Motivo para revertir un pago mal registrado<input minLength={3} maxLength={500} value={reversalReason} onChange={event => setReversalReason(event.target.value)} /></label>}
-    <ul>{payments.data?.map(item => <li key={item.id}><div><strong>{item.amount.toLocaleString('es-AR')} {item.currency} · {originLabels[item.origin] ?? item.origin}{item.reversal ? ' · REVERTIDO' : ''}</strong><span>{item.paidOn} · {paymentMethods[item.method] ?? item.method}{item.methodDetail ? ` (${item.methodDetail})` : ''} · {item.allocations.length} cuota(s): {item.allocations.map(allocation => allocation.period).join(', ')}{item.reversal ? ` · revertido el ${new Date(item.reversal.reversedAt).toLocaleDateString('es-AR')}: ${item.reversal.reason}` : ''}</span></div>
+    {payments.data?.length === 0 && <p className="hint">Todavía no hay pagos registrados.</p>}
+    <ul>{payments.data?.map(item => <li key={item.id}><div><strong className="row-title">{item.amount.toLocaleString('es-AR')} {item.currency} <Badge tone={item.origin === 'Gateway' ? 'info' : 'neutral'}>{originLabels[item.origin] ?? item.origin}</Badge>{item.reversal ? <Badge tone="danger">Revertido</Badge> : <Badge tone="success">Aplicado</Badge>}</strong><span>{item.paidOn} · {paymentMethods[item.method] ?? item.method}{item.methodDetail ? ` (${item.methodDetail})` : ''} · {item.allocations.length} cuota(s): {item.allocations.map(allocation => allocation.period).join(', ')}{item.reversal ? ` · revertido el ${new Date(item.reversal.reversedAt).toLocaleDateString('es-AR')}: ${item.reversal.reason}` : ''}</span></div>
       {canWrite && !item.reversal && item.origin === 'External' && item.registeredAt.slice(0, 7) === thisMonth && <button className="danger" disabled={reverse.isPending || reversalReason.trim().length < 3} onClick={() => reverse.mutate(item.id)}>Revertir</button>}</li>)}</ul>
     <p className="hint">Sólo se revierten pagos registrados este mes. Las cuotas vuelven a quedar pendientes y el pago queda en el historial.</p>
     {reverse.isError && <p role="alert">No fue posible revertir el pago. Puede que ya esté revertido o que haya pasado el mes de registro.</p>}
@@ -313,7 +319,15 @@ function TotalsTable({ totals }: { totals: DashboardTotalsResponse }) {
     ['Costo de pasarela', totals.gatewayCost == null ? 'Todavía no informado' : `${money(totals.gatewayCost)} ARS${totals.gatewayCostPendingPayments ? ` (faltan ${totals.gatewayCostPendingPayments} pagos por informar)` : ''}`],
     ['Neto (cobrado − costo de pasarela)', `${money(totals.net)} ARS`],
   ];
-  return <dl>{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
+  return <>
+    <div className="kpis">
+      <Kpi label="Emitido" value={`${money(totals.nominalAmount)} ARS`} note={`${totals.feesIssued} cuotas · ${totals.activePlayers} jugadores activos`} />
+      <Kpi label="Cobrado" value={`${money(totals.collectedExternal + totals.collectedOnline)} ARS`} note={`Externo ${money(totals.collectedExternal)} · online ${money(totals.collectedOnline)}`} />
+      <Kpi label="Deuda vencida" value={`${money(totals.overdueTotal)} ARS`} note={totals.feesOverdue ? <Badge tone="danger">{totals.feesOverdue} vencidas</Badge> : <Badge tone="success">Sin vencidas</Badge>} />
+      <Kpi label="Neto" value={`${money(totals.net)} ARS`} note="Cobrado − costo de pasarela" />
+    </div>
+    <details className="detail"><summary>Ver detalle completo</summary><dl>{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></details>
+  </>;
 }
 
 function FinancialDashboard({ isDelegate }: { isDelegate: boolean }) {
@@ -328,12 +342,12 @@ function FinancialDashboard({ isDelegate }: { isDelegate: boolean }) {
   const data = dashboard.data;
   return <section aria-labelledby="dashboard-title"><h2 id="dashboard-title">{isDelegate ? 'Consolidado financiero del club' : 'Tablero financiero de la disciplina'}</h2>
     <p>Datos confirmados al momento de la consulta. Cuotas por período; cobros por fecha de pago. Pagos externos y online siempre separados.</p>
-    <form onSubmit={event => event.preventDefault()}><label>Desde<input type="month" value={from} onChange={event => setFrom(event.target.value)} /></label>
+    <form className="filters" onSubmit={event => event.preventDefault()}><label>Desde<input type="month" value={from} onChange={event => setFrom(event.target.value)} /></label>
       <label>Hasta<input type="month" value={to} onChange={event => setTo(event.target.value)} /></label>
       {!isDelegate && <label>Categoría<select value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Todas</option>{categories.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</form>
     {dashboard.isError && <p role="alert">No fue posible consultar el tablero. Verificá que el rango tenga entre 1 y 24 meses.</p>}
     {data && <>{isDelegate && <><h3>Total del club</h3><TotalsTable totals={data.totals} /></>}
-      {data.disciplines.map(item => <div key={item.disciplineId}><h3>{item.disciplineName}</h3><TotalsTable totals={item.totals} />
+      {data.disciplines.map(item => <div key={item.disciplineId} className="stack"><h3>{item.disciplineName}</h3><TotalsTable totals={item.totals} />
         <table><caption>Evolución mensual (ARS)</caption><thead><tr><th>Mes</th><th>Emitido</th><th>Cobrado externo</th><th>Cobrado online</th><th>Pendiente</th></tr></thead>
           <tbody>{item.evolution.map(point => <tr key={point.month}><td>{point.month.slice(0, 7)}</td><td>{money(point.issued)}</td><td>{money(point.collectedExternal)}</td><td>{money(point.collectedOnline)}</td><td>{money(point.outstanding)}</td></tr>)}</tbody></table></div>)}
       <p className="hint">Generado {new Date(data.generatedAt).toLocaleString('es-AR')} · corte {data.asOf}.</p></>}
@@ -807,8 +821,11 @@ function GuardianPortal() {
 const roleLabels: Record<string, string> = { Superadministrator: 'Superadministración', Delegate: 'Delegado del club', DisciplineAdministrator: 'Administración de disciplina' };
 
 /** Sección activa del panel según `#hash`, para que atrás y adelante del navegador funcionen. */
+// La pasarela vuelve a /cobros-online con ?connection=… o ?connection_error=…: se abre Pagos › Cuenta de cobro para mostrar el resultado.
+const returnedFromGatewayConnection = () => { const params = new URLSearchParams(location.search); return params.has('connection') || params.has('connection_error'); };
+
 function useHashView() {
-  const [hash, setHash] = useState(() => location.hash.slice(1));
+  const [hash, setHash] = useState(() => location.hash.slice(1) || (returnedFromGatewayConnection() ? 'pagos' : ''));
   useEffect(() => { const update = () => setHash(location.hash.slice(1)); window.addEventListener('hashchange', update); return () => window.removeEventListener('hashchange', update); }, []);
   return hash;
 }
@@ -891,7 +908,13 @@ function App() {
       {isTenant && at('tablero') && <FinancialDashboard isDelegate={isDelegate} />}
       {isTenant && at('padron') && <SportsRegistry canWrite={isDisciplineAdministrator} />}
       {isTenant && at('cuotas') && <><BillingFoundation canWrite={isDisciplineAdministrator} /><BillingBenefits canWrite={isDisciplineAdministrator} /></>}
-      {isTenant && at('pagos') && <><ExternalPayments canWrite={isDisciplineAdministrator} />{isDisciplineAdministrator && <><OnlineCollectionAccount /><UncertainPayments superadmin={false} /></>}<Reconciliation canWrite={isDisciplineAdministrator} /></>}
+      {isTenant && at('pagos') && <Tabs label="Pagos" initial={returnedFromGatewayConnection() ? 'cuenta' : undefined} items={[
+        { id: 'movimientos', label: 'Movimientos', content: <PaymentHistory canWrite={isDisciplineAdministrator} /> },
+        { id: 'registrar', label: 'Registrar pago externo', content: isDisciplineAdministrator && <ExternalPaymentForm /> },
+        { id: 'revision', label: 'En revisión', content: isDisciplineAdministrator && <UncertainPayments superadmin={false} /> },
+        { id: 'conciliacion', label: 'Conciliación', content: <Reconciliation canWrite={isDisciplineAdministrator} /> },
+        { id: 'cuenta', label: 'Cuenta de cobro', content: isDisciplineAdministrator && <OnlineCollectionAccount /> },
+      ]} />}
       {isTenant && at('comercial') && <TenantCommercial canWrite={isDisciplineAdministrator} />}
       {isTenant && at('responsables') && <GuardianLinks canWrite={isDisciplineAdministrator} />}
       {at('buzon') && <TestMailbox />}
@@ -905,7 +928,10 @@ function App() {
         </form>{addDelegate.isSuccess && <p role="status">Delegado creado.</p>}{addDelegate.isError && <p role="alert">No fue posible crear el delegado; el club puede ya tener uno.</p>}</section>
         <section aria-labelledby="discipline-admin-title"><h2 id="discipline-admin-title">Primer administrador de disciplina</h2><form onSubmit={submit(() => addFirstDisciplineAdministrator.mutate())}><label>Club<select required value={adminClub} onChange={event => { setAdminClub(event.target.value); setAdminDiscipline(''); }}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label><label>Disciplina<select required value={adminDiscipline} onChange={event => setAdminDiscipline(event.target.value)}><option value="">Seleccionar</option>{availableDisciplines.data?.filter(item => item.isActive).map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><label>Correo<input type="email" required value={adminEmail} onChange={event => setAdminEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={adminPassword} onChange={event => setAdminPassword(event.target.value)} /></label><button disabled={addFirstDisciplineAdministrator.isPending}>Crear primer administrador</button></form>{addFirstDisciplineAdministrator.isSuccess && <p role="status">Administrador creado.</p>}{addFirstDisciplineAdministrator.isError && <p role="alert">No fue posible crear el administrador.</p>}</section></>}
       {isSuperadministrator && at('comercial') && <CommercialCenter clubs={clubs.data ?? []} />}
-      {isSuperadministrator && at('pagos') && <><UncertainPayments superadmin /><ReconciliationAdmin clubs={clubs.data ?? []} /></>}
+      {isSuperadministrator && at('pagos') && <Tabs label="Pagos y conciliación" items={[
+        { id: 'revision', label: 'En revisión', content: <UncertainPayments superadmin /> },
+        { id: 'conciliacion', label: 'Conciliación', content: <ReconciliationAdmin clubs={clubs.data ?? []} /> },
+      ]} />}
       {isSuperadministrator && at('configuracion') && <><PaymentProviderSettings /><EvidenceRetentionSettings /></>}
       {isDelegate && at('club') && <>
         <section aria-labelledby="tenant-create-title"><h2 id="tenant-create-title">Agregar delegado</h2><form onSubmit={submit(() => addTenantDelegate.mutate())}>
