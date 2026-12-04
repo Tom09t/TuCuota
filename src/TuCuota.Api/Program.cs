@@ -40,6 +40,13 @@ using TuCuota.Modules.Notifications.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// R6.8: `dotnet TuCuota.Api.dll migrate` aplica el esquema con la conexión administrativa y termina (pre-deploy del entorno de prueba).
+if (args.Contains("migrate", StringComparer.Ordinal))
+{
+    await TuCuota.Api.Hosting.DatabaseMigrator.RunCommandAsync(builder.Configuration, builder.Environment, CancellationToken.None);
+    return;
+}
+
 builder.Services.AddOpenApi(options => options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1);
 builder.Services.AddAntiforgery(options => options.HeaderName = "X-CSRF-TOKEN");
 builder.Services.AddRateLimiter(options => options.AddPolicy("administrative-login", context =>
@@ -179,6 +186,7 @@ builder.Services.AddScoped(_ => TenantContext.Global());
 builder.Services.AddSingleton(new BillingClock(TimeProvider.System));
 
 var connectionString = builder.Configuration.GetConnectionString("PostgreSql");
+TuCuota.Api.Hosting.HostingExtensions.AddTuCuotaDataProtection(builder, connectionString);
 builder.Services.AddDbContext<AccessDbContext>(options =>
     options.UseNpgsql(connectionString ?? "Host=localhost;Database=tucuota_unconfigured;Username=unconfigured;Password=unconfigured", npgsql =>
         npgsql.MigrationsHistoryTable("__ef_migrations_history", "access")));
@@ -212,24 +220,22 @@ if (builder.Environment.IsDevelopment()
     && builder.Configuration.GetValue<bool>("TuCuota:ApplyDevelopmentMigrations")
     && !string.IsNullOrWhiteSpace(connectionString))
 {
+    // Con PostgreSqlAdmin se migra como administrador y la app usa el rol restringido, igual que en el entorno de prueba (R6.8).
+    await TuCuota.Api.Hosting.DatabaseMigrator.ApplyAsync(builder.Configuration.GetConnectionString("PostgreSqlAdmin") ?? connectionString,
+        builder.Configuration["TuCuota:Database:AppRolePassword"], CancellationToken.None);
     await using var scope = app.Services.CreateAsyncScope();
-    var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
-    await db.Database.MigrateAsync();
-    var sportsDb = scope.ServiceProvider.GetRequiredService<SportsDbContext>();
-    await sportsDb.Database.MigrateAsync();
-    var billingDb = scope.ServiceProvider.GetRequiredService<BillingDbContext>();
-    await billingDb.Database.MigrateAsync();
-    var commercialDb = scope.ServiceProvider.GetRequiredService<CommercialDbContext>();
-    await commercialDb.Database.MigrateAsync();
-    var paymentsDb = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
-    await paymentsDb.Database.MigrateAsync();
-    var notificationsDb = scope.ServiceProvider.GetRequiredService<NotificationsDbContext>();
-    await notificationsDb.Database.MigrateAsync();
-    await scope.ServiceProvider.GetRequiredService<TuCuota.Modules.Reconciliation.Persistence.ReconciliationDbContext>().Database.MigrateAsync();
     await DevelopmentAdministratorBootstrap.ApplyAsync(scope.ServiceProvider, builder.Configuration);
 }
+// R6.8: en el entorno de prueba la app no arranca con un usuario de base que saltee RLS.
+if (!string.IsNullOrWhiteSpace(connectionString)
+    && builder.Configuration.GetValue("TuCuota:Database:RequireRestrictedRole", builder.Environment.IsEnvironment("Testing")))
+{
+    await TuCuota.Api.Hosting.DatabaseMigrator.EnsureRestrictedRuntimeRoleAsync(connectionString, CancellationToken.None);
+}
 
+TuCuota.Api.Hosting.HostingExtensions.UseTuCuotaForwardedHeaders(app);
 app.UseMiddleware<CorrelationMiddleware>();
+TuCuota.Api.Hosting.HostingExtensions.UseTuCuotaFrontend(app);
 app.UseAuthentication();
 app.Use(async (context, next) =>
 {
@@ -478,7 +484,8 @@ clubs.MapGet("/", async (AccessDbContext db, CancellationToken cancellationToken
             club.InactivatedAt, club.ReactivatedAt))
         .ToListAsync(cancellationToken)))
     .WithName("ListClubs").Produces<List<ClubResponse>>();
-var createClub = clubs.MapPost("/", async (CreateClubRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db, CancellationToken cancellationToken) =>
+var createClub = clubs.MapPost("/", async (CreateClubRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db,
+    TenantContext tenant, CancellationToken cancellationToken) =>
 {
     try { await antiforgery.ValidateRequestAsync(context); }
     catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
@@ -498,6 +505,8 @@ var createClub = clubs.MapPost("/", async (CreateClubRequest request, HttpContex
         IsActive = true, CreatedAt = now, UpdatedAt = now,
     };
     db.Clubs.Add(club);
+    // R6.8: con el rol restringido el RLS de la auditoría exige el ámbito del club nuevo (antes sólo pasaba como dueño o superusuario).
+    await TenantDatabaseScope.BeginAsync(db, tenant, club.Id, cancellationToken);
     db.FunctionalAuditEvents.Add(new FunctionalAuditEvent
     {
         AuditId = Guid.NewGuid(), OccurredAt = now, ClubId = club.Id,

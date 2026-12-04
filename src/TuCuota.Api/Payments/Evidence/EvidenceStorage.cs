@@ -23,6 +23,8 @@ public sealed class EvidenceStorageOptions
     public string? AccessKey { get; set; }
     public string? SecretKey { get; set; }
     public string Region { get; set; } = "us-east-1";
+    /// <summary>VersityGW (desarrollo) usa rutas; los buckets de Railway (entorno de prueba, R6.8) usan subdominio virtual.</summary>
+    public bool ForcePathStyle { get; set; } = true;
 
     public bool IsConfigured => ServiceUrl is not null && !string.IsNullOrWhiteSpace(Bucket)
         && !string.IsNullOrWhiteSpace(AccessKey) && !string.IsNullOrWhiteSpace(SecretKey);
@@ -40,7 +42,7 @@ public sealed class S3EvidenceStore : IEvidenceStore, IDisposable
         _bucket = options.Bucket!;
         _client = new AmazonS3Client(new BasicAWSCredentials(options.AccessKey, options.SecretKey), new AmazonS3Config
         {
-            ServiceURL = options.ServiceUrl!.ToString(), ForcePathStyle = true, AuthenticationRegion = options.Region,
+            ServiceURL = options.ServiceUrl!.ToString(), ForcePathStyle = options.ForcePathStyle, AuthenticationRegion = options.Region,
             UseHttp = options.ServiceUrl.Scheme == Uri.UriSchemeHttp,
         });
     }
