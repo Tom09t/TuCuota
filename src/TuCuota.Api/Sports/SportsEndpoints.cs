@@ -176,11 +176,28 @@ public static class SportsEndpoints
                 sports.PlayerProfiles.Add(profile);
             }
             else if (profile.Email is null && playerEmail is not null) { profile.Email = playerEmail; profile.UpdatedAt = now; }
-            var enrollment = new Enrollment { Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId,
-                ProfileId = profile.Id, CategoryId = category.Id, IsActive = true, CreatedAt = now, UpdatedAt = now };
-            sports.Enrollments.Add(enrollment); sports.AuditEvents.Add(NewAudit(context, clubId, disciplineId,
-                "player-enrollment.created", "Enrollment", enrollment.Id,
-                new { PlayerId = player.Id, ProfileId = profile.Id, CategoryId = category.Id }));
+            // CON-027: volver a inscribir a un jugador eliminado recupera su inscripción (y su historial) en la disciplina.
+            var enrollment = await sports.Enrollments.IgnoreQueryFilters().SingleOrDefaultAsync(item => item.ClubId == clubId
+                && item.DisciplineId == disciplineId && item.ProfileId == profile.Id && item.DeletedAt != null, cancellationToken);
+            if (enrollment is not null)
+            {
+                if (enrollment.CategoryId != category.Id)
+                    sports.CategoryChanges.Add(new CategoryChange { Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId, EnrollmentId = enrollment.Id,
+                        PreviousCategoryId = enrollment.CategoryId, NewCategoryId = category.Id, ChangedAt = now });
+                enrollment.CategoryId = category.Id; enrollment.IsActive = true; enrollment.InactivatedAt = null; enrollment.DeletedAt = null;
+                enrollment.DeletedBy = null; enrollment.UpdatedAt = now;
+                profile.FirstName = firstName; profile.LastName = lastName; profile.UpdatedAt = now;
+                sports.AuditEvents.Add(NewAudit(context, clubId, disciplineId, "player-enrollment.restored", "Enrollment", enrollment.Id,
+                    new { PlayerId = player.Id, ProfileId = profile.Id, CategoryId = category.Id }));
+            }
+            else
+            {
+                enrollment = new Enrollment { Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId,
+                    ProfileId = profile.Id, CategoryId = category.Id, IsActive = true, CreatedAt = now, UpdatedAt = now };
+                sports.Enrollments.Add(enrollment); sports.AuditEvents.Add(NewAudit(context, clubId, disciplineId,
+                    "player-enrollment.created", "Enrollment", enrollment.Id,
+                    new { PlayerId = player.Id, ProfileId = profile.Id, CategoryId = category.Id }));
+            }
             await sports.SaveChangesAsync(cancellationToken);
             foreach (var (fullName, email) in guardians)
             {
@@ -206,6 +223,7 @@ public static class SportsEndpoints
         var profiles = ignoreFilters ? sports.PlayerProfiles.IgnoreQueryFilters() : sports.PlayerProfiles;
         var categories = ignoreFilters ? sports.Categories.IgnoreQueryFilters() : sports.Categories;
         return from enrollment in enrollments
+               where enrollment.DeletedAt == null
                join profile in profiles on new { enrollment.ClubId, Id = enrollment.ProfileId } equals new { profile.ClubId, profile.Id }
                join player in sports.Players on profile.PlayerId equals player.Id
                join category in categories on new { enrollment.ClubId, enrollment.DisciplineId, Id = enrollment.CategoryId }

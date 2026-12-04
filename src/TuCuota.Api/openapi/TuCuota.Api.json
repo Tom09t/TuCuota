@@ -141,6 +141,39 @@
         }
       }
     },
+    "/api/sports/enrollments/{enrollmentId}": {
+      "delete": {
+        "tags": [
+          "TuCuota.Api"
+        ],
+        "operationId": "DeletePlayerEnrollment",
+        "parameters": [
+          {
+            "name": "enrollmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
     "/api/sports/enrollments/{enrollmentId}/category": {
       "put": {
         "tags": [
@@ -6074,6 +6107,59 @@
         "responses": {
           "201": {
             "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardianLinkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Conflict"
+          }
+        }
+      }
+    },
+    "/api/sports/guardian-links/{linkId}": {
+      "put": {
+        "tags": [
+          "GuardianLinkEndpoints"
+        ],
+        "operationId": "UpdateGuardianLink",
+        "parameters": [
+          {
+            "name": "linkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGuardianLinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
@@ -14727,6 +14813,21 @@
         "properties": {
           "isActive": {
             "type": "boolean"
+          }
+        }
+      },
+      "UpdateGuardianLinkRequest": {
+        "required": [
+          "guardianFullName",
+          "guardianEmail"
+        ],
+        "type": "object",
+        "properties": {
+          "guardianFullName": {
+            "type": "string"
+          },
+          "guardianEmail": {
+            "type": "string"
           }
         }
       },

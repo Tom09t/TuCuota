@@ -30,6 +30,8 @@ public static class GuardianLinkEndpoints
             .Produces<List<GuardianLinkResponse>>().Produces(403);
         group.MapPost("/", CreateAsync).RequireAuthorization("DisciplineAdministrator").WithName("CreateGuardianLink")
             .Produces<GuardianLinkResponse>(201).ProducesValidationProblem().Produces(400).Produces(403).Produces(404).Produces(409);
+        group.MapPut("/{linkId:guid}", UpdateAsync).RequireAuthorization("DisciplineAdministrator").WithName("UpdateGuardianLink")
+            .Produces<GuardianLinkResponse>().ProducesValidationProblem().Produces(400).Produces(403).Produces(404).Produces(409);
         group.MapPost("/{linkId:guid}/revoke", RevokeAsync).RequireAuthorization("DisciplineAdministrator").WithName("RevokeGuardianLink")
             .Produces<GuardianLinkResponse>().ProducesValidationProblem().Produces(400).Produces(403).Produces(404).Produces(409);
     }
@@ -44,7 +46,7 @@ public static class GuardianLinkEndpoints
                               equals new { enrollment.ClubId, enrollment.DisciplineId, enrollment.Id }
                           join profile in sports.PlayerProfiles on new { enrollment.ClubId, Id = enrollment.ProfileId }
                               equals new { profile.ClubId, profile.Id }
-                          where enrollmentId == null || link.EnrollmentId == enrollmentId
+                          where (enrollmentId == null || link.EnrollmentId == enrollmentId) && enrollment.DeletedAt == null
                           select new { link, PlayerName = profile.LastName + ", " + profile.FirstName })
             .AsNoTracking().ToListAsync(ct);
         await sports.Database.CommitTransactionAsync(ct);
@@ -72,7 +74,7 @@ public static class GuardianLinkEndpoints
 
         var enrollment = await (from item in sports.Enrollments
                                 join profile in sports.PlayerProfiles on new { item.ClubId, Id = item.ProfileId } equals new { profile.ClubId, profile.Id }
-                                where item.Id == request.EnrollmentId && item.ClubId == clubId && item.DisciplineId == disciplineId
+                                where item.Id == request.EnrollmentId && item.ClubId == clubId && item.DisciplineId == disciplineId && item.DeletedAt == null
                                 select new { item.Id, item.IsActive, PlayerName = profile.LastName + ", " + profile.FirstName })
             .AsNoTracking().SingleOrDefaultAsync(ct);
         if (enrollment is null) return Results.NotFound();
@@ -100,6 +102,55 @@ public static class GuardianLinkEndpoints
         return Results.Created($"/api/sports/guardian-links/{link.Id}", ToResponse(link, enrollment.PlayerName, guardian));
     }
 
+    /// <summary>
+    /// CON-027: editar un responsable. Si sólo cambia el nombre se actualiza la identidad; si cambia el correo se revoca el vínculo
+    /// y se crea otro con el correo nuevo (no se reescribe el correo de una identidad que puede estar verificada o compartida).
+    /// </summary>
+    private static async Task<IResult> UpdateAsync(Guid linkId, UpdateGuardianLinkRequest request, HttpContext context, IAntiforgery antiforgery,
+        AccessDbContext access, SportsDbContext sports, TenantContext tenant, CancellationToken ct)
+    {
+        if (!await HasValidAntiforgeryAsync(antiforgery, context)) return Results.BadRequest(new { code = "invalid_antiforgery_token" });
+        if (context.User.FindFirstValue("identity_type") != "tenant" || tenant.DisciplineId is not Guid disciplineId) return Results.Forbid();
+        var clubId = tenant.ClubId;
+        var fullName = (request.GuardianFullName ?? string.Empty).Trim(); var email = NormalizeEmail(request.GuardianEmail);
+        var errors = new Dictionary<string, string[]>();
+        if (fullName.Length is < 1 or > 200) errors["guardianFullName"] = ["El nombre del responsable es obligatorio (hasta 200 caracteres)."];
+        if (email is null) errors["guardianEmail"] = ["El correo del responsable no es válido."];
+        if (errors.Count > 0) return Results.ValidationProblem(errors);
+        await JoinAccessTransactionAsync(access, sports, clubId, disciplineId, ct);
+        var row = await (from link in sports.GuardianLinks
+                         join enrollment in sports.Enrollments on new { link.ClubId, link.DisciplineId, Id = link.EnrollmentId }
+                             equals new { enrollment.ClubId, enrollment.DisciplineId, enrollment.Id }
+                         join profile in sports.PlayerProfiles on new { enrollment.ClubId, Id = enrollment.ProfileId } equals new { profile.ClubId, profile.Id }
+                         where link.Id == linkId && link.ClubId == clubId && link.DisciplineId == disciplineId && enrollment.DeletedAt == null
+                         select new { link, PlayerName = profile.LastName + ", " + profile.FirstName }).SingleOrDefaultAsync(ct);
+        if (row is null) return Results.NotFound();
+        if (row.link.RevokedAt is not null) return Results.Conflict(new { code = "guardian_link_already_revoked" });
+        var current = await access.Guardians.IgnoreQueryFilters().SingleAsync(x => x.ClubId == clubId && x.Id == row.link.GuardianId, ct);
+        var now = DateTimeOffset.UtcNow; var actorId = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+        if (string.Equals(current.NormalizedEmail, email!.ToUpperInvariant(), StringComparison.Ordinal))
+        {
+            if (current.FullName != fullName)
+            {
+                current.FullName = fullName; current.UpdatedAt = now;
+                access.FunctionalAuditEvents.Add(AccessAudit(context, clubId, disciplineId, "guardian.updated", current.Id, new { FullName = fullName }));
+                await access.SaveChangesAsync(ct);
+            }
+            return Results.Ok(ToResponse(row.link, row.PlayerName, current));
+        }
+        var guardian = await EnsureGuardianAsync(access, context, clubId, disciplineId, fullName, email, now, ct);
+        if (await sports.GuardianLinks.AnyAsync(x => x.EnrollmentId == row.link.EnrollmentId && x.GuardianId == guardian.Id && x.RevokedAt == null, ct))
+            return Results.Conflict(new { code = "guardian_link_already_active" });
+        row.link.RevokedAt = now; row.link.RevokedBy = actorId; row.link.RevocationReason = "Correo del responsable modificado";
+        sports.AuditEvents.Add(SportsAudit(context, clubId, disciplineId, "guardian-link.revoked", row.link.Id,
+            new { row.link.EnrollmentId, row.link.GuardianId, Reason = row.link.RevocationReason }));
+        var replacement = new GuardianLink { Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId, EnrollmentId = row.link.EnrollmentId,
+            GuardianId = guardian.Id, CreatedAt = now, CreatedBy = actorId };
+        sports.GuardianLinks.Add(replacement); sports.AuditEvents.Add(LinkAudit(context, clubId, disciplineId, replacement));
+        await sports.SaveChangesAsync(ct);
+        return Results.Ok(ToResponse(replacement, row.PlayerName, guardian));
+    }
+
     private static async Task<IResult> RevokeAsync(Guid linkId, RevokeGuardianLinkRequest request, HttpContext context, IAntiforgery antiforgery,
         AccessDbContext access, SportsDbContext sports, TenantContext tenant, CancellationToken ct)
     {
@@ -119,10 +170,6 @@ public static class GuardianLinkEndpoints
                          select new { link, PlayerName = profile.LastName + ", " + profile.FirstName }).SingleOrDefaultAsync(ct);
         if (row is null) { await sports.Database.RollbackTransactionAsync(ct); return Results.NotFound(); }
         if (row.link.RevokedAt is not null) { await sports.Database.RollbackTransactionAsync(ct); return Results.Conflict(new { code = "guardian_link_already_revoked" }); }
-        // CON-026: una inscripción activa siempre conserva al menos un contacto para el portal.
-        var enrollmentActive = await sports.Enrollments.AnyAsync(x => x.Id == row.link.EnrollmentId && x.IsActive, ct);
-        if (enrollmentActive && !await sports.GuardianLinks.AnyAsync(x => x.EnrollmentId == row.link.EnrollmentId && x.Id != row.link.Id && x.RevokedAt == null, ct))
-        { await sports.Database.RollbackTransactionAsync(ct); return Results.Conflict(new { code = "last_guardian_link" }); }
         var actorId = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
         row.link.RevokedAt = DateTimeOffset.UtcNow; row.link.RevokedBy = actorId; row.link.RevocationReason = reason;
         sports.AuditEvents.Add(SportsAudit(context, tenant.ClubId, disciplineId, "guardian-link.revoked", row.link.Id,

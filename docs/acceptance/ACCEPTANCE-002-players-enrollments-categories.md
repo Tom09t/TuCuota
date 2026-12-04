@@ -108,6 +108,16 @@
 **Entonces** el correo del jugador es obligatorio
 **Y** el jugador queda como contacto del portal con ese correo.
 
+### AC-002-16 — Eliminar jugador
+
+**Dado** un jugador inscripto que ya tiene cuotas
+**Cuando** el administrador intenta eliminarlo
+**Entonces** el backend lo rechaza y la pantalla ofrece inactivarlo
+**Pero dado** un jugador que nunca tuvo cuotas
+**Cuando** el administrador confirma la advertencia y lo elimina
+**Entonces** deja de verse en el padrón y sus responsables pierden el acceso
+**Y** si se lo vuelve a inscribir se recupera la inscripción (CON-027).
+
 ## Trazabilidad
 
-Cada escenario deriva de `SPEC-002`, DEC-013–018, DEC-027–029, RN-0071–0101, RN-0154–0171, CON-005 y CON-013; AC-002-10, AC-002-14 y AC-002-15, de CON-026.
+Cada escenario deriva de `SPEC-002`, DEC-013–018, DEC-027–029, RN-0071–0101, RN-0154–0171, CON-005 y CON-013; AC-002-10, AC-002-14 y AC-002-15, de CON-026; AC-002-16, de CON-027.

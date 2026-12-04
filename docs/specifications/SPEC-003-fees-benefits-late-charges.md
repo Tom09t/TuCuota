@@ -34,6 +34,7 @@ Incluye importes base, excepciones económicas, becas, generación automática, 
 - Cada disciplina configura un único día mensual de generación y otro de vencimiento, compartidos por sus categorías e independientes de otras disciplinas.
 - La generación es automática y usa importes y beneficios vigentes para inscripciones habilitadas, respetando los estados del club y la disciplina.
 - No existe generación mensual manual y se impide duplicar una cuota para la misma inscripción y período.
+- Inactivar una inscripción después de generada la cuota del mes conserva esa cuota. Al reactivarla, si la generación del mes ya corrió, se genera en ese momento la cuota del mes de reactivación; los meses siguientes siguen el calendario normal (CON-027).
 - Cada ejecución registra resultado, errores y cuotas generadas.
 - Cada cuota conserva su fecha de vencimiento aunque cambie la configuración posterior.
 

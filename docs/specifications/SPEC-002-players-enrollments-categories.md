@@ -53,6 +53,8 @@ Incluye alta individual e importación, datos personales, identidad global por D
 - La baja se realiza exclusivamente por inscripción y disciplina.
 - No existe una operación que dé de baja simultáneamente al jugador de todas las disciplinas del club.
 - La baja conserva cuotas, pagos e historial y no afecta otras disciplinas o clubes.
+- Una inscripción puede inactivarse (y reactivarse desde la sección de jugadores inactivos) o eliminarse. Eliminar sólo se permite si nunca tuvo cuotas; si tiene, se rechaza y se ofrece inactivar. La eliminación saca al jugador del padrón y revoca sus responsables, conservando únicamente la auditoría; inscribirlo de nuevo en la disciplina recupera esa inscripción (CON-027).
+- Toda acción destructiva (inactivar, eliminar, quitar responsables, inactivar categorías o administradores) pide confirmación con una advertencia (CON-027).
 
 ## Autorización
 
@@ -72,6 +74,6 @@ Incluye alta individual e importación, datos personales, identidad global por D
 
 - DEC-013–DEC-018, DEC-027–DEC-029.
 - RN-0071–RN-0101, RN-0154–RN-0171.
-- CON-005, CON-013, CON-026.
+- CON-005, CON-013, CON-026, CON-027.
 - `MATERIAL_REVIEW_03.md`.
 

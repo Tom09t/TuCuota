@@ -11,4 +11,7 @@ public sealed class Enrollment
     public required DateTimeOffset CreatedAt { get; init; }
     public required DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? InactivatedAt { get; set; }
+    /// <summary>Eliminación lógica (CON-027): sale del padrón y no genera cuotas; cuotas, pagos e historial se conservan.</summary>
+    public DateTimeOffset? DeletedAt { get; set; }
+    public string? DeletedBy { get; set; }
 }

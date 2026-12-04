@@ -1,4 +1,4 @@
-import { ReactNode, useId, useState } from 'react';
+import { ReactNode, useEffect, useId, useRef, useState } from 'react';
 
 export type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 
@@ -48,12 +48,34 @@ export function usePaged<T>(items: T[], size = 20) {
   return { items: items.slice(current * size, current * size + size), page: current, pages, total: items.length, size, setPage };
 }
 
-export function Pager({ page, pages, total, size, setPage }: { page: number; pages: number; total: number; size: number; setPage: (page: number) => void }) {
-  if (total <= size) return null;
+export function Pager({ page, pages, total, size, setPage, always }: { page: number; pages: number; total: number; size: number; setPage: (page: number) => void; always?: boolean }) {
+  if (total <= size && !always) return null;
+  if (total === 0) return null;
   return <nav className="pager" aria-label="Paginado">
     <span>{page * size + 1}–{Math.min(total, (page + 1) * size)} de {total}</span>
     <button type="button" className="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Anterior</button>
     <span aria-live="polite">Página {page + 1} de {pages}</span>
     <button type="button" className="secondary" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>Siguiente</button>
   </nav>;
+}
+
+/** CON-027: advertencia antes de toda acción destructiva. Diálogo modal accesible (no usa window.confirm). */
+export type ConfirmOptions = { title: string; message: string; confirmLabel?: string };
+type PendingConfirm = ConfirmOptions & { resolve: (accepted: boolean) => void };
+let showConfirm: ((pending: PendingConfirm) => void) | null = null;
+
+export function confirmAction(options: ConfirmOptions): Promise<boolean> {
+  return new Promise(resolve => { if (showConfirm) showConfirm({ ...options, resolve }); else resolve(false); });
+}
+
+export function ConfirmHost() {
+  const [pending, setPending] = useState<PendingConfirm | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null); const titleId = useId(); const messageId = useId();
+  useEffect(() => { showConfirm = setPending; return () => { showConfirm = null; }; }, []);
+  useEffect(() => { if (pending && dialog.current && !dialog.current.open) dialog.current.showModal(); }, [pending]);
+  const close = (accepted: boolean) => { pending?.resolve(accepted); dialog.current?.close(); setPending(null); };
+  return <dialog ref={dialog} className="confirm-dialog" aria-labelledby={titleId} aria-describedby={messageId} onCancel={event => { event.preventDefault(); close(false); }}>
+    {pending && <><h2 id={titleId}><span aria-hidden="true">⚠ </span>{pending.title}</h2><p id={messageId}>{pending.message}</p>
+      <div className="dialog-actions"><button type="button" className="secondary" autoFocus onClick={() => close(false)}>Cancelar</button><button type="button" className="danger-solid" onClick={() => close(true)}>{pending.confirmLabel ?? 'Confirmar'}</button></div></>}
+  </dialog>;
 }

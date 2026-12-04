@@ -68,6 +68,7 @@ public sealed class SportsDbContext(DbContextOptions<SportsDbContext> options, T
             entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever();
             entity.HasAlternateKey(item => new { item.ClubId, item.DisciplineId, item.Id });
             entity.HasIndex(item => new { item.ClubId, item.DisciplineId, item.ProfileId }).IsUnique();
+            entity.Property(item => item.DeletedBy).HasMaxLength(200);
             entity.HasOne<ClubPlayerProfile>().WithMany().HasForeignKey(item => new { item.ClubId, item.ProfileId })
                 .HasPrincipalKey(item => new { item.ClubId, item.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<SportsCategory>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.CategoryId })
