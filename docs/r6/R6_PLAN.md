@@ -60,6 +60,7 @@ Ninguna se resuelve por presunción (AGENTS.md). Se listan con una propuesta. E1
 | **E13** | Agrupamiento de incidentes | SPEC-014 pendientes | **Aprobada por Tomi el 2026-12-03.** Mismo tipo + disciplina + proveedor mientras haya un incidente abierto; lo resuelven el superadministrador o la recuperación automática verificada (para disponibilidad) |
 | E14 | Credenciales de prueba | ADR-0002, DEC-170 | Al llegar a R6.4: una aplicación Marketplace de prueba en Mercado Pago (client id/secret de test y secreto de webhooks) y dos usuarios de prueba (vendedor y comprador). Se cargan como secretos del entorno, nunca en el repo |
 | E15 | Pago de liquidaciones comerciales por pasarela | SPEC-005 pendientes, R4_GATE_CORRECTION | **Diferir** a un corte posterior: no es Split (el cobro es de la plataforma) y el superadministrador ya registra el pago externo. Queda abierta la evidencia correspondiente |
+| **E16** | Medios de pago del responsable | Pedido de Tomi, 2026-12-04 | **Aprobada por Tomi el 2026-12-04.** Tarjetas de débito y crédito: se cargan en la página de Mercado Pago como invitado, sin cuenta MP (no requiere desarrollo). QR: un QR dinámico de un solo uso por pago en el portal, vence en 60 minutos, mismo cargo del 5% (`marketplace_fee`); el administrador de la disciplina carga el domicilio y TuCuota da de alta sucursal y caja en su cuenta. Implementado con el simulador: `R6_QR.md`. Falta validarlo en el sandbox |
 
 ## Criterios transversales
 

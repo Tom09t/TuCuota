@@ -30,9 +30,13 @@ public static class GatewayConnectionPolicy
 public enum ConnectionStartFailure { None, Throttled, ProviderUnavailable }
 public sealed record ConnectionChallengeResult(ConnectionStartFailure Failure, Guid ChallengeId, int ExpiresInSeconds, int ResendAfterSeconds, string MaskedEmail);
 public sealed record ConnectionCompletion(bool Succeeded, string? Error, GatewayConnection? Connection);
-public sealed record ActiveConnection(Guid Id, string AccessToken);
+/// <summary>Cuenta vigente para cobrar. <c>QrPosExternalId</c> es la caja para QR; sin ella la disciplina sólo cobra por la página de la pasarela.</summary>
+public sealed record ActiveConnection(Guid Id, string AccessToken, string? QrPosExternalId = null);
 /// <summary>Disponibilidad para iniciar un cobro: la conexión utilizable o el motivo por el que no lo es (SPEC-018).</summary>
 public sealed record ConnectionAvailability(ActiveConnection? Connection, string? Reason);
+/// <summary>Domicilio real de la sucursal que pide la pasarela para habilitar QR.</summary>
+public sealed record QrLocation(string Name, string StreetName, string StreetNumber, string CityName, string StateName, decimal? Latitude, decimal? Longitude);
+public enum QrConfigurationFailure { None, NoActiveConnection, GatewayRejected, GatewayUnavailable }
 
 /// <summary>
 /// R6.3 — Cuenta receptora por disciplina (SPEC-017; E4–E6). Activar o cambiar la cuenta exige un OTP enviado al correo del administrador
@@ -237,6 +241,49 @@ public sealed partial class GatewayConnectionService(IPaymentGateway gateway, Pa
         return ended;
     }
 
+    /// <summary>
+    /// Pago con QR (aprobado por Tomi el 2026-12-04): da de alta una sucursal y una caja en la cuenta receptora vigente. Los identificadores
+    /// externos salen del id de la conexión, así repetir el alta no duplica nada en la pasarela. Una cuenta nueva necesita su propio alta.
+    /// </summary>
+    public async Task<(QrConfigurationFailure Failure, GatewayConnection? Connection)> ConfigureQrAsync(Guid clubId, Guid disciplineId, string administratorId,
+        QrLocation location, string? sessionId, string correlationId, CancellationToken ct)
+    {
+        var connection = await LoadAsync(clubId, disciplineId, x => x.Status == ConnectionStatuses.Active && x.Provider == gateway.Provider, ct);
+        if (connection is null) return (QrConfigurationFailure.NoActiveConnection, null);
+        var suffix = connection.Id.ToString("N");
+        GatewayQrPointOfSale pos;
+        try
+        {
+            pos = await gateway.CreateQrPointOfSaleAsync(new GatewayQrPointOfSaleRequest(protector.Unprotect(connection.EncryptedAccessToken),
+                connection.SellerAccountId, location.Name, "TCS" + suffix, "TCP" + suffix, location.StreetName, location.StreetNumber, location.CityName,
+                location.StateName, location.Latitude, location.Longitude, $"qr-pos-{suffix}"), ct);
+        }
+        catch (GatewayAuthorizationException exception)
+        {
+            LogQrFailed(logger, connection.Id, exception.Message);
+            return (QrConfigurationFailure.GatewayRejected, null);
+        }
+        catch (Exception exception) when (exception is GatewayUnavailableException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            LogQrFailed(logger, connection.Id, exception.Message);
+            return (QrConfigurationFailure.GatewayUnavailable, null);
+        }
+        var address = $"{location.StreetName} {location.StreetNumber}, {location.CityName}, {location.StateName}";
+        await using var transaction = await payments.Database.BeginTransactionAsync(ct);
+        await OnlineCheckoutService.ScopeAsync(payments, clubId, disciplineId, ct);
+        var stored = await payments.Connections.FromSqlInterpolated(
+            $"SELECT * FROM payments.connections WHERE \"Id\" = {connection.Id} AND \"Status\" = 'Active' FOR UPDATE").SingleOrDefaultAsync(ct);
+        if (stored is null) { await transaction.RollbackAsync(ct); return (QrConfigurationFailure.NoActiveConnection, null); }
+        var previous = stored.QrPosExternalId is null ? null : new { stored.QrStoreId, stored.QrPosExternalId, stored.QrAddress };
+        stored.QrStoreId = pos.StoreId; stored.QrPosExternalId = pos.PosExternalId; stored.QrAddress = address;
+        stored.QrConfiguredAt = clock.GetUtcNow(); stored.QrConfiguredBy = administratorId; stored.Version++;
+        payments.AuditEvents.Add(Audit(clubId, disciplineId, administratorId, sessionId, correlationId, "payment.connection.qr_configured", "GatewayConnection",
+            stored.Id.ToString(), previous, new { stored.QrStoreId, stored.QrPosExternalId, stored.QrAddress }));
+        await payments.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        return (QrConfigurationFailure.None, stored);
+    }
+
     /// <summary>Cuenta vigente para iniciar un cobro, con el token descifrado. <c>null</c> si la disciplina no tiene cuenta operativa.</summary>
     public async Task<ActiveConnection?> GetActiveAsync(Guid clubId, Guid disciplineId, CancellationToken ct) =>
         (await AvailabilityAsync(clubId, disciplineId, ct)).Connection;
@@ -254,7 +301,7 @@ public sealed partial class GatewayConnectionService(IPaymentGateway gateway, Pa
         if (setting.RevalidateSince is { } since && (connection.LastCheckedAt is null || connection.LastCheckedAt < since))
             return new(null, "gateway_connection_validating");
         if (connection.Health != ConnectionHealth.Operational) return new(null, "gateway_connection_suspended");
-        return new(new ActiveConnection(connection.Id, protector.Unprotect(connection.EncryptedAccessToken)), null);
+        return new(new ActiveConnection(connection.Id, protector.Unprotect(connection.EncryptedAccessToken), connection.QrPosExternalId), null);
     }
 
     /// <summary>Configuración vigente del proveedor (versión más reciente) o los valores aprobados en E7.</summary>
@@ -600,6 +647,9 @@ public sealed partial class GatewayConnectionService(IPaymentGateway gateway, Pa
         ResourceType = resourceType, ResourceId = resourceId, Result = result, PreviousValues = previous is null ? null : JsonSerializer.Serialize(previous),
         NewValues = JsonSerializer.Serialize(values), CorrelationId = correlationId, SchemaVersion = 1,
     };
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "QR point of sale for connection {ConnectionId} failed: {Error}")]
+    private static partial void LogQrFailed(ILogger logger, Guid connectionId, string error);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Gateway connection link {ChallengeId} failed: {Result}")]
     private static partial void LogLinkFailed(ILogger logger, Guid challengeId, string result);

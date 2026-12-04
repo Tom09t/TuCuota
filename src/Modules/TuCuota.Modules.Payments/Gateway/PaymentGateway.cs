@@ -11,9 +11,19 @@ public sealed record GatewayCheckoutItem(Guid FeeId, string Title, decimal Amoun
 /// <summary>Pedido de sesión de pago. <c>ExternalReference</c> es el identificador del checkout y vuelve en cada consulta.</summary>
 /// <remarks><c>SellerAccessToken</c> es el token de la cuenta receptora de la disciplina (R6.3): el cobro se acredita en esa cuenta y el
 /// cargo de servicio (<c>MarketplaceFee</c>) en la de TuCuota.</remarks>
+/// <remarks><c>Channel</c> = <see cref="CheckoutChannels.Qr"/> pide un QR dinámico de un solo uso para la caja <c>QrPosExternalId</c>.</remarks>
 public sealed record GatewayCheckoutRequest(Guid CheckoutId, Guid ClubId, Guid DisciplineId, string ExternalReference, string Currency,
     IReadOnlyList<GatewayCheckoutItem> Items, decimal Total, decimal MarketplaceFee, DateTimeOffset ExpiresAt, string IdempotencyKey, string ReturnUrl,
-    string SellerAccessToken);
+    string SellerAccessToken, string Channel = CheckoutChannels.Redirect, string? QrPosExternalId = null);
+
+/// <summary>
+/// Alta de sucursal y caja en la cuenta receptora para cobrar con QR. Mercado Pago exige el domicilio real de la sucursal (impuestos).
+/// <c>ExternalStoreId</c> y <c>ExternalPosId</c> son identificadores propios, estables por conexión, que hacen idempotente el alta.
+/// </summary>
+public sealed record GatewayQrPointOfSaleRequest(string SellerAccessToken, string SellerAccountId, string Name, string ExternalStoreId, string ExternalPosId,
+    string StreetName, string StreetNumber, string CityName, string StateName, decimal? Latitude, decimal? Longitude, string IdempotencyKey);
+
+public sealed record GatewayQrPointOfSale(string StoreId, string PosExternalId);
 
 /// <summary>Credenciales de la cuenta receptora obtenidas por OAuth. Nunca salen del backend ni se guardan sin cifrar.</summary>
 public sealed record GatewaySellerCredentials(string AccessToken, string? RefreshToken, DateTimeOffset ExpiresAt, string SellerAccountId)
@@ -27,7 +37,8 @@ public sealed record GatewaySellerAccount(string SellerAccountId, string Label);
 /// <summary>R6.5 — Resultado de verificar una cuenta receptora sin cobrar (SPEC-018). <c>Reason</c> explica por qué no puede cobrar.</summary>
 public sealed record GatewaySellerCheck(bool CanCollect, string? Reason);
 
-public sealed record GatewayCheckoutSession(string ProviderReference, string RedirectUrl, DateTimeOffset ExpiresAt);
+/// <summary>Sesión abierta en la pasarela. <c>QrData</c> sólo existe en el canal QR: es el contenido a mostrar como código.</summary>
+public sealed record GatewayCheckoutSession(string ProviderReference, string RedirectUrl, DateTimeOffset ExpiresAt, string? QrData = null);
 
 /// <summary>Resultado autoritativo de la pasarela para una sesión.</summary>
 public enum GatewayPaymentState
@@ -117,6 +128,12 @@ public interface IPaymentGateway
     /// dinero. <see cref="GatewayUnavailableException"/> si el proveedor no responde: el resultado nunca se presume.
     /// </summary>
     Task<GatewaySettlement> GetSettlementAsync(string externalReference, string sellerAccessToken, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Pago con QR — crea (o reutiliza) la sucursal y la caja en la cuenta receptora. <see cref="GatewayAuthorizationException"/> si el token
+    /// no autoriza; <see cref="GatewayUnavailableException"/> si el proveedor no responde o rechaza los datos.
+    /// </summary>
+    Task<GatewayQrPointOfSale> CreateQrPointOfSaleAsync(GatewayQrPointOfSaleRequest request, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -179,11 +196,16 @@ public sealed class SimulatedPaymentGateway(TimeProvider clock) : IPaymentGatewa
     {
         if (Unavailable) throw new GatewayUnavailableException("simulated gateway unavailable");
         var seller = SellerFor(request.SellerAccessToken);
+        // La caja se exige por pedido, no contra el registro en memoria: el entorno de prueba reinicia el simulador con cada deploy.
+        if (request.Channel == CheckoutChannels.Qr && string.IsNullOrEmpty(request.QrPosExternalId))
+            throw new GatewayUnavailableException("simulated_pos_not_found");
         var session = _byIdempotencyKey.GetOrAdd(request.IdempotencyKey, _ =>
         {
             var reference = "sim-" + Guid.NewGuid().ToString("N");
             _sessions[reference] = new SimulatedCheckout(request, seller);
-            return new GatewayCheckoutSession(reference, $"{BaseUrl}/{reference}", request.ExpiresAt);
+            // El QR simulado lleva la referencia: la página del simulador hace de billetera que lo escanea y paga.
+            return new GatewayCheckoutSession(reference, $"{BaseUrl}/{reference}", request.ExpiresAt,
+                request.Channel == CheckoutChannels.Qr ? $"{QrPrefix}{reference}" : null);
         });
         return Task.FromResult(session);
     }
@@ -202,6 +224,20 @@ public sealed class SimulatedPaymentGateway(TimeProvider clock) : IPaymentGatewa
             return Task.FromResult(new GatewayCheckoutStatus(session.State, session.PaymentId, session.PaidAmount, session.Request.Currency,
                 session.ConfirmedAt, session.Detail));
         }
+    }
+
+    public const string QrPrefix = "TUCUOTA-SIMQR:";
+    private readonly ConcurrentDictionary<(string Seller, string PosId), GatewayQrPointOfSaleRequest> _pointsOfSale = new();
+
+    public Task<GatewayQrPointOfSale> CreateQrPointOfSaleAsync(GatewayQrPointOfSaleRequest request, CancellationToken cancellationToken)
+    {
+        if (Unavailable) throw new GatewayUnavailableException("simulated gateway unavailable");
+        var seller = SellerFor(request.SellerAccessToken);
+        if (seller != request.SellerAccountId) throw new GatewayAuthorizationException("token belongs to another seller");
+        if (string.IsNullOrWhiteSpace(request.StreetName) || string.IsNullOrWhiteSpace(request.CityName) || string.IsNullOrWhiteSpace(request.StateName))
+            throw new GatewayUnavailableException("simulated_store_location_invalid");
+        _pointsOfSale[(seller, request.ExternalPosId)] = request;
+        return Task.FromResult(new GatewayQrPointOfSale("simstore-" + request.ExternalStoreId, request.ExternalPosId));
     }
 
     /// <summary>Costo de pasarela simulado sobre el importe cobrado (Mercado Pago cobró 4,10% en el sandbox el 2026-12-03).</summary>

@@ -9,6 +9,17 @@ public static class GatewayProviders
 }
 
 /// <summary>
+/// Canal con el que el responsable paga un checkout. <see cref="Redirect"/>: página de la pasarela (Checkout Pro, tarjeta como invitado).
+/// <see cref="Qr"/>: código QR dinámico de un solo uso que se paga con cualquier billetera compatible (MP, MODO, apps bancarias).
+/// </summary>
+public static class CheckoutChannels
+{
+    public const string Redirect = "Redirect";
+    public const string Qr = "Qr";
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal) { Redirect, Qr };
+}
+
+/// <summary>
 /// Estados de un checkout online (SPEC-004, SPEC-019). Sólo <see cref="Approved"/> cancela cuotas; ningún tiempo interno equivale a
 /// cancelación del proveedor: un checkout vencido sigue <see cref="Pending"/> hasta que la pasarela confirme su resultado.
 /// </summary>
@@ -70,6 +81,10 @@ public sealed class OnlineCheckout
     public required Guid GuardianId { get; init; }
     public required string Provider { get; init; }
     public required string Status { get; set; }
+    /// <summary>Canal de pago elegido por el responsable (<see cref="CheckoutChannels"/>).</summary>
+    public string Channel { get; init; } = CheckoutChannels.Redirect;
+    /// <summary>Contenido del QR dinámico (EMVCo) que entrega la pasarela para el canal <see cref="CheckoutChannels.Qr"/>.</summary>
+    public string? QrData { get; set; }
     public required string Currency { get; init; }
     /// <summary>Cuotas más recargos: lo que se imputa a las cuotas y percibe la disciplina antes del costo de pasarela.</summary>
     public required decimal FeesTotal { get; init; }
@@ -291,6 +306,12 @@ public sealed class GatewayConnection
     public DateTimeOffset? LastCheckedAt { get; set; }
     public string? LastCheckError { get; set; }
     public DateTimeOffset? HealthChangedAt { get; set; }
+    /// <summary>Pago con QR: sucursal y caja creadas en la cuenta receptora. Sin caja, la disciplina no ofrece QR.</summary>
+    public string? QrStoreId { get; set; }
+    public string? QrPosExternalId { get; set; }
+    public string? QrAddress { get; set; }
+    public DateTimeOffset? QrConfiguredAt { get; set; }
+    public string? QrConfiguredBy { get; set; }
     public long Version { get; set; }
 }
 

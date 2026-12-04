@@ -41,6 +41,69 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
     public async ValueTask DisposeAsync() => await _postgres.DisposeAsync();
 
     [Fact]
+    [Trait("SPEC", "SPEC-017;SPEC-019")]
+    public async Task GuardianPaysWithQrOnlyWhereTheDisciplineConfiguredItsPointOfSale()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var factory = CreateFactory();
+        var s = await SetUpAsync(factory, ct);
+        var guardian = s.Guardian;
+
+        // Sin sucursal y caja dadas de alta, la disciplina cobra sólo por la página de la pasarela.
+        var before = await PostAsync<PortalPaymentPreviewResponse>(guardian, "/api/portal/payment-preview",
+            new PortalPaymentPreviewRequest([s.SofiaFutsalFee]), HttpStatusCode.OK, portal: true);
+        Assert.True(before.OnlinePaymentAvailable); Assert.False(before.QrPaymentAvailable);
+        var notConfigured = await SendAsync(guardian, HttpMethod.Post, "/api/portal/checkouts", new CreatePortalCheckoutRequest([s.SofiaFutsalFee], "Qr"),
+            HttpStatusCode.UnprocessableEntity, portal: true, idempotencyKey: "qr-key-0001");
+        Assert.Contains("qr_not_configured", await notConfigured.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        Assert.Equal("Pending", await FeeStatusAsync(s.SofiaFutsalFee, ct));
+        await SendAsync(guardian, HttpMethod.Post, "/api/portal/checkouts", new CreatePortalCheckoutRequest([s.SofiaFutsalFee], "Efectivo"),
+            HttpStatusCode.BadRequest, portal: true, idempotencyKey: "qr-key-0002");
+
+        // Domicilio obligatorio; sólo el administrador de la disciplina da de alta la caja, y queda auditado.
+        var invalid = await SendAsync(s.FutsalAdmin, HttpMethod.Post, "/api/payments/connection/qr", new ConfigureQrRequest("Futsal", "", "123", "Rosario", "Santa Fe"),
+            HttpStatusCode.BadRequest);
+        Assert.Contains("streetName", await invalid.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        await SendAsync(s.Delegate, HttpMethod.Post, "/api/payments/connection/qr", new ConfigureQrRequest("Futsal", "Mitre", "123", "Rosario", "Santa Fe"),
+            HttpStatusCode.Forbidden);
+        var configured = await PostAsync<GatewayConnectionStatusResponse>(s.FutsalAdmin, "/api/payments/connection/qr",
+            new ConfigureQrRequest("Futsal", "Mitre", "123", "Rosario", "Santa Fe"), HttpStatusCode.OK);
+        Assert.True(configured.Active!.QrEnabled); Assert.Equal("Mitre 123, Rosario, Santa Fe", configured.Active.QrAddress);
+        Assert.Equal(1L, await ScalarAsync("""SELECT count(*) FROM payments.audit_events WHERE "Action" = 'payment.connection.qr_configured'""", ct));
+        // Repetir el alta reutiliza los mismos identificadores externos.
+        var again = await PostAsync<GatewayConnectionStatusResponse>(s.FutsalAdmin, "/api/payments/connection/qr",
+            new ConfigureQrRequest("Futsal", "Mitre", "125", "Rosario", "Santa Fe"), HttpStatusCode.OK);
+        Assert.Equal("Mitre 125, Rosario, Santa Fe", again.Active!.QrAddress);
+        Assert.Equal(1L, await ScalarAsync("""SELECT count(DISTINCT "QrPosExternalId") FROM payments.connections WHERE "QrPosExternalId" IS NOT NULL""", ct));
+
+        // QR único por pago, mismo 5% y vencimiento de 60 minutos; la clave idempotente no se reutiliza con otro canal.
+        var after = await PostAsync<PortalPaymentPreviewResponse>(guardian, "/api/portal/payment-preview",
+            new PortalPaymentPreviewRequest([s.SofiaFutsalFee]), HttpStatusCode.OK, portal: true);
+        Assert.True(after.QrPaymentAvailable);
+        var hockeyPreview = await PostAsync<PortalPaymentPreviewResponse>(guardian, "/api/portal/payment-preview",
+            new PortalPaymentPreviewRequest([s.SofiaHockeyFee]), HttpStatusCode.OK, portal: true);
+        Assert.False(hockeyPreview.QrPaymentAvailable);
+        var created = await SendAsync(guardian, HttpMethod.Post, "/api/portal/checkouts", new CreatePortalCheckoutRequest([s.SofiaFutsalFee], "Qr"),
+            HttpStatusCode.Created, portal: true, idempotencyKey: "qr-key-0003");
+        var qr = (await created.Content.ReadFromJsonAsync<OnlineCheckoutResponse>(ct))!;
+        Assert.Equal("Qr", qr.Channel); Assert.Equal("Pending", qr.Status); Assert.Equal(10500m, qr.Total);
+        Assert.Equal(qr.CreatedAt.AddMinutes(60), qr.ExpiresAt);
+        Assert.StartsWith(SimulatedPaymentGateway.QrPrefix, qr.QrData, StringComparison.Ordinal);
+        await SendAsync(guardian, HttpMethod.Post, "/api/portal/checkouts", new CreatePortalCheckoutRequest([s.SofiaFutsalFee]),
+            HttpStatusCode.Conflict, portal: true, idempotencyKey: "qr-key-0003");
+        var replay = await SendAsync(guardian, HttpMethod.Post, "/api/portal/checkouts", new CreatePortalCheckoutRequest([s.SofiaFutsalFee], "Qr"),
+            HttpStatusCode.OK, portal: true, idempotencyKey: "qr-key-0003");
+        Assert.Equal(qr.QrData, (await replay.Content.ReadFromJsonAsync<OnlineCheckoutResponse>(ct))!.QrData);
+
+        // Escanear y pagar: la cuota se imputa igual que en la página de la pasarela, y el QR deja de mostrarse.
+        using (var payer = Client(factory))
+            await SendAsync(payer, HttpMethod.Post, $"/api/dev/gateway-simulator/{Reference(qr)}", new ResolveSimulatedCheckoutRequest("approve", null), HttpStatusCode.OK);
+        var paid = await GetAsync(guardian, qr.Id);
+        Assert.Equal("Approved", paid.Status); Assert.NotNull(paid.PaymentId); Assert.Null(paid.QrData);
+        Assert.Equal("Paid", await FeeStatusAsync(s.SofiaFutsalFee, ct));
+    }
+
+    [Fact]
     [Trait("SPEC", "SPEC-004;SPEC-005;SPEC-017;SPEC-019")]
     [Trait("AC", "AC-004-01;AC-004-02;AC-004-03;AC-005-06;AC-005-08")]
     public async Task GuardianPaysOnlineOnceAndFailedOrUncertainResultsNeverSettleFees()

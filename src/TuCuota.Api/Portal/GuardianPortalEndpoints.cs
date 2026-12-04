@@ -265,13 +265,15 @@ public static class GuardianPortalEndpoints
         }).ToList();
         var singleDiscipline = view.Fees.Select(f => f.DisciplineId).Distinct().Count() == 1;
         var online = context.RequestServices.GetService<IPaymentGateway>() is not null;
-        var connected = true; string? unavailableReason = null;
+        var connected = true; string? unavailableReason = null; var qr = false;
         if (online && singleDiscipline && context.RequestServices.GetService<TuCuota.Api.Payments.GatewayConnectionService>() is { } connections)
         {
             // R6.3: sólo cobra online la disciplina con cuenta receptora operativa (SPEC-017).
             context.RequestServices.GetRequiredService<TenantContext>().SetDiscipline(clubId, view.Fees[0].DisciplineId);
             // R6.5: tampoco durante una suspensión temporal o un bloqueo global (SPEC-018); las cuotas siguen visibles y se pagan en el club.
-            unavailableReason = (await connections.AvailabilityAsync(clubId, view.Fees[0].DisciplineId, ct)).Reason;
+            var availability = await connections.AvailabilityAsync(clubId, view.Fees[0].DisciplineId, ct);
+            unavailableReason = availability.Reason;
+            qr = availability.Connection?.QrPosExternalId is not null;
             connected = unavailableReason is null;
             online = connected;
         }
@@ -282,7 +284,7 @@ public static class GuardianPortalEndpoints
             : "Para pagar online elegí cuotas de una sola disciplina. También podés abonarlas en el club.";
         var total = items.Sum(x => x.TotalDue); var serviceCharge = items.Sum(x => x.ServiceCharge);
         return Results.Ok(new PortalPaymentPreviewResponse(asOf, "ARS", items, total, online, notice, ServiceChargePolicy.Rate, serviceCharge,
-            total + serviceCharge, singleDiscipline));
+            total + serviceCharge, singleDiscipline, online && qr));
     }
 
     private static async Task<IResult> SignOutAsync(HttpContext context, IAntiforgery antiforgery, AccessDbContext access, TimeProvider clock,
