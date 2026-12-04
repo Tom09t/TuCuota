@@ -34,6 +34,7 @@ No se identificaron licencias bloqueadas entre las dependencias directas aprobad
 | MSW | 3.0.7 | MIT | Pruebas | Admitido |
 | Playwright Test | 1.65.1 | Apache-2.0 | Pruebas E2E | Admitido |
 | axe-core | 4.14.1 | MPL-2.0 | Pruebas de accesibilidad | Condicional |
+| @fontsource-variable/inter (Inter) | 5.3.0 | OFL-1.1 | Tipografía del frontend, servida desde el propio bundle | Admitido; fuente incluida sin servicios de terceros (`docs/ui/UI_VISUAL_SYSTEM.md`) |
 | actions/checkout | 7.0.1 (`3d3c42e5aac5ba805825da76410c181273ba90b1`) | MIT | CI documental | Admitido; fijado por SHA |
 
 ## Tratamiento de axe-core
