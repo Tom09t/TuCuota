@@ -18,7 +18,11 @@ import type { FinancialEvidenceResponse, UncertainPaymentResponse } from './api/
 import type { GatewayConnectionResponse } from './api/generated';
 import { createResolutionType, getReconciliationSettings, listActiveResolutionTypes, listClubReconciliationDifferences, listClubReconciliationRuns, listInternalNotifications, listReconciliationDifferences, listReconciliationRuns, listResolutionTypes, listSettlements, reopenDifference, resolveDifference, setReconciliationSettings, startDifferenceReview, startReconciliationRun, startReconciliationRunAsSuperadministrator, updateResolutionType } from './api/generated';
 import type { InternalNotificationResponse, ReconciliationDifferenceResponse, ReconciliationRunResponse, StartReconciliationRunRequest } from './api/generated';
+import '@fontsource-variable/inter/wght.css';
 import './styles.css';
+import { applyThemePreference, readThemePreference, ThemeSwitcher } from './theme';
+
+applyThemePreference(readThemePreference());
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const credentials: RequestInit = { credentials: 'include' };
@@ -800,6 +804,15 @@ function GuardianPortal() {
   </main>;
 }
 
+const roleLabels: Record<string, string> = { Superadministrator: 'Superadministración', Delegate: 'Delegado del club', DisciplineAdministrator: 'Administración de disciplina' };
+
+/** Sección activa del panel según `#hash`, para que atrás y adelante del navegador funcionen. */
+function useHashView() {
+  const [hash, setHash] = useState(() => location.hash.slice(1));
+  useEffect(() => { const update = () => setHash(location.hash.slice(1)); window.addEventListener('hashchange', update); return () => window.removeEventListener('hashchange', update); }, []);
+  return hash;
+}
+
 function App() {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [clubSlug, setClubSlug] = useState('');
   const [recoveryClub, setRecoveryClub] = useState(''); const [recoveryEmail, setRecoveryEmail] = useState('');
@@ -838,9 +851,21 @@ function App() {
   const updateIdentity = useMutation({ mutationFn: async () => updateTenantClubIdentity({ displayName, logoUrl: logoUrl || null, primaryColor, secondaryColor, coverImageUrl: coverImageUrl || null }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['club-identity'] }) });
   useEffect(() => { if (clubIdentity.data) { setDisplayName(clubIdentity.data.displayName); setLogoUrl(clubIdentity.data.logoUrl ?? ''); setPrimaryColor(clubIdentity.data.primaryColor); setSecondaryColor(clubIdentity.data.secondaryColor); setCoverImageUrl(clubIdentity.data.coverImageUrl ?? ''); } }, [clubIdentity.data]);
   const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
+  const hashView = useHashView();
 
-  return <main><header><p className="eyebrow">R2 · Acceso tenant-aware</p><h1>Sistema Tu Cuota</h1><p>Administración segura por club.</p></header>
-    {!session.isSuccess ? <><section aria-labelledby="login-title"><h2 id="login-title">Iniciar sesión</h2><form onSubmit={submit(() => login.mutate())}>
+  const role = session.data?.role;
+  const isDisciplineAdministrator = role === 'DisciplineAdministrator';
+  const isTenant = isDelegate || isDisciplineAdministrator;
+  const views: { id: string; label: string }[] = isSuperadministrator
+    ? [{ id: 'clubes', label: 'Clubes' }, { id: 'comercial', label: 'Centro comercial' }, { id: 'pagos', label: 'Pagos y conciliación' }, { id: 'configuracion', label: 'Configuración' }, { id: 'buzon', label: 'Buzón de prueba' }]
+    : isTenant ? [{ id: 'tablero', label: 'Tablero financiero' }, { id: 'padron', label: 'Padrón deportivo' }, { id: 'cuotas', label: 'Cuotas' }, { id: 'pagos', label: 'Pagos' },
+      { id: 'comercial', label: 'Centro comercial' }, { id: 'responsables', label: 'Responsables' }, isDelegate ? { id: 'club', label: 'Club' } : { id: 'disciplina', label: 'Disciplina' }, { id: 'buzon', label: 'Buzón de prueba' }]
+    : [];
+  const view = views.find(item => item.id === hashView) ?? views[0];
+
+  if (!session.isSuccess) return <main className="auth"><header><p className="eyebrow">Tu Cuota</p><h1>Ingresar</h1><p>Administración de cuotas por club.</p></header>
+    <ThemeSwitcher className="theme-corner" />
+<section aria-labelledby="login-title"><h2 id="login-title">Iniciar sesión</h2><form onSubmit={submit(() => login.mutate())}>
       <label>Club <span className="hint">Dejar vacío para superadministración</span><input autoComplete="organization" value={clubSlug} onChange={event => setClubSlug(event.target.value.toLowerCase())} placeholder="slug-del-club" /></label>
       <label>Correo<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} /></label>
       <label>Contraseña<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} /></label>
@@ -850,40 +875,49 @@ function App() {
         {requestRecovery.isSuccess && <p role="status">Si la cuenta existe, enviamos las instrucciones de recuperación.</p>}
         <h3>Usar enlace de recuperación</h3><form onSubmit={submit(() => completeRecovery.mutate())}><label>Token<input required value={recoveryToken} onChange={event => setRecoveryToken(event.target.value)} /></label><label>Nueva contraseña<input type="password" required minLength={12} value={newPassword} onChange={event => setNewPassword(event.target.value)} /></label><button disabled={completeRecovery.isPending || recoveryClub.length < 2}>Cambiar contraseña</button></form>
         {completeRecovery.isSuccess && <p role="status">Contraseña actualizada. Ya podés iniciar sesión.</p>}{completeRecovery.isError && <p role="alert">El enlace es inválido o venció.</p>}
-      </section></> : <>
-      <div className="session"><span>{session.data.email} · {session.data.role}{session.data.clubSlug ? ` · /${session.data.clubSlug}` : ''}</span><button className="secondary" onClick={() => logout.mutate()}>Cerrar sesión</button></div>
-      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <SportsRegistry canWrite={session.data.role === 'DisciplineAdministrator'} />}
-      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <BillingFoundation canWrite={session.data.role === 'DisciplineAdministrator'} />}
-      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <BillingBenefits canWrite={session.data.role === 'DisciplineAdministrator'} />}
-      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <TenantCommercial canWrite={session.data.role === 'DisciplineAdministrator'} />}
-      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <ExternalPayments canWrite={session.data.role === 'DisciplineAdministrator'} />}
-      {session.data.role === 'DisciplineAdministrator' && <OnlineCollectionAccount />}
-      {session.data.role === 'DisciplineAdministrator' && <UncertainPayments superadmin={false} />}
+      </section>
+    <p className="scope">Sin datos reales, Producción ni operaciones financieras.</p></main>;
+
+  const at = (id: string) => view?.id === id;
+  return <div className="shell">
+    <aside className="sidebar">
+      <div className="brand"><span className="brand-mark" aria-hidden="true">TC</span><span className="brand-text"><strong>{session.data.clubSlug ?? 'Tu Cuota'}</strong><span>{roleLabels[session.data.role ?? ''] ?? session.data.role}</span></span></div>
+      <nav className="nav" aria-label="Secciones">{views.map(item => <a key={item.id} href={`#${item.id}`} aria-current={item.id === view?.id ? 'page' : undefined}>{item.label}</a>)}</nav>
+      <div className="sidebar-footer"><ThemeSwitcher /><span className="account">{session.data.email}</span><button className="secondary" onClick={() => logout.mutate()}>Cerrar sesión</button></div>
+    </aside>
+    <main className="content">
+      <header className="page-header"><p className="eyebrow">{roleLabels[session.data.role ?? ''] ?? 'Tu Cuota'}</p><h1>{view?.label ?? 'Tu Cuota'}</h1></header>
       <InternalNotifications />
-      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <Reconciliation canWrite={session.data.role === 'DisciplineAdministrator'} />}
-      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <FinancialDashboard isDelegate={isDelegate} />}
-      {(isDelegate || session.data.role === 'DisciplineAdministrator') && <GuardianLinks canWrite={session.data.role === 'DisciplineAdministrator'} />}
-      <TestMailbox />
-      {isSuperadministrator ? <><section aria-labelledby="club-title"><h2 id="club-title">Clubes</h2><form onSubmit={submit(() => addClub.mutate())} className="club-form">
+      {isTenant && at('tablero') && <FinancialDashboard isDelegate={isDelegate} />}
+      {isTenant && at('padron') && <SportsRegistry canWrite={isDisciplineAdministrator} />}
+      {isTenant && at('cuotas') && <><BillingFoundation canWrite={isDisciplineAdministrator} /><BillingBenefits canWrite={isDisciplineAdministrator} /></>}
+      {isTenant && at('pagos') && <><ExternalPayments canWrite={isDisciplineAdministrator} />{isDisciplineAdministrator && <><OnlineCollectionAccount /><UncertainPayments superadmin={false} /></>}<Reconciliation canWrite={isDisciplineAdministrator} /></>}
+      {isTenant && at('comercial') && <TenantCommercial canWrite={isDisciplineAdministrator} />}
+      {isTenant && at('responsables') && <GuardianLinks canWrite={isDisciplineAdministrator} />}
+      {at('buzon') && <TestMailbox />}
+      {isSuperadministrator && at('clubes') && <>
+        <section aria-labelledby="club-title"><h2 id="club-title">Clubes</h2><form onSubmit={submit(() => addClub.mutate())} className="club-form">
         <label>Nombre<input required minLength={2} maxLength={200} value={name} onChange={event => setName(event.target.value)} /></label><label>Slug<input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={slug} onChange={event => setSlug(event.target.value.toLowerCase())} /></label><button disabled={addClub.isPending}>Crear club</button></form>
         {addClub.isError && <p role="alert">No fue posible crear el club. Verificá el slug.</p>}<label>Motivo para cambiar el estado<input minLength={3} maxLength={500} value={clubStatusReason} onChange={event => setClubStatusReason(event.target.value)} /></label><ul>{clubs.data?.map(club => <li key={club.id}><div><strong>{club.name}</strong><span>/{club.slug} · {club.isActive ? 'Activo' : 'Inactivo'}</span></div><button className={club.isActive ? 'danger' : 'secondary'} disabled={changeClubStatus.isPending || clubStatusReason.length < 3} onClick={() => changeClubStatus.mutate({ id: club.id, active: club.isActive })}>{club.isActive ? 'Inactivar' : 'Reactivar'}</button></li>)}</ul>{changeClubStatus.isError && <p role="alert">No fue posible cambiar el estado del club.</p>}</section>
-        <CommercialCenter clubs={clubs.data ?? []} />
-        <PaymentProviderSettings />
-        <UncertainPayments superadmin />
-        <EvidenceRetentionSettings />
-        <ReconciliationAdmin clubs={clubs.data ?? []} />
         <section aria-labelledby="delegate-title"><h2 id="delegate-title">Primer delegado</h2><form onSubmit={submit(() => addDelegate.mutate())}>
           <label>Club<select required value={delegateClub} onChange={event => setDelegateClub(event.target.value)}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label>
           <label>Correo<input type="email" required value={delegateEmail} onChange={event => setDelegateEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={delegatePassword} onChange={event => setDelegatePassword(event.target.value)} /></label><button disabled={addDelegate.isPending}>Crear primer delegado</button>
         </form>{addDelegate.isSuccess && <p role="status">Delegado creado.</p>}{addDelegate.isError && <p role="alert">No fue posible crear el delegado; el club puede ya tener uno.</p>}</section>
-        <section aria-labelledby="discipline-admin-title"><h2 id="discipline-admin-title">Primer administrador de disciplina</h2><form onSubmit={submit(() => addFirstDisciplineAdministrator.mutate())}><label>Club<select required value={adminClub} onChange={event => { setAdminClub(event.target.value); setAdminDiscipline(''); }}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label><label>Disciplina<select required value={adminDiscipline} onChange={event => setAdminDiscipline(event.target.value)}><option value="">Seleccionar</option>{availableDisciplines.data?.filter(item => item.isActive).map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><label>Correo<input type="email" required value={adminEmail} onChange={event => setAdminEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={adminPassword} onChange={event => setAdminPassword(event.target.value)} /></label><button disabled={addFirstDisciplineAdministrator.isPending}>Crear primer administrador</button></form>{addFirstDisciplineAdministrator.isSuccess && <p role="status">Administrador creado.</p>}{addFirstDisciplineAdministrator.isError && <p role="alert">No fue posible crear el administrador.</p>}</section></>
-        : isDelegate ? <><section aria-labelledby="tenant-create-title"><h2 id="tenant-create-title">Agregar delegado</h2><form onSubmit={submit(() => addTenantDelegate.mutate())}>
+        <section aria-labelledby="discipline-admin-title"><h2 id="discipline-admin-title">Primer administrador de disciplina</h2><form onSubmit={submit(() => addFirstDisciplineAdministrator.mutate())}><label>Club<select required value={adminClub} onChange={event => { setAdminClub(event.target.value); setAdminDiscipline(''); }}><option value="">Seleccionar</option>{clubs.data?.map(club => <option value={club.id} key={club.id}>{club.name}</option>)}</select></label><label>Disciplina<select required value={adminDiscipline} onChange={event => setAdminDiscipline(event.target.value)}><option value="">Seleccionar</option>{availableDisciplines.data?.filter(item => item.isActive).map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><label>Correo<input type="email" required value={adminEmail} onChange={event => setAdminEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={adminPassword} onChange={event => setAdminPassword(event.target.value)} /></label><button disabled={addFirstDisciplineAdministrator.isPending}>Crear primer administrador</button></form>{addFirstDisciplineAdministrator.isSuccess && <p role="status">Administrador creado.</p>}{addFirstDisciplineAdministrator.isError && <p role="alert">No fue posible crear el administrador.</p>}</section></>}
+      {isSuperadministrator && at('comercial') && <CommercialCenter clubs={clubs.data ?? []} />}
+      {isSuperadministrator && at('pagos') && <><UncertainPayments superadmin /><ReconciliationAdmin clubs={clubs.data ?? []} /></>}
+      {isSuperadministrator && at('configuracion') && <><PaymentProviderSettings /><EvidenceRetentionSettings /></>}
+      {isDelegate && at('club') && <>
+        <section aria-labelledby="tenant-create-title"><h2 id="tenant-create-title">Agregar delegado</h2><form onSubmit={submit(() => addTenantDelegate.mutate())}>
           <label>Correo<input type="email" required value={newDelegateEmail} onChange={event => setNewDelegateEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={newDelegatePassword} onChange={event => setNewDelegatePassword(event.target.value)} /></label><button disabled={addTenantDelegate.isPending}>Agregar delegado</button>
         </form>{addTenantDelegate.isError && <p role="alert">No fue posible agregar el delegado.</p>}</section>
         <section aria-labelledby="tenant-title"><h2 id="tenant-title">Delegados de {session.data.clubSlug}</h2><label>Motivo para la baja<input required minLength={3} maxLength={500} value={deactivationReason} onChange={event => setDeactivationReason(event.target.value)} /></label><ul>{delegates.data?.map(delegate => <li key={delegate.id}><div><strong>{delegate.email}</strong><span>{delegate.isActive ? 'Activo' : 'Inactivo'}</span></div>{delegate.isActive && <button className="danger" disabled={deactivateDelegate.isPending || deactivationReason.length < 3} onClick={() => deactivateDelegate.mutate(delegate.id)}>Desactivar</button>}</li>)}</ul>{deactivateDelegate.isError && <p role="alert">No se puede desactivar al último delegado activo.</p>}{delegates.isError && <p role="alert">No fue posible consultar los delegados del club.</p>}</section>
         <section aria-labelledby="disciplines-title"><h2 id="disciplines-title">Disciplinas</h2><form onSubmit={submit(() => addDiscipline.mutate())} className="club-form"><label>Nombre<input required minLength={2} maxLength={200} value={disciplineName} onChange={event => setDisciplineName(event.target.value)} /></label><label>Slug<input required pattern="[a-z0-9-]+" minLength={2} maxLength={100} value={disciplineSlug} onChange={event => setDisciplineSlug(event.target.value.toLowerCase())} /></label><button disabled={addDiscipline.isPending}>Crear disciplina</button></form><ul>{disciplines.data?.map(discipline => <li key={discipline.id}><strong>{discipline.name}</strong><span>/{discipline.slug} · {discipline.isActive ? 'Activa' : 'Inactiva'}</span></li>)}</ul>{addDiscipline.isError && <p role="alert">No fue posible crear la disciplina.</p>}{disciplines.isError && <p role="alert">No fue posible consultar las disciplinas.</p>}</section>
-        <section aria-labelledby="identity-title"><h2 id="identity-title">Identidad visual</h2><form onSubmit={submit(() => updateIdentity.mutate())}><label>Nombre visible<input required minLength={2} maxLength={200} value={displayName} onChange={event => setDisplayName(event.target.value)} /></label><label>URL HTTPS del logotipo<input type="url" value={logoUrl} onChange={event => setLogoUrl(event.target.value)} /></label><label>Color principal<input type="color" value={primaryColor} onChange={event => setPrimaryColor(event.target.value.toUpperCase())} /></label><label>Color secundario<input type="color" value={secondaryColor} onChange={event => setSecondaryColor(event.target.value.toUpperCase())} /></label><label>URL HTTPS de portada<input type="url" value={coverImageUrl} onChange={event => setCoverImageUrl(event.target.value)} /></label><button disabled={updateIdentity.isPending}>Guardar identidad</button></form>{updateIdentity.isSuccess && <p role="status">Identidad actualizada.</p>}{updateIdentity.isError && <p role="alert">No fue posible actualizar la identidad.</p>}</section></>
-        : <section aria-labelledby="discipline-scope-title"><h2 id="discipline-scope-title">Ámbito de disciplina</h2>{currentDiscipline.data && <p><strong>{currentDiscipline.data.name}</strong> · /{currentDiscipline.data.slug}</p>}<h3>Agregar administrador</h3><form onSubmit={submit(() => addDisciplineAdministrator.mutate())}><label>Correo<input type="email" required value={disciplineAdminEmail} onChange={event => setDisciplineAdminEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={disciplineAdminPassword} onChange={event => setDisciplineAdminPassword(event.target.value)} /></label><button disabled={addDisciplineAdministrator.isPending}>Agregar administrador</button></form><h3>Administradores</h3><label>Motivo para la baja<input minLength={3} maxLength={500} value={disciplineAdminReason} onChange={event => setDisciplineAdminReason(event.target.value)} /></label><ul>{disciplineAdministrators.data?.map(item => <li key={item.id}><div><strong>{item.email}</strong><span>{item.isActive ? 'Activo' : 'Inactivo'}</span></div>{item.isActive && <button className="danger" disabled={deactivateDisciplineAdministrator.isPending || disciplineAdminReason.length < 3} onClick={() => deactivateDisciplineAdministrator.mutate(item.id)}>Desactivar</button>}</li>)}</ul>{deactivateDisciplineAdministrator.isError && <p role="alert">No se puede desactivar al último administrador activo.</p>}{addDisciplineAdministrator.isError && <p role="alert">No fue posible agregar el administrador.</p>}{(currentDiscipline.isError || disciplineAdministrators.isError) && <p role="alert">No fue posible consultar el ámbito asignado.</p>}</section>}
-    </>}<p className="scope">Sin datos reales, Producción ni operaciones financieras.</p></main>;
+        <section aria-labelledby="identity-title"><h2 id="identity-title">Identidad visual</h2><form onSubmit={submit(() => updateIdentity.mutate())}><label>Nombre visible<input required minLength={2} maxLength={200} value={displayName} onChange={event => setDisplayName(event.target.value)} /></label><label>URL HTTPS del logotipo<input type="url" value={logoUrl} onChange={event => setLogoUrl(event.target.value)} /></label><label>Color principal<input type="color" value={primaryColor} onChange={event => setPrimaryColor(event.target.value.toUpperCase())} /></label><label>Color secundario<input type="color" value={secondaryColor} onChange={event => setSecondaryColor(event.target.value.toUpperCase())} /></label><label>URL HTTPS de portada<input type="url" value={coverImageUrl} onChange={event => setCoverImageUrl(event.target.value)} /></label><button disabled={updateIdentity.isPending}>Guardar identidad</button></form>{updateIdentity.isSuccess && <p role="status">Identidad actualizada.</p>}{updateIdentity.isError && <p role="alert">No fue posible actualizar la identidad.</p>}</section></>}
+      {isDisciplineAdministrator && at('disciplina') && <>
+        <section aria-labelledby="discipline-scope-title"><h2 id="discipline-scope-title">Ámbito de disciplina</h2>{currentDiscipline.data && <p><strong>{currentDiscipline.data.name}</strong> · /{currentDiscipline.data.slug}</p>}<h3>Agregar administrador</h3><form onSubmit={submit(() => addDisciplineAdministrator.mutate())}><label>Correo<input type="email" required value={disciplineAdminEmail} onChange={event => setDisciplineAdminEmail(event.target.value)} /></label><label>Contraseña temporal<input type="password" required minLength={12} value={disciplineAdminPassword} onChange={event => setDisciplineAdminPassword(event.target.value)} /></label><button disabled={addDisciplineAdministrator.isPending}>Agregar administrador</button></form><h3>Administradores</h3><label>Motivo para la baja<input minLength={3} maxLength={500} value={disciplineAdminReason} onChange={event => setDisciplineAdminReason(event.target.value)} /></label><ul>{disciplineAdministrators.data?.map(item => <li key={item.id}><div><strong>{item.email}</strong><span>{item.isActive ? 'Activo' : 'Inactivo'}</span></div>{item.isActive && <button className="danger" disabled={deactivateDisciplineAdministrator.isPending || disciplineAdminReason.length < 3} onClick={() => deactivateDisciplineAdministrator.mutate(item.id)}>Desactivar</button>}</li>)}</ul>{deactivateDisciplineAdministrator.isError && <p role="alert">No se puede desactivar al último administrador activo.</p>}{addDisciplineAdministrator.isError && <p role="alert">No fue posible agregar el administrador.</p>}{(currentDiscipline.isError || disciplineAdministrators.isError) && <p role="alert">No fue posible consultar el ámbito asignado.</p>}</section></>}
+      <p className="scope">Sin datos reales, Producción ni operaciones financieras.</p>
+    </main>
+  </div>;
 }
 createRoot(document.getElementById('root')!).render(<StrictMode><QueryClientProvider client={queryClient}>{location.pathname.startsWith('/portal') ? <GuardianPortal /> : location.pathname.startsWith('/simulador-pago/autorizar') ? <GatewayAuthorizationSimulator /> : location.pathname.startsWith('/simulador-pago/') ? <GatewaySimulator /> : <App />}</QueryClientProvider></StrictMode>);
