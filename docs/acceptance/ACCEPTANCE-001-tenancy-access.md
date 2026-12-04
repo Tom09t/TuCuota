@@ -108,6 +108,21 @@
 **Entonces** todo se crea en una sola operación y cada administrador ingresa con su ámbito
 **Y** si algún dato es inválido o un correo se repite dentro del club, no se crea nada.
 
+### AC-001-15 — Gestión de administradores
+
+**Dado** un superadministrador
+**Cuando** consulta los administradores
+**Entonces** ve los de club y de disciplina de todos los clubes, con club, disciplina y estado
+**Y** puede agregar más en cualquier momento, restablecer su contraseña, darlos de baja o reactivarlos con motivo auditado
+**Pero** un administrador de club no accede a esa gestión global.
+
+### AC-001-16 — Slug automático de disciplina
+
+**Dado** un administrador del club
+**Cuando** crea una disciplina indicando sólo su nombre
+**Entonces** el sistema genera el identificador
+**Y** si ya existe uno igual en el club, agrega un sufijo numérico.
+
 ## Trazabilidad
 
-Cada escenario deriva de `SPEC-001`, DEC-001–012, DEC-019–026, RN-0001–0070, RN-0102–0153 y CON-004–014; AC-001-13 y AC-001-14 derivan de CON-022 y CON-023.
+Cada escenario deriva de `SPEC-001`, DEC-001–012, DEC-019–026, RN-0001–0070, RN-0102–0153 y CON-004–014; AC-001-13 y AC-001-14 derivan de CON-022 y CON-023; AC-001-15 y AC-001-16, de CON-025.
