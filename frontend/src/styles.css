@@ -188,6 +188,12 @@ details.detail[open] > summary { margin-bottom: .75rem; }
 details.detail dd { font-size: 1rem; }
 caption { text-align: left; font-weight: 600; padding-bottom: .5rem; }
 .stack:has(> table) { overflow-x: auto; }
+.row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; }
+.row-actions select { width: auto; min-width: 9rem; }
+form.form-grid { max-width: 46rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); align-items: end; }
+form.form-grid > button { grid-column: 1 / -1; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .75rem; font-size: .87rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.pager > span:first-child { margin-right: auto; }
 form.filters { display: grid; max-width: none; grid-template-columns: repeat(auto-fit, minmax(11rem, 14rem)); gap: .75rem 1rem; align-items: end; }
 
 @media (min-width: 40.01rem) {
