@@ -927,7 +927,7 @@ function GuardianPortal() {
         <div className="actions"><button disabled={verify.isPending}>Ver cuotas</button><button type="button" className="secondary" onClick={() => { setChallenge(null); setCode(''); }}>Pedir otro código</button></div></form>}
       {(start.isError || sendCode.isError) && <p role="alert">No fue posible continuar. Revisá los datos o esperá un momento antes de volver a intentar.</p>}
       {verify.isError && <p role="alert">El código es incorrecto o venció. Podés pedir uno nuevo.</p>}
-    </section><p className="scope">Sin datos reales, Producción ni operaciones financieras.</p></main>;
+    </section><p className="powered-by">Pagos con <Wordmark /></p><p className="scope">Sin datos reales, Producción ni operaciones financieras.</p></main>;
 
   const data = fees.data;
   return <main className={shell} style={brandStyle ?? undefined}><ThemeSwitcher className="theme-corner" />
@@ -958,9 +958,12 @@ function GuardianPortal() {
     {preferences.data && <section aria-labelledby="portal-preferences-title"><details className="detail"><summary id="portal-preferences-title">Avisos por correo</summary>
       <ul>{preferences.data.map(item => <li key={item.type}><label><input type="checkbox" checked={item.enabled} disabled={item.critical || savePreference.isPending} onChange={event => savePreference.mutate({ type: item.type, enabled: event.target.checked })} />{item.label}</label>{item.critical && <span className="hint">Obligatorio para ingresar</span>}</li>)}</ul>
       {savePreference.isError && <p role="alert">No fue posible guardar la preferencia.</p>}</details></section>}
-    <p className="scope">Sin datos reales, Producción ni operaciones financieras.</p>
+    <p className="powered-by">Pagos con <Wordmark /></p><p className="scope">Sin datos reales, Producción ni operaciones financieras.</p>
   </main>;
 }
+
+/** Logo de TuCuota: "tu" en el color principal y "cuota" en el secundario de la marca. */
+function Wordmark() { return <span className="wordmark" role="img" aria-label="tucuota"><span className="wm-tu">tu</span><span className="wm-cuota">cuota</span></span>; }
 
 /** CON-028 — Encabezado del portal con escudo y nombre visible del club; sin escudo (o si no carga) muestra sólo el nombre. */
 function ClubBanner({ name, logoUrl }: { name: string; logoUrl?: string | null }) {
@@ -1163,7 +1166,7 @@ function App() {
     : [];
   const view = views.find(item => item.id === hashView) ?? views[0];
 
-  if (!session.isSuccess) return <main className="auth"><header><p className="eyebrow">Tu Cuota</p><h1>Ingresar</h1><p>Administración de cuotas por club.</p></header>
+  if (!session.isSuccess) return <main className="auth"><header><Wordmark /><h1>Ingresar</h1><p>Administración de cuotas por club.</p></header>
     <ThemeSwitcher className="theme-corner" />
 {authView === 'login' ? <><section aria-labelledby="login-title"><h2 id="login-title">Iniciar sesión</h2><form onSubmit={submit(() => login.mutate())}>
       <label>Correo<input type="email" autoComplete="username" required value={email} onChange={event => { setEmail(event.target.value); setLoginChoices(null); }} /></label>
@@ -1184,12 +1187,12 @@ function App() {
   const at = (id: string) => view?.id === id;
   return <div className="shell">
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark" aria-hidden="true">TC</span><span className="brand-text"><strong>{session.data.clubSlug ?? 'Tu Cuota'}</strong><span>{roleLabels[session.data.role ?? ''] ?? session.data.role}</span>{currentDiscipline.data && <span className="brand-discipline">{currentDiscipline.data.name}</span>}</span></div>
+      <div className="brand"><span className="brand-text"><Wordmark />{session.data.clubSlug && <strong>{session.data.clubSlug}</strong>}<span>{roleLabels[session.data.role ?? ''] ?? session.data.role}</span>{currentDiscipline.data && <span className="brand-discipline">{currentDiscipline.data.name}</span>}</span></div>
       <nav className="nav" aria-label="Secciones">{views.map(item => <a key={item.id} href={`#${item.id}`} aria-current={item.id === view?.id ? 'page' : undefined}>{item.label}</a>)}</nav>
       <div className="sidebar-footer"><ThemeSwitcher /><span className="account">{session.data.email}</span><button className="secondary" onClick={() => logout.mutate()}>Cerrar sesión</button></div>
     </aside>
     <main className="content">
-      <header className="page-header"><p className="eyebrow">{roleLabels[session.data.role ?? ''] ?? 'Tu Cuota'}{currentDiscipline.data ? ` · ${currentDiscipline.data.name}` : ''}</p><h1>{view?.label ?? 'Tu Cuota'}</h1></header>
+      <header className="page-header"><p className="eyebrow">{roleLabels[session.data.role ?? ''] ?? 'tucuota'}{currentDiscipline.data ? ` · ${currentDiscipline.data.name}` : ''}</p><h1>{view?.label ?? 'tucuota'}</h1></header>
       <InternalNotifications />
       {isTenant && at('tablero') && <Tabs label="Tablero financiero" items={[
         { id: 'mes', label: 'Mes actual', content: <FinancialDashboard isDelegate={isDelegate} mode="current" /> },
