@@ -40,10 +40,17 @@ public sealed class MonthlyClosure
     public required Guid ContractId { get; init; }
     public required Guid ContractVersionId { get; init; }
     public required DateOnly Month { get; init; }
+    /// <summary>Cuotas pagadas por la plataforma en el mes (CON-017).</summary>
     public required int CountedPayments { get; init; }
+    /// <summary>Total de cuotas pagadas en el mes por cualquier medio, base del porcentaje.</summary>
+    public required int TotalPaidFees { get; init; }
+    public required decimal MinimumPercentage { get; init; }
+    /// <summary>Pagos por plataforma exigidos: total × porcentaje, redondeado hacia arriba.</summary>
     public required int MinimumPayments { get; init; }
-    public required string PenaltyMode { get; init; }
-    public required decimal PenaltyAmount { get; init; }
+    public required int MissingPayments { get; init; }
+    /// <summary>Promedio del importe de las cuotas pagadas del mes (sin recargos).</summary>
+    public required decimal AverageFeeAmount { get; init; }
+    public required decimal PenaltyRate { get; init; }
     public required bool GraceExempt { get; init; }
     public required decimal Charge { get; init; }
     public Guid? SettlementId { get; init; }

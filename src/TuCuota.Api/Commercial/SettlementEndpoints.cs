@@ -72,8 +72,8 @@ public static class SettlementEndpoints
         if (!await CommercialScope.BeginAsync(clubId, d, ct)) return Results.NotFound();
         var items = await d.Db.Closures.AsNoTracking().Where(x => x.ContractId == contractId).OrderByDescending(x => x.Month).ToListAsync(ct);
         await d.Db.Database.CommitTransactionAsync(ct);
-        return Results.Ok(items.Select(x => new MonthlyClosureResponse(x.Id, x.ContractId, x.ContractVersionId, x.Month, x.CountedPayments, x.MinimumPayments,
-            x.PenaltyMode, x.PenaltyAmount, x.GraceExempt, x.Charge, x.SettlementId, x.ClosedAt)).ToList());
+        return Results.Ok(items.Select(x => new MonthlyClosureResponse(x.Id, x.ContractId, x.ContractVersionId, x.Month, x.CountedPayments, x.TotalPaidFees,
+            x.MinimumPercentage, x.MinimumPayments, x.MissingPayments, x.AverageFeeAmount, x.PenaltyRate, x.GraceExempt, x.Charge, x.SettlementId, x.ClosedAt)).ToList());
     }
 
     private static async Task<IResult> ListSuspensions(Guid clubId, Guid contractId, [AsParameters] CommercialDependencies d, CancellationToken ct)

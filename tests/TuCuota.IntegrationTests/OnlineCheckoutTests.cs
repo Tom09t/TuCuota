@@ -926,7 +926,7 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         var hockeyAdmin = Client(factory); await LoginAsync(hockeyAdmin, "hockey-online@example.test", "club-online");
         // Contrato comercial del club para observar el conteo por cuota (AC-005-06).
         await SendAsync(super, HttpMethod.Post, $"/api/clubs/{club.Id}/commercial/contracts",
-            new CreateCommercialContractRequest(null, "Club Online", new DateOnly(2026, 12, 1), null, new ContractConditionsDto(10, "FixedMonthly", 1000m), null), HttpStatusCode.Created);
+            new CreateCommercialContractRequest(null, "Club Online", new DateOnly(2026, 12, 1), null, new ContractConditionsDto(10m), null), HttpStatusCode.Created);
 
         var futsalCategory = await PostAsync<SportsCategoryResponse>(futsalAdmin, "/api/sports/categories", new CreateSportsCategoryRequest("Primera"));
         var hockeyCategory = await PostAsync<SportsCategoryResponse>(hockeyAdmin, "/api/sports/categories", new CreateSportsCategoryRequest("Damas"));

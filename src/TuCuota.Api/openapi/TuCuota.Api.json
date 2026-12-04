@@ -8886,30 +8886,26 @@
       },
       "ContractConditionsDto": {
         "required": [
-          "minimumPayments",
-          "penaltyMode",
-          "penaltyAmount"
+          "minimumPercentage"
         ],
         "type": "object",
         "properties": {
-          "minimumPayments": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "penaltyMode": {
-            "type": "string"
-          },
-          "penaltyAmount": {
+          "minimumPercentage": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
               "number",
               "string"
             ],
             "format": "double"
+          },
+          "penaltyRate": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "default": 5
           }
         }
       },
@@ -8920,9 +8916,8 @@
           "status",
           "startMonth",
           "endDate",
-          "minimumPayments",
-          "penaltyMode",
-          "penaltyAmount",
+          "minimumPercentage",
+          "penaltyRate",
           "copiedFromVersionId",
           "cancellationReason",
           "confirmedBy",
@@ -8959,18 +8954,15 @@
             ],
             "format": "date"
           },
-          "minimumPayments": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "minimumPercentage": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
-              "integer",
+              "number",
               "string"
             ],
-            "format": "int32"
+            "format": "double"
           },
-          "penaltyMode": {
-            "type": "string"
-          },
-          "penaltyAmount": {
+          "penaltyRate": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
               "number",
@@ -11226,9 +11218,12 @@
           "contractVersionId",
           "month",
           "countedPayments",
+          "totalPaidFees",
+          "minimumPercentage",
           "minimumPayments",
-          "penaltyMode",
-          "penaltyAmount",
+          "missingPayments",
+          "averageFeeAmount",
+          "penaltyRate",
           "graceExempt",
           "charge",
           "settlementId",
@@ -11260,6 +11255,22 @@
             ],
             "format": "int32"
           },
+          "totalPaidFees": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "minimumPercentage": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
           "minimumPayments": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
@@ -11268,10 +11279,23 @@
             ],
             "format": "int32"
           },
-          "penaltyMode": {
-            "type": "string"
+          "missingPayments": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
           },
-          "penaltyAmount": {
+          "averageFeeAmount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "penaltyRate": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
               "number",

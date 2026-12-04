@@ -149,7 +149,7 @@ public static class CommercialEndpoints
         var current = await service.VersionForMonthAsync(contract.Id, today, ct);
         return new CommercialContractResponse(contract.Id, contract.ClubId, contract.DisciplineId, contract.ResponsibleName, contract.GraceEndMonth,
             contract.ContinuityUntil, await service.ExpiryDateAsync(contract, today, ct), current?.Id, contract.Version,
-            versions.Select(x => new ContractVersionResponse(x.Id, x.Number, x.Status, x.StartMonth, x.EndDate, x.MinimumPayments, x.PenaltyMode, x.PenaltyAmount,
+            versions.Select(x => new ContractVersionResponse(x.Id, x.Number, x.Status, x.StartMonth, x.EndDate, x.MinimumPercentage, x.PenaltyRate,
                 x.CopiedFromVersionId, x.CancellationReason, x.ConfirmedBy, x.ConfirmedAt, x.CancelledBy, x.CancelledAt, x.Version)).ToList());
     }
 
@@ -178,7 +178,7 @@ public static class CommercialEndpoints
         catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
     }
 
-    private static ContractConditions ToConditions(ContractConditionsDto x) => new(x.MinimumPayments, x.PenaltyMode, x.PenaltyAmount);
+    private static ContractConditions ToConditions(ContractConditionsDto x) => new(x.MinimumPercentage, x.PenaltyRate);
 
     private static CommercialActor Actor(HttpContext context) => new(context.User.FindFirstValue(ClaimTypes.NameIdentifier)!,
         context.User.FindFirstValue(ClaimTypes.Role)!, context.User.FindFirstValue("session_id"), context.TraceIdentifier);
