@@ -330,20 +330,16 @@ namespace TuCuota.Modules.Commercial.Persistence.Migrations
                     b.Property<DateOnly?>("EndDate")
                         .HasColumnType("date");
 
-                    b.Property<int>("MinimumPayments")
-                        .HasColumnType("integer");
+                    b.Property<decimal>("MinimumPercentage")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
 
                     b.Property<int>("Number")
                         .HasColumnType("integer");
 
-                    b.Property<decimal>("PenaltyAmount")
-                        .HasPrecision(19, 2)
-                        .HasColumnType("numeric(19,2)");
-
-                    b.Property<string>("PenaltyMode")
-                        .IsRequired()
-                        .HasMaxLength(30)
-                        .HasColumnType("character varying(30)");
+                    b.Property<decimal>("PenaltyRate")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
 
                     b.Property<DateOnly>("StartMonth")
                         .HasColumnType("date");
@@ -371,7 +367,7 @@ namespace TuCuota.Modules.Commercial.Persistence.Migrations
 
                     b.ToTable("contract_versions", "commercial", t =>
                         {
-                            t.HasCheckConstraint("ck_contract_version_conditions", "\"MinimumPayments\" >= 0 AND \"PenaltyAmount\" >= 0 AND \"PenaltyMode\" IN ('FixedMonthly', 'PerMissingPayment')");
+                            t.HasCheckConstraint("ck_contract_version_conditions", "\"MinimumPercentage\" BETWEEN 0 AND 100 AND \"PenaltyRate\" BETWEEN 0 AND 100");
 
                             t.HasCheckConstraint("ck_contract_version_start", "EXTRACT(DAY FROM \"StartMonth\") = 1 AND (\"EndDate\" IS NULL OR \"EndDate\" >= \"StartMonth\")");
                         });
@@ -459,6 +455,10 @@ namespace TuCuota.Modules.Commercial.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
+                    b.Property<decimal>("AverageFeeAmount")
+                        .HasPrecision(19, 2)
+                        .HasColumnType("numeric(19,2)");
+
                     b.Property<decimal>("Charge")
                         .HasPrecision(19, 2)
                         .HasColumnType("numeric(19,2)");
@@ -487,20 +487,25 @@ namespace TuCuota.Modules.Commercial.Persistence.Migrations
                     b.Property<int>("MinimumPayments")
                         .HasColumnType("integer");
 
+                    b.Property<decimal>("MinimumPercentage")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
+
+                    b.Property<int>("MissingPayments")
+                        .HasColumnType("integer");
+
                     b.Property<DateOnly>("Month")
                         .HasColumnType("date");
 
-                    b.Property<decimal>("PenaltyAmount")
-                        .HasPrecision(19, 2)
-                        .HasColumnType("numeric(19,2)");
-
-                    b.Property<string>("PenaltyMode")
-                        .IsRequired()
-                        .HasMaxLength(30)
-                        .HasColumnType("character varying(30)");
+                    b.Property<decimal>("PenaltyRate")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)");
 
                     b.Property<Guid?>("SettlementId")
                         .HasColumnType("uuid");
+
+                    b.Property<int>("TotalPaidFees")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 

@@ -9,7 +9,7 @@
 
 **Dado** un superadministrador  
 **Cuando** configura una política para un club o disciplina  
-**Entonces** identifica mínimo, modalidad, importe y responsable económico  
+**Entonces** identifica porcentaje mínimo, porcentaje de cargo por faltante y responsable económico  
 **Y** conserva el historial contractual.
 
 ### AC-005-02 — Usuario no autorizado
@@ -24,17 +24,17 @@
 **Cuando** cierra el período mensual  
 **Entonces** su cargo por incumplimiento es cero.
 
-### AC-005-04 — Cargo fijo
+### AC-005-04 — Mínimo porcentual
 
-**Dado** un responsable bajo el mínimo con modalidad fija  
+**Dado** un responsable con 100 cuotas pagadas en el mes y un mínimo de 80%  
 **Cuando** cierra el período  
-**Entonces** se calcula exactamente el importe fijo configurado.
+**Entonces** se exigen 80 pagos por plataforma, redondeando hacia arriba cuando el total no da un entero.
 
 ### AC-005-05 — Cargo por faltantes
 
-**Dado** un responsable bajo el mínimo con modalidad por faltante  
+**Dado** un responsable bajo el mínimo  
 **Cuando** cierra el período  
-**Entonces** el cargo es la cantidad faltante multiplicada por el importe unitario.
+**Entonces** el cargo es la cantidad faltante × importe promedio de las cuotas pagadas del mes × porcentaje de cargo (CON-024).
 
 ### AC-005-06 — Checkout agrupado
 
@@ -130,6 +130,13 @@
 **Dado** una regularización histórica en curso  
 **Cuando** llega el calendario mensual vigente  
 **Entonces** la generación normal continúa sin ser bloqueada por los borradores.
+
+### AC-005-20 — Base del porcentaje
+
+**Dado** un mes con cuotas pagadas por plataforma y por fuera  
+**Cuando** cierra el período  
+**Entonces** el total base incluye ambas, sólo las de plataforma cuentan para el mínimo  
+**Y** el cierre conserva total, porcentaje, exigidos, faltantes, cuota promedio y tasa usados.
 
 ## Pendientes no aceptables todavía
 

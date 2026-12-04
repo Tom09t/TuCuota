@@ -33,12 +33,12 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
         {
             entity.ToTable("contract_versions", table =>
             {
-                table.HasCheckConstraint("ck_contract_version_conditions", "\"MinimumPayments\" >= 0 AND \"PenaltyAmount\" >= 0 AND \"PenaltyMode\" IN ('FixedMonthly', 'PerMissingPayment')");
+                table.HasCheckConstraint("ck_contract_version_conditions", "\"MinimumPercentage\" BETWEEN 0 AND 100 AND \"PenaltyRate\" BETWEEN 0 AND 100");
                 table.HasCheckConstraint("ck_contract_version_start", "EXTRACT(DAY FROM \"StartMonth\") = 1 AND (\"EndDate\" IS NULL OR \"EndDate\" >= \"StartMonth\")");
             });
             entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
-            entity.Property(x => x.Status).HasMaxLength(30); entity.Property(x => x.PenaltyMode).HasMaxLength(30);
-            entity.Property(x => x.PenaltyAmount).HasPrecision(19, 2); entity.Property(x => x.CancellationReason).HasMaxLength(500);
+            entity.Property(x => x.Status).HasMaxLength(30); entity.Property(x => x.MinimumPercentage).HasPrecision(5, 2);
+            entity.Property(x => x.PenaltyRate).HasPrecision(5, 2); entity.Property(x => x.CancellationReason).HasMaxLength(500);
             entity.Property(x => x.ConfirmedBy).HasMaxLength(200); entity.Property(x => x.CancelledBy).HasMaxLength(200);
             entity.Property(x => x.CreatedBy).HasMaxLength(200); entity.Property(x => x.Version).IsConcurrencyToken();
             entity.HasIndex(x => new { x.ClubId, x.ContractId, x.Number }).IsUnique();
@@ -72,8 +72,8 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
         modelBuilder.Entity<MonthlyClosure>(entity =>
         {
             entity.ToTable("monthly_closures"); entity.HasKey(x => x.Id); entity.Property(x => x.Id).ValueGeneratedNever();
-            entity.Property(x => x.PenaltyMode).HasMaxLength(30); entity.Property(x => x.PenaltyAmount).HasPrecision(19, 2);
-            entity.Property(x => x.Charge).HasPrecision(19, 2);
+            entity.Property(x => x.MinimumPercentage).HasPrecision(5, 2); entity.Property(x => x.PenaltyRate).HasPrecision(5, 2);
+            entity.Property(x => x.AverageFeeAmount).HasPrecision(19, 2); entity.Property(x => x.Charge).HasPrecision(19, 2);
             entity.HasIndex(x => new { x.ClubId, x.ContractId, x.Month }).IsUnique(); Scope(entity);
         });
         modelBuilder.Entity<Settlement>(entity =>

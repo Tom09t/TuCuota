@@ -182,9 +182,8 @@ export interface ContractChangeResponse {
 }
 
 export interface ContractConditionsDto {
-  minimumPayments: number;
-  penaltyMode: string;
-  penaltyAmount: number;
+  minimumPercentage: number;
+  penaltyRate?: number;
 }
 
 export interface ContractVersionResponse {
@@ -193,9 +192,8 @@ export interface ContractVersionResponse {
   status: string;
   startMonth: string;
   endDate: string | null;
-  minimumPayments: number;
-  penaltyMode: string;
-  penaltyAmount: number;
+  minimumPercentage: number;
+  penaltyRate: number;
   copiedFromVersionId: string | null;
   cancellationReason: string | null;
   confirmedBy: string | null;
@@ -205,9 +203,17 @@ export interface ContractVersionResponse {
   version: number;
 }
 
+export interface CreateClubDisciplineRequest {
+  name: string;
+  slug: string;
+  administrator?: null | CreateFirstDisciplineAdministratorRequest;
+}
+
 export interface CreateClubRequest {
   name: string;
   slug: string;
+  clubAdministrator?: null | CreateFirstDelegateRequest;
+  disciplines?: CreateClubDisciplineRequest[] | null;
 }
 
 export interface CreateCommercialContractRequest {
@@ -277,6 +283,7 @@ export interface CurrentSessionResponse {
   clubId?: string | null;
   clubSlug?: string | null;
   disciplineId?: string | null;
+  choices?: LoginChoice[] | null;
 }
 
 export interface DashboardTotalsResponse {
@@ -619,10 +626,19 @@ export interface LateChargeTierDto {
   percentage: number;
 }
 
+export interface LoginChoice {
+  clubId: string | null;
+  clubName: string;
+  role: string;
+  disciplineName: string | null;
+  superadministrator: boolean;
+}
+
 export interface LoginRequest {
   email: string;
   password: string;
-  clubSlug?: string | null;
+  clubId?: string | null;
+  superadministrator?: boolean | null;
 }
 
 export interface MonthlyClosureResponse {
@@ -631,9 +647,12 @@ export interface MonthlyClosureResponse {
   contractVersionId: string;
   month: string;
   countedPayments: number;
+  totalPaidFees: number;
+  minimumPercentage: number;
   minimumPayments: number;
-  penaltyMode: string;
-  penaltyAmount: number;
+  missingPayments: number;
+  averageFeeAmount: number;
+  penaltyRate: number;
   graceExempt: boolean;
   charge: number;
   settlementId: string | null;
@@ -1017,12 +1036,10 @@ export interface ReplaceBenefitRequest {
 }
 
 export interface RequestPasswordRecoveryRequest {
-  clubSlug: string;
   email: string;
 }
 
 export interface ResetPasswordRequest {
-  clubSlug: string;
   token: string;
   newPassword: string;
 }

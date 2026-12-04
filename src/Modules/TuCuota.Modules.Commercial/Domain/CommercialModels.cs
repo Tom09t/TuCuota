@@ -7,10 +7,13 @@ public static class ContractVersionStatuses
     public const string Cancelled = "Cancelled";
 }
 
-public static class PenaltyModes
+/// <summary>
+/// Condiciones comerciales aprobadas el 2026-12-04: el mínimo es un porcentaje del total de cuotas pagadas en el mes que
+/// deben cobrarse por la plataforma, y el cargo es faltantes × cuota promedio pagada del mes × tasa (5% por defecto).
+/// </summary>
+public static class CommercialDefaults
 {
-    public const string FixedMonthly = "FixedMonthly";
-    public const string PerMissingPayment = "PerMissingPayment";
+    public const decimal PenaltyRate = 5m;
 }
 
 public static class CommercialAlertKinds
@@ -45,9 +48,10 @@ public sealed class ContractVersion
     public required string Status { get; set; }
     public required DateOnly StartMonth { get; set; }
     public DateOnly? EndDate { get; set; }
-    public required int MinimumPayments { get; set; }
-    public required string PenaltyMode { get; set; }
-    public required decimal PenaltyAmount { get; set; }
+    /// <summary>Porcentaje (0–100) del total de cuotas pagadas del mes que debe cobrarse por la plataforma.</summary>
+    public required decimal MinimumPercentage { get; set; }
+    /// <summary>Porcentaje (0–100) de la cuota promedio que se cobra por cada pago faltante.</summary>
+    public required decimal PenaltyRate { get; set; }
     public Guid? CopiedFromVersionId { get; init; }
     public string? CancellationReason { get; set; }
     public string? ConfirmedBy { get; set; }

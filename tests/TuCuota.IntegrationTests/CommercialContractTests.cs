@@ -31,7 +31,7 @@ public sealed class CommercialContractTests : IAsyncLifetime
     public async ValueTask DisposeAsync() => await _postgres.DisposeAsync();
 
     private static DateOnly D(int month, int day) => new(2027, month, day);
-    private static readonly ContractConditions Base = new(50, PenaltyModes.FixedMonthly, 10000m);
+    private static readonly ContractConditions Base = new(50m);
 
     [Fact]
     [Trait("SPEC", "SPEC-006;SPEC-007")]
@@ -55,11 +55,11 @@ public sealed class CommercialContractTests : IAsyncLifetime
         {
             var service = new ContractService(db);
             var current = (await service.VersionForMonthAsync(clubContract, today, ct))!;
-            var changed = await service.ChangeConditionsAsync(clubContract, new(80, PenaltyModes.PerMissingPayment, 500m), current.Version, today, Super, ct);
+            var changed = await service.ChangeConditionsAsync(clubContract, new(80m, 4m), current.Version, today, Super, ct);
             Assert.Equal(CommercialOutcome.Succeeded, changed.Outcome); Assert.Equal(current.Id, changed.Value!.Id);
             Assert.Equal(CommercialOutcome.StaleVersion, (await service.ChangeConditionsAsync(clubContract, Base, current.Version - 1, today, Super, ct)).Outcome);
             var change = await db.Changes.SingleAsync(x => x.ContractId == clubContract && x.Kind == "contract.conditions-changed", ct);
-            Assert.Contains("FixedMonthly", change.PreviousValues); Assert.Contains("PerMissingPayment", change.NewValues); Assert.Equal("super-1", change.ChangedBy);
+            Assert.Contains("\"PenaltyRate\":5", change.PreviousValues); Assert.Contains("\"MinimumPercentage\":80", change.NewValues); Assert.Equal("super-1", change.ChangedBy);
         });
 
         // AC-006-10/12/13/14: gracia hasta un mes, extensión, acortamiento sin traslado e independencia.
@@ -92,7 +92,7 @@ public sealed class CommercialContractTests : IAsyncLifetime
         {
             var service = new ContractService(db);
             var draft = await service.StartRenewalAsync(clubContract, renewalDay, Super, ct);
-            Assert.Equal(ContractVersionStatuses.Draft, draft.Value!.Status); Assert.Equal(80, draft.Value.MinimumPayments); Assert.Equal(D(5, 1), draft.Value.StartMonth);
+            Assert.Equal(ContractVersionStatuses.Draft, draft.Value!.Status); Assert.Equal(80m, draft.Value.MinimumPercentage); Assert.Equal(D(5, 1), draft.Value.StartMonth);
             renewal = draft.Value.Id;
             Assert.Equal(CommercialOutcome.Conflict, (await service.StartRenewalAsync(clubContract, renewalDay, Super, ct)).Outcome);
         });
@@ -100,16 +100,16 @@ public sealed class CommercialContractTests : IAsyncLifetime
         {
             var service = new ContractService(db);
             var draft = await db.Versions.SingleAsync(x => x.Id == renewal, ct);
-            draft = (await service.EditRenewalAsync(renewal, D(5, 1), D(12, 31), new(100, PenaltyModes.FixedMonthly, 20000m), draft.Version, renewalDay, Super, ct)).Value!;
+            draft = (await service.EditRenewalAsync(renewal, D(5, 1), D(12, 31), new(90m), draft.Version, renewalDay, Super, ct)).Value!;
             var tooEarly = (await service.EditRenewalAsync(renewal, D(4, 1), D(12, 31), Base, draft.Version, renewalDay, Super, ct)).Value!;
             Assert.Equal(CommercialOutcome.Conflict, (await service.ConfirmRenewalAsync(renewal, tooEarly.Version, renewalDay, Super, ct)).Outcome);
-            draft = (await service.EditRenewalAsync(renewal, D(5, 1), D(12, 31), new(100, PenaltyModes.FixedMonthly, 20000m), tooEarly.Version, renewalDay, Super, ct)).Value!;
+            draft = (await service.EditRenewalAsync(renewal, D(5, 1), D(12, 31), new(90m), tooEarly.Version, renewalDay, Super, ct)).Value!;
             var confirmed = await service.ConfirmRenewalAsync(renewal, draft.Version, renewalDay, Super, ct);
             Assert.Equal(CommercialOutcome.Succeeded, confirmed.Outcome);
-            var edited = await service.EditRenewalAsync(renewal, D(5, 1), D(12, 31), new(120, PenaltyModes.FixedMonthly, 20000m), confirmed.Value!.Version, renewalDay, Super, ct);
+            var edited = await service.EditRenewalAsync(renewal, D(5, 1), D(12, 31), new(95m), confirmed.Value!.Version, renewalDay, Super, ct);
             Assert.Equal(CommercialOutcome.Succeeded, edited.Outcome);
-            Assert.Equal(80, (await service.VersionForMonthAsync(clubContract, D(4, 1), ct))!.MinimumPayments);
-            Assert.Equal(120, (await service.VersionForMonthAsync(clubContract, D(5, 1), ct))!.MinimumPayments);
+            Assert.Equal(80m, (await service.VersionForMonthAsync(clubContract, D(4, 1), ct))!.MinimumPercentage);
+            Assert.Equal(95m, (await service.VersionForMonthAsync(clubContract, D(5, 1), ct))!.MinimumPercentage);
             Assert.Null(await service.ExpiryDateAsync(await db.Contracts.SingleAsync(x => x.Id == clubContract, ct), renewalDay, ct));
             Assert.Equal(CommercialOutcome.NotAllowed, (await service.EditRenewalAsync(renewal, D(5, 1), D(12, 31), Base, edited.Value!.Version, D(5, 2), Super, ct)).Outcome);
         });
@@ -159,7 +159,7 @@ public sealed class CommercialContractTests : IAsyncLifetime
             Assert.Equal(1, await new CommercialAlertService(db).ProcessAsync(today, ct));
             var alert = await db.Alerts.SingleAsync(x => x.ContractId == contract, ct);
             Assert.Equal((CommercialAlertKinds.ContractExpiry, 0, D(3, 10)), (alert.Kind, alert.ThresholdDays, alert.TargetDate));
-            Assert.Equal(50, (await new ContractService(db).VersionForMonthAsync(contract, D(4, 1), ct))!.MinimumPayments);
+            Assert.Equal(50m, (await new ContractService(db).VersionForMonthAsync(contract, D(4, 1), ct))!.MinimumPercentage);
         });
         await InScope(async db =>
         {
@@ -174,7 +174,7 @@ public sealed class CommercialContractTests : IAsyncLifetime
             Assert.Equal((CommercialAlertKinds.ContinuityExpiry, 30), (active.Kind, active.ThresholdDays));
             Assert.Equal(1, await new CommercialAlertService(db).ProcessAsync(D(4, 11), ct));
             Assert.Equal([0, 30], await db.Alerts.Where(x => x.ContractId == contract && x.ResolvedAt == null).Select(x => x.ThresholdDays).OrderBy(x => x).ToListAsync(ct));
-            Assert.Equal(50, (await new ContractService(db).VersionForMonthAsync(contract, D(5, 1), ct))!.MinimumPayments);
+            Assert.Equal(50m, (await new ContractService(db).VersionForMonthAsync(contract, D(5, 1), ct))!.MinimumPercentage);
             Assert.Contains(await db.Changes.Select(x => x.Kind).ToListAsync(ct), x => x == "contract.continuity-authorized");
         });
     }

@@ -131,10 +131,14 @@ static void AddOnlinePayments(WebApplicationBuilder builder)
     builder.Services.AddSingleton<TuCuota.Api.Payments.GatewayProcessor>();
     builder.Services.AddHostedService<TuCuota.Api.Payments.GatewayProcessorService>();
 }
+// Los nombres __Host- exigen HTTPS. Sólo en Desarrollo y con el indicador explícito se admiten sin prefijo,
+// para probar el entorno local por HTTP (compose.yml). Fuera de Desarrollo el indicador se ignora.
+var cookiePrefix = builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("TuCuota:AllowInsecureDevelopmentCookies")
+    ? string.Empty : "__Host-";
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
-        options.Cookie.Name = "__Host-TuCuota.Admin";
+        options.Cookie.Name = cookiePrefix + "TuCuota.Admin";
         options.Cookie.HttpOnly = true;
         options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
             ? CookieSecurePolicy.SameAsRequest
@@ -148,7 +152,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     })
     .AddCookie(GuardianAuthentication.Scheme, options =>
     {
-        options.Cookie.Name = GuardianAuthentication.CookieName;
+        options.Cookie.Name = cookiePrefix + GuardianAuthentication.CookieName;
         options.Cookie.HttpOnly = true;
         options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
             ? CookieSecurePolicy.SameAsRequest
@@ -298,38 +302,45 @@ app.MapGet("/api/auth/antiforgery", (HttpContext context, IAntiforgery antiforge
 }).AllowAnonymous().WithName("GetAntiforgeryToken").Produces<AntiforgeryTokenResponse>();
 
 app.MapPost("/api/auth/password-recovery/request", async (RequestPasswordRecoveryRequest request, HttpContext context,
-    IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+    IAntiforgery antiforgery, AccessDbContext db, IServiceScopeFactory scopes, CancellationToken cancellationToken) =>
 {
     try { await antiforgery.ValidateRequestAsync(context); }
     catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
-    var slug = request.ClubSlug.Trim().ToLowerInvariant();
+    // Ingreso sin club (2026-12-04): se emite un enlace por cada club activo donde el correo tiene cuenta activa.
     var normalizedEmail = request.Email.Trim().ToUpperInvariant();
-    if (slug.Length is < 2 or > 100 || normalizedEmail.Length is < 3 or > 320)
-        return Results.Accepted();
-    var club = await db.Clubs.AsNoTracking().SingleOrDefaultAsync(item => item.Slug == slug && item.IsActive, cancellationToken);
-    if (club is null) return Results.Accepted();
-    await TenantDatabaseScope.BeginAsync(db, tenant, club.Id, cancellationToken);
-    var account = await db.AdministrativeAccounts.SingleOrDefaultAsync(
-        item => item.NormalizedEmail == normalizedEmail && item.IsActive, cancellationToken);
-    if (account is not null)
+    if (normalizedEmail.Length is < 3 or > 320) return Results.Accepted();
+    var entries = await db.AdministrativeLoginDirectory.AsNoTracking().Where(item => item.NormalizedEmail == normalizedEmail)
+        .ToListAsync(cancellationToken);
+    var clubIds = entries.Select(item => item.ClubId).Distinct().ToList();
+    var activeClubs = await db.Clubs.AsNoTracking().Where(item => clubIds.Contains(item.Id) && item.IsActive).ToListAsync(cancellationToken);
+    foreach (var club in activeClubs)
     {
+        // El contexto de club no cambia dentro de una unidad de trabajo: cada club usa su propio alcance.
+        await using var scope = scopes.CreateAsyncScope();
+        var clubDb = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        await TenantDatabaseScope.BeginAsync(clubDb, scope.ServiceProvider.GetRequiredService<TenantContext>(), club.Id, cancellationToken);
+        var account = await clubDb.AdministrativeAccounts.SingleOrDefaultAsync(
+            item => item.NormalizedEmail == normalizedEmail && item.IsActive, cancellationToken);
+        if (account is null) continue;
         var now = DateTimeOffset.UtcNow;
-        var rawToken = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        db.PasswordRecoveryTokens.Add(new PasswordRecoveryToken
+        // El club viaja dentro del token para restablecer sin pedirlo; sólo se guarda su hash.
+        var rawToken = $"{club.Id:N}.{WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32))}";
+        clubDb.PasswordRecoveryTokens.Add(new PasswordRecoveryToken
         {
             Id = Guid.NewGuid(), ClubId = club.Id, AccountId = account.Id, TokenHash = HashRecoveryToken(rawToken),
             CreatedAt = now, ExpiresAt = now.AddMinutes(30),
         });
-        db.OutboxMessages.Add(new OutboxMessage
+        clubDb.OutboxMessages.Add(new OutboxMessage
         {
             MessageId = Guid.NewGuid(), ClubId = club.Id, MessageType = "access.password-recovery.requested",
-            Payload = JsonSerializer.Serialize(new { account.Email, ClubSlug = club.Slug, Token = rawToken }),
+            Payload = JsonSerializer.Serialize(new { account.Email, ClubSlug = club.Slug, ClubName = club.Name, Token = rawToken }),
             OccurredAt = now, AvailableAt = now, CorrelationId = context.TraceIdentifier,
         });
-        db.FunctionalAuditEvents.Add(CreateAudit(context, club.Id, account.Id.ToString(), "password-recovery", null,
+        clubDb.FunctionalAuditEvents.Add(CreateAudit(context, club.Id, account.Id.ToString(), "password-recovery", null,
             "administrative.password-recovery.requested", "AdministrativeAccount", account.Id.ToString(),
             new { account.Email }));
-        await db.SaveChangesAsync(cancellationToken);
+        await clubDb.SaveChangesAsync(cancellationToken);
+        await clubDb.Database.CommitTransactionAsync(cancellationToken);
     }
     return Results.Accepted();
 }).AllowAnonymous().RequireRateLimiting("administrative-login").WithName("RequestPasswordRecovery")
@@ -342,12 +353,15 @@ app.MapPost("/api/auth/password-recovery/reset", async (ResetPasswordRequest req
     catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
     if (request.NewPassword.Length is < 12 or > 200 || string.IsNullOrWhiteSpace(request.Token))
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["password"] = ["Token o contraseña inválidos."] });
-    var slug = request.ClubSlug.Trim().ToLowerInvariant();
-    var club = await db.Clubs.AsNoTracking().SingleOrDefaultAsync(item => item.Slug == slug && item.IsActive, cancellationToken);
+    var token = request.Token.Trim();
+    var separator = token.IndexOf('.');
+    if (separator <= 0 || !Guid.TryParseExact(token[..separator], "N", out var clubId))
+        return Results.BadRequest(new { code = "invalid_or_expired_recovery_token" });
+    var club = await db.Clubs.AsNoTracking().SingleOrDefaultAsync(item => item.Id == clubId && item.IsActive, cancellationToken);
     if (club is null) return Results.BadRequest(new { code = "invalid_or_expired_recovery_token" });
     await TenantDatabaseScope.BeginAsync(db, tenant, club.Id, cancellationToken);
     var now = DateTimeOffset.UtcNow;
-    var tokenHash = HashRecoveryToken(request.Token);
+    var tokenHash = HashRecoveryToken(token);
     var recovery = await db.PasswordRecoveryTokens.Include(item => item.Account).SingleOrDefaultAsync(
         item => item.TokenHash == tokenHash && item.UsedAt == null && item.ExpiresAt > now && item.Account.IsActive,
         cancellationToken);
@@ -367,69 +381,111 @@ app.MapPost("/api/auth/password-recovery/reset", async (ResetPasswordRequest req
 }).AllowAnonymous().RequireRateLimiting("administrative-login").WithName("ResetPassword")
     .Produces(204).Produces(400).ProducesValidationProblem().Produces(429);
 
-app.MapPost("/api/auth/session", async (LoginRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant, CancellationToken cancellationToken) =>
+app.MapPost("/api/auth/session", async (LoginRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db, TenantContext tenant,
+    IServiceScopeFactory scopes, CancellationToken cancellationToken) =>
 {
     try { await antiforgery.ValidateRequestAsync(context); }
     catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
+    // Ingreso sin club (2026-12-04): el correo identifica al usuario y su rol. Si la contraseña coincide en más de un
+    // ámbito (clubes y/o superadministración), se devuelven las opciones y el cliente repite el pedido con la elegida.
+    // Las opciones sólo se revelan después de validar la contraseña.
     var normalizedEmail = request.Email.Trim().ToUpperInvariant();
-    if (!string.IsNullOrWhiteSpace(request.ClubSlug))
+    if (normalizedEmail.Length is < 3 or > 320 || string.IsNullOrEmpty(request.Password) || request.Password.Length > 200)
+        return Results.Unauthorized();
+    var choosingClub = request.ClubId is not null; var choosingSuper = request.Superadministrator == true;
+    if (choosingClub && choosingSuper) return Results.Unauthorized();
+
+    var administrator = choosingClub ? null : await db.PlatformAdministrators.SingleOrDefaultAsync(
+        user => user.NormalizedEmail == normalizedEmail && user.IsActive, cancellationToken);
+    var superMatches = administrator is not null && new PasswordHasher<PlatformAdministrator>().VerifyHashedPassword(
+        administrator, administrator.PasswordHash, request.Password) != PasswordVerificationResult.Failed;
+
+    var matches = new List<(Club Club, AdministrativeAccount Account, string? DisciplineName)>();
+    if (!choosingSuper)
     {
-        var slug = request.ClubSlug.Trim().ToLowerInvariant();
-        var club = await db.Clubs.AsNoTracking().SingleOrDefaultAsync(item => item.Slug == slug && item.IsActive, cancellationToken);
-        if (club is null) return Results.Unauthorized();
+        var entries = await db.AdministrativeLoginDirectory.AsNoTracking()
+            .Where(item => item.NormalizedEmail == normalizedEmail && (request.ClubId == null || item.ClubId == request.ClubId))
+            .ToListAsync(cancellationToken);
+        var clubIds = entries.Select(item => item.ClubId).Distinct().ToList();
+        var activeClubs = await db.Clubs.AsNoTracking().Where(item => clubIds.Contains(item.Id) && item.IsActive)
+            .OrderBy(item => item.Name).ToListAsync(cancellationToken);
+        foreach (var club in activeClubs)
+        {
+            // El contexto de club no cambia dentro de una unidad de trabajo: cada club se evalúa en su propio alcance.
+            await using var scope = scopes.CreateAsyncScope();
+            var clubDb = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+            await TenantDatabaseScope.BeginAsync(clubDb, scope.ServiceProvider.GetRequiredService<TenantContext>(), club.Id, cancellationToken);
+            var now = DateTimeOffset.UtcNow;
+            var account = await clubDb.AdministrativeAccounts.SingleOrDefaultAsync(
+                item => item.NormalizedEmail == normalizedEmail && item.IsActive, cancellationToken);
+            if (account is null || account.LockoutEnd > now) continue;
+            if (new PasswordHasher<AdministrativeAccount>().VerifyHashedPassword(account, account.PasswordHash, request.Password)
+                == PasswordVerificationResult.Failed)
+            {
+                account.FailedLoginCount++;
+                if (account.FailedLoginCount >= 5) { account.LockoutEnd = now.AddMinutes(15); account.FailedLoginCount = 0; }
+                clubDb.FunctionalAuditEvents.Add(CreateAudit(context, club.Id, account.Id.ToString(), "delegate", null,
+                    account.LockoutEnd is null ? "administrative.login.failed" : "administrative.login.locked",
+                    "AdministrativeAccount", account.Id.ToString(), new { account.Email }, "rejected"));
+                await clubDb.SaveChangesAsync(cancellationToken);
+            }
+            else
+            {
+                var disciplineName = account.DisciplineId is Guid disciplineId
+                    ? await clubDb.Disciplines.AsNoTracking().Where(item => item.Id == disciplineId).Select(item => item.Name).SingleOrDefaultAsync(cancellationToken)
+                    : null;
+                matches.Add((club, account, disciplineName));
+            }
+            await clubDb.Database.CommitTransactionAsync(cancellationToken);
+        }
+    }
+
+    if (matches.Count + (superMatches ? 1 : 0) > 1)
+    {
+        var choices = new List<LoginChoice>();
+        if (superMatches) choices.Add(new LoginChoice(null, "Tu Cuota", "Superadministrator", null, true));
+        choices.AddRange(matches.Select(item => new LoginChoice(item.Club.Id, item.Club.Name, item.Account.Role, item.DisciplineName, false)));
+        return Results.Ok(new CurrentSessionResponse(false, null, Choices: choices));
+    }
+
+    if (matches.Count == 1)
+    {
+        var (club, account, _) = matches[0];
         await TenantDatabaseScope.BeginAsync(db, tenant, club.Id, cancellationToken);
         var tenantNow = DateTimeOffset.UtcNow;
-        var account = await db.AdministrativeAccounts.SingleOrDefaultAsync(
-            item => item.NormalizedEmail == normalizedEmail && item.IsActive, cancellationToken);
-        if (account is null || account.LockoutEnd > tenantNow) return Results.Unauthorized();
-        var verification = new PasswordHasher<AdministrativeAccount>().VerifyHashedPassword(account, account.PasswordHash, request.Password);
-        if (verification == PasswordVerificationResult.Failed)
-        {
-            account.FailedLoginCount++;
-            if (account.FailedLoginCount >= 5) { account.LockoutEnd = tenantNow.AddMinutes(15); account.FailedLoginCount = 0; }
-            db.FunctionalAuditEvents.Add(CreateAudit(context, club.Id, account.Id.ToString(), "delegate", null,
-                account.LockoutEnd is null ? "administrative.login.failed" : "administrative.login.locked",
-                "AdministrativeAccount", account.Id.ToString(), new { account.Email }, "rejected"));
-            await db.SaveChangesAsync(cancellationToken);
-            await db.Database.CommitTransactionAsync(cancellationToken);
-            return Results.Unauthorized();
-        }
-        account.FailedLoginCount = 0; account.LockoutEnd = null;
+        var tracked = await db.AdministrativeAccounts.SingleAsync(item => item.Id == account.Id, cancellationToken);
+        tracked.FailedLoginCount = 0; tracked.LockoutEnd = null;
         var tenantSession = new TenantAdministrativeSession
         {
-            Id = Guid.NewGuid(), ClubId = club.Id, AccountId = account.Id, SecurityStamp = account.SecurityStamp,
+            Id = Guid.NewGuid(), ClubId = club.Id, AccountId = tracked.Id, SecurityStamp = tracked.SecurityStamp,
             CreatedAt = tenantNow, ExpiresAt = tenantNow.AddHours(8),
         };
         db.TenantAdministrativeSessions.Add(tenantSession);
-        db.FunctionalAuditEvents.Add(CreateAudit(context, club.Id, account.Id.ToString(), "delegate", tenantSession.Id.ToString(),
-            "administrative.login", "AdministrativeAccount", account.Id.ToString(), new { account.Email, account.Role }));
+        db.FunctionalAuditEvents.Add(CreateAudit(context, club.Id, tracked.Id.ToString(), "delegate", tenantSession.Id.ToString(),
+            "administrative.login", "AdministrativeAccount", tracked.Id.ToString(), new { tracked.Email, tracked.Role }));
         await db.SaveChangesAsync(cancellationToken);
         var tenantIdentity = new ClaimsIdentity(CookieAuthenticationDefaults.AuthenticationScheme);
-        tenantIdentity.AddClaim(new Claim(ClaimTypes.NameIdentifier, account.Id.ToString()));
-        tenantIdentity.AddClaim(new Claim(ClaimTypes.Email, account.Email));
-        tenantIdentity.AddClaim(new Claim(ClaimTypes.Role, account.Role));
+        tenantIdentity.AddClaim(new Claim(ClaimTypes.NameIdentifier, tracked.Id.ToString()));
+        tenantIdentity.AddClaim(new Claim(ClaimTypes.Email, tracked.Email));
+        tenantIdentity.AddClaim(new Claim(ClaimTypes.Role, tracked.Role));
         tenantIdentity.AddClaim(new Claim("identity_type", "tenant"));
         tenantIdentity.AddClaim(new Claim("club_id", club.Id.ToString()));
         tenantIdentity.AddClaim(new Claim("club_slug", club.Slug));
-        if (account.DisciplineId is Guid disciplineId)
+        if (tracked.DisciplineId is Guid disciplineId)
             tenantIdentity.AddClaim(new Claim("discipline_id", disciplineId.ToString()));
         tenantIdentity.AddClaim(new Claim("session_id", tenantSession.Id.ToString()));
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(tenantIdentity),
             new AuthenticationProperties { IsPersistent = false, ExpiresUtc = tenantSession.ExpiresAt });
         await db.Database.CommitTransactionAsync(cancellationToken);
-        return Results.Ok(new CurrentSessionResponse(true, account.Email, account.Role, club.Id, club.Slug, account.DisciplineId));
+        return Results.Ok(new CurrentSessionResponse(true, tracked.Email, tracked.Role, club.Id, club.Slug, tracked.DisciplineId));
     }
-    var administrator = await db.PlatformAdministrators.SingleOrDefaultAsync(
-        user => user.NormalizedEmail == normalizedEmail && user.IsActive, cancellationToken);
-    if (administrator is null || new PasswordHasher<PlatformAdministrator>().VerifyHashedPassword(
-            administrator, administrator.PasswordHash, request.Password) == PasswordVerificationResult.Failed)
-        return Results.Unauthorized();
 
-    var now = DateTimeOffset.UtcNow;
+    if (!superMatches) return Results.Unauthorized();
+    var sessionNow = DateTimeOffset.UtcNow;
     var session = new AdministrativeSession
     {
-        Id = Guid.NewGuid(), AdministratorId = administrator.Id, SecurityStamp = administrator.SecurityStamp,
-        CreatedAt = now, ExpiresAt = now.AddHours(8),
+        Id = Guid.NewGuid(), AdministratorId = administrator!.Id, SecurityStamp = administrator.SecurityStamp,
+        CreatedAt = sessionNow, ExpiresAt = sessionNow.AddHours(8),
     };
     db.AdministrativeSessions.Add(session);
     await db.SaveChangesAsync(cancellationToken);
@@ -478,7 +534,8 @@ clubs.MapGet("/", async (AccessDbContext db, CancellationToken cancellationToken
             club.InactivatedAt, club.ReactivatedAt))
         .ToListAsync(cancellationToken)))
     .WithName("ListClubs").Produces<List<ClubResponse>>();
-var createClub = clubs.MapPost("/", async (CreateClubRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db, CancellationToken cancellationToken) =>
+var createClub = clubs.MapPost("/", async (CreateClubRequest request, HttpContext context, IAntiforgery antiforgery, AccessDbContext db,
+    TenantContext tenant, CancellationToken cancellationToken) =>
 {
     try { await antiforgery.ValidateRequestAsync(context); }
     catch (AntiforgeryValidationException) { return Results.BadRequest(new { code = "invalid_antiforgery_token" }); }
@@ -487,27 +544,75 @@ var createClub = clubs.MapPost("/", async (CreateClubRequest request, HttpContex
     if (name.Length is < 2 or > 200 || slug.Length is < 2 or > 100
         || slug.Any(character => !(char.IsAsciiLetterOrDigit(character) || character == '-')))
         return Results.ValidationProblem(new Dictionary<string, string[]> { ["club"] = ["Nombre o slug inválido."] });
+    // Alta completa (2026-12-04): el club se crea con sus disciplinas, el administrador del club (delegado general)
+    // y el administrador de cada disciplina, todo en una sola transacción.
+    var disciplines = new List<(string Name, string Slug, CreateFirstDisciplineAdministratorRequest? Administrator)>();
+    foreach (var item in request.Disciplines ?? [])
+    {
+        if (NormalizeDiscipline(new CreateDisciplineRequest(item.Name, item.Slug)) is not { } normalized)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["disciplines"] = ["Nombre o slug de disciplina inválido."] });
+        disciplines.Add((normalized.Name, normalized.Slug, item.Administrator));
+    }
+    if (disciplines.Count > 50 || disciplines.Select(item => item.Slug).Distinct().Count() != disciplines.Count)
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["disciplines"] = ["Las disciplinas deben tener slugs distintos (hasta 50)."] });
+    var credentials = new List<(string Email, string Password)>();
+    if (request.ClubAdministrator is { } clubAdministrator) credentials.Add((clubAdministrator.Email.Trim(), clubAdministrator.Password));
+    credentials.AddRange(disciplines.Where(item => item.Administrator is not null)
+        .Select(item => (item.Administrator!.Email.Trim(), item.Administrator.Password)));
+    if (credentials.Any(item => item.Email.Length is < 3 or > 320 || !item.Email.Contains('@') || item.Password.Length is < 12 or > 200))
+        return Results.ValidationProblem(new Dictionary<string, string[]> { ["administrators"] = ["Correo o contraseña inválidos."] });
+    if (credentials.Select(item => item.Email.ToUpperInvariant()).Distinct().Count() != credentials.Count)
+        return Results.Conflict(new { code = "duplicate_email" });
     if (await db.Clubs.AnyAsync(club => club.Slug == slug, cancellationToken))
         return Results.Conflict(new { code = "duplicate_slug" });
 
     var now = DateTimeOffset.UtcNow;
+    var actorId = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!; var sessionId = context.User.FindFirstValue("session_id");
     var club = new Club
     {
         Id = Guid.NewGuid(), Name = name, Slug = slug, DisplayName = name, LogoUrl = null,
         PrimaryColor = "#28734F", SecondaryColor = "#F4F7F5", CoverImageUrl = null,
         IsActive = true, CreatedAt = now, UpdatedAt = now,
     };
+    await TenantDatabaseScope.BeginAsync(db, tenant, club.Id, cancellationToken);
     db.Clubs.Add(club);
     db.FunctionalAuditEvents.Add(new FunctionalAuditEvent
     {
         AuditId = Guid.NewGuid(), OccurredAt = now, ClubId = club.Id,
-        ActorId = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!, ActorType = "superadministrator",
-        SessionId = context.User.FindFirstValue("session_id"), Module = "Access", Action = "club.created",
+        ActorId = actorId, ActorType = "superadministrator",
+        SessionId = sessionId, Module = "Access", Action = "club.created",
         ResourceType = "Club", ResourceId = club.Id.ToString(), Result = "succeeded",
         NewValues = JsonSerializer.Serialize(new { club.Name, club.Slug, club.IsActive }),
         CorrelationId = context.TraceIdentifier, Channel = "administrative-api", SchemaVersion = 1,
     });
     await db.SaveChangesAsync(cancellationToken);
+    AdministrativeAccount NewAccount(string email, string password, string role, Guid? disciplineId)
+    {
+        var account = new AdministrativeAccount
+        {
+            Id = Guid.NewGuid(), ClubId = club.Id, DisciplineId = disciplineId, Email = email, NormalizedEmail = email.ToUpperInvariant(),
+            PasswordHash = string.Empty, SecurityStamp = Guid.NewGuid().ToString("N"), Role = role, IsActive = true, CreatedAt = now,
+        };
+        account.PasswordHash = new PasswordHasher<AdministrativeAccount>().HashPassword(account, password);
+        db.AdministrativeAccounts.Add(account);
+        db.FunctionalAuditEvents.Add(CreateAudit(context, club.Id, actorId, "superadministrator", sessionId,
+            role == "Delegate" ? "delegate.created" : "discipline-administrator.created", "AdministrativeAccount", account.Id.ToString(),
+            new { account.Email, account.Role, account.DisciplineId, account.IsActive }));
+        return account;
+    }
+    if (request.ClubAdministrator is { } delegateRequest) NewAccount(delegateRequest.Email.Trim(), delegateRequest.Password, "Delegate", null);
+    foreach (var item in disciplines)
+    {
+        var discipline = NewDiscipline(club.Id, item.Name, item.Slug);
+        db.Disciplines.Add(discipline);
+        db.FunctionalAuditEvents.Add(CreateAudit(context, club.Id, actorId, "superadministrator", sessionId, "discipline.created", "Discipline",
+            discipline.Id.ToString(), new { discipline.Name, discipline.Slug, discipline.IsActive }));
+        await db.SaveChangesAsync(cancellationToken);
+        if (item.Administrator is { } administrator)
+            NewAccount(administrator.Email.Trim(), administrator.Password, "DisciplineAdministrator", discipline.Id);
+    }
+    await db.SaveChangesAsync(cancellationToken);
+    await db.Database.CommitTransactionAsync(cancellationToken);
     return Results.Created($"/api/clubs/{club.Id}", new ClubResponse(club.Id, club.Name, club.Slug, club.IsActive,
         club.CreatedAt, club.UpdatedAt, club.InactivatedAt, club.ReactivatedAt));
 });

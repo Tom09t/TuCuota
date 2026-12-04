@@ -10,6 +10,11 @@ namespace TuCuota.Modules.Commercial.Services;
 /// Parámetros aprobados el 2026-12-02: vencimiento a 10 días corridos desde la aprobación, condonación total en estado
 /// <c>Forgiven</c>, cierre el día 1 a las 03:00 de Buenos Aires con las condiciones vigentes al calcular.
 /// </summary>
+public sealed record PaidFee(Guid DisciplineId, decimal Amount);
+
+/// <summary>Cuotas pagadas en un mes calendario de Buenos Aires, por cualquier medio; las provee el módulo de cuotas.</summary>
+public delegate Task<IReadOnlyList<PaidFee>> PaidFeesSource(DateOnly month, CancellationToken ct);
+
 public sealed class SettlementService(CommercialDbContext db)
 {
     public const int SettlementDueDays = 10;
@@ -40,16 +45,33 @@ public sealed class SettlementService(CommercialDbContext db)
         return true;
     }
 
-    /// <summary>Cierra cada contrato del club para el mes anterior a <paramref name="today"/>; es idempotente.</summary>
-    public async Task<int> CloseDueMonthsAsync(DateOnly today, CancellationToken ct)
+    /// <summary>
+    /// Cierra cada contrato del club para el mes anterior a <paramref name="today"/>; es idempotente.
+    /// <paramref name="paidFees"/> entrega las cuotas pagadas del mes por cualquier medio (Billing es dueño de ese dato).
+    /// </summary>
+    public async Task<int> CloseDueMonthsAsync(DateOnly today, PaidFeesSource paidFees, CancellationToken ct)
     {
         var month = ContractService.Month(today).AddMonths(-1); var closed = 0;
-        foreach (var contract in await db.Contracts.ToListAsync(ct))
-            if (await CloseMonthAsync(contract, month, ct) is not null) closed++;
+        var contracts = await db.Contracts.ToListAsync(ct);
+        if (contracts.Count == 0) return 0;
+        var fees = await paidFees(month, ct);
+        // Una disciplina con contrato propio responde sola; el resto cuenta para el contrato del club.
+        var independent = contracts.Where(x => x.DisciplineId is not null).Select(x => x.DisciplineId!.Value).ToHashSet();
+        foreach (var contract in contracts)
+        {
+            var scoped = contract.DisciplineId is Guid disciplineId
+                ? fees.Where(x => x.DisciplineId == disciplineId).ToList()
+                : fees.Where(x => !independent.Contains(x.DisciplineId)).ToList();
+            if (await CloseMonthAsync(contract, month, scoped, ct) is not null) closed++;
+        }
         return closed;
     }
 
-    public async Task<MonthlyClosure?> CloseMonthAsync(CommercialContract contract, DateOnly month, CancellationToken ct)
+    /// <summary>
+    /// Cálculo aprobado el 2026-12-04. Exigidos = ⌈total pagado del mes × porcentaje⌉; faltantes = exigidos − pagos por plataforma;
+    /// cargo = faltantes × cuota promedio pagada del mes × tasa. Ej.: 100 pagadas, 80% ⇒ 80 por plataforma; con 75 faltan 5.
+    /// </summary>
+    public async Task<MonthlyClosure?> CloseMonthAsync(CommercialContract contract, DateOnly month, IReadOnlyCollection<PaidFee> paidFees, CancellationToken ct)
     {
         month = ContractService.Month(month);
         if (await db.Closures.AnyAsync(x => x.ContractId == contract.Id && x.Month == month, ct)) return null;
@@ -58,9 +80,8 @@ public sealed class SettlementService(CommercialDbContext db)
         if (version is null) return null;
         var counted = await db.CountedPayments.CountAsync(x => x.ContractId == contract.Id && x.Month == month, ct);
         var exempt = await contracts.IsGraceExemptAsync(contract, month, ct);
-        var deficit = Math.Max(0, version.MinimumPayments - counted);
-        var charge = exempt || deficit == 0 ? 0m
-            : version.PenaltyMode == PenaltyModes.FixedMonthly ? version.PenaltyAmount : deficit * version.PenaltyAmount;
+        var calculation = Calculate(counted, paidFees, version.MinimumPercentage, version.PenaltyRate);
+        var charge = exempt ? 0m : calculation.Charge;
         var now = DateTimeOffset.UtcNow; var closureId = Guid.NewGuid();
         Settlement? settlement = null;
         if (charge > 0)
@@ -71,14 +92,29 @@ public sealed class SettlementService(CommercialDbContext db)
             db.Settlements.Add(settlement);
         }
         var closure = new MonthlyClosure { Id = closureId, ClubId = contract.ClubId, DisciplineId = contract.DisciplineId, ContractId = contract.Id,
-            ContractVersionId = version.Id, Month = month, CountedPayments = counted, MinimumPayments = version.MinimumPayments,
-            PenaltyMode = version.PenaltyMode, PenaltyAmount = version.PenaltyAmount, GraceExempt = exempt, Charge = charge,
+            ContractVersionId = version.Id, Month = month, CountedPayments = counted, TotalPaidFees = calculation.Total,
+            MinimumPercentage = version.MinimumPercentage, MinimumPayments = calculation.Required, MissingPayments = calculation.Missing,
+            AverageFeeAmount = calculation.Average, PenaltyRate = version.PenaltyRate, GraceExempt = exempt, Charge = charge,
             SettlementId = settlement?.Id, ClosedAt = now };
         db.Closures.Add(closure);
         Audit(contract.ClubId, contract.DisciplineId, "worker", "System", "commercial.month-closed", "MonthlyClosure", closure.Id, null,
-            new { closure.Month, closure.CountedPayments, closure.MinimumPayments, closure.PenaltyMode, closure.PenaltyAmount, closure.GraceExempt, closure.Charge, closure.SettlementId }, null);
+            new { closure.Month, closure.CountedPayments, closure.TotalPaidFees, closure.MinimumPercentage, closure.MinimumPayments, closure.MissingPayments,
+                closure.AverageFeeAmount, closure.PenaltyRate, closure.GraceExempt, closure.Charge, closure.SettlementId }, null);
         await db.SaveChangesAsync(ct);
         return closure;
+    }
+
+    public sealed record MinimumCalculation(int Total, int Required, int Missing, decimal Average, decimal Charge);
+
+    /// <summary>Cálculo puro del mínimo y del cargo; el total nunca es menor que los pagos por plataforma ya contados.</summary>
+    public static MinimumCalculation Calculate(int counted, IReadOnlyCollection<PaidFee> paidFees, decimal minimumPercentage, decimal penaltyRate)
+    {
+        var total = Math.Max(paidFees.Count, counted);
+        var required = (int)Math.Ceiling(total * minimumPercentage / 100m);
+        var missing = Math.Max(0, required - counted);
+        var average = paidFees.Count == 0 ? 0m : decimal.Round(paidFees.Sum(x => x.Amount) / paidFees.Count, 2, MidpointRounding.AwayFromZero);
+        var charge = decimal.Round(missing * average * penaltyRate / 100m, 2, MidpointRounding.AwayFromZero);
+        return new MinimumCalculation(total, required, missing, average, charge);
     }
 
     /// <summary>Aprobación, ajuste parcial o condonación total; ajuste y condonación exigen justificación (SPEC-006).</summary>

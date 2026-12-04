@@ -21,6 +21,7 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
     public DbSet<PlatformAdministrator> PlatformAdministrators => Set<PlatformAdministrator>();
     public DbSet<AdministrativeSession> AdministrativeSessions => Set<AdministrativeSession>();
     public DbSet<AdministrativeAccount> AdministrativeAccounts => Set<AdministrativeAccount>();
+    public DbSet<AdministrativeLoginEntry> AdministrativeLoginDirectory => Set<AdministrativeLoginEntry>();
     public DbSet<TenantAdministrativeSession> TenantAdministrativeSessions => Set<TenantAdministrativeSession>();
     public DbSet<PasswordRecoveryToken> PasswordRecoveryTokens => Set<PasswordRecoveryToken>();
     public DbSet<Guardian> Guardians => Set<Guardian>();
@@ -77,6 +78,14 @@ public sealed class AccessDbContext(DbContextOptions<AccessDbContext> options, T
             entity.HasOne(session => session.Administrator)
                 .WithMany().HasForeignKey(session => session.AdministratorId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<AdministrativeLoginEntry>(entity =>
+        {
+            entity.ToTable("administrative_login_directory");
+            entity.HasKey(item => item.AccountId);
+            entity.Property(item => item.AccountId).ValueGeneratedNever();
+            entity.Property(item => item.NormalizedEmail).HasMaxLength(320);
+            entity.HasIndex(item => item.NormalizedEmail);
         });
         modelBuilder.Entity<AdministrativeAccount>(entity =>
         {

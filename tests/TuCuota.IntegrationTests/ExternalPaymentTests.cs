@@ -100,6 +100,14 @@ public sealed class ExternalPaymentTests : IAsyncLifetime
         var tenant = scope.ServiceProvider.GetRequiredService<TenantContext>(); tenant.SetDiscipline(club.Id, futsal.Id);
         Assert.Single(await scope.ServiceProvider.GetRequiredService<PaymentsDbContext>().AuditEvents.Where(x => x.Action == "payment.external.registered").ToListAsync(ct));
         Assert.Single(await scope.ServiceProvider.GetRequiredService<BillingDbContext>().AuditEvents.Where(x => x.Action == "fee.settled").ToListAsync(ct));
+
+        // 2026-12-04: la cuota pagada por fuera suma al total del mes, base del mínimo porcentual y de la cuota promedio.
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Argentina/Buenos_Aires");
+        var local = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone);
+        await using var paidScope = scopes.CreateAsyncScope(); paidScope.ServiceProvider.GetRequiredService<TenantContext>().SetClub(club.Id);
+        var paidFees = await CommercialAlertCoordinator.PaidFeesAsync(paidScope.ServiceProvider.GetRequiredService<BillingDbContext>(), club.Id,
+            new DateOnly(local.Year, local.Month, 1), ct);
+        var paidFee = Assert.Single(paidFees); Assert.Equal((futsal.Id, 15000.50m), (paidFee.DisciplineId, paidFee.Amount));
     }
 
     [Fact]
@@ -212,7 +220,7 @@ public sealed class ExternalPaymentTests : IAsyncLifetime
     private static async Task LoginAsync(HttpClient client, string email, string password, string? clubSlug)
     {
         var token = await TokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/session")
-        { Content = JsonContent.Create(new LoginRequest(email, password, clubSlug)) };
+        { Content = JsonContent.Create(new LoginRequest(email, password)) };
         request.Headers.Add(token.HeaderName, token.Token);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode);
     }

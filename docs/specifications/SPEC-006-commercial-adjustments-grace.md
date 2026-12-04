@@ -19,8 +19,8 @@ Definir la revisión de liquidaciones, los cambios de condiciones comerciales y 
 
 ## Cambios de condiciones
 
-- Solo el superadministrador modifica el mínimo, el importe o la modalidad de penalización de un contrato.
-- Las modalidades son cargo fijo mensual e importe por pago faltante.
+- Solo el superadministrador modifica el porcentaje mínimo o el porcentaje de cargo por faltante de un contrato.
+- Desde CON-024 (2026-12-04) existe una sola modalidad: faltantes × cuota promedio pagada del mes × porcentaje de cargo.
 - El nuevo valor o modalidad se aplica al mes calendario en curso completo, con independencia del día del cambio, y continúa vigente hasta otra modificación.
 - Los pagos válidos ya contabilizados conservan su validez y el cumplimiento del mes se recalcula con el nuevo mínimo.
 - El cierre usa la modalidad y el importe vigentes al momento del cálculo.

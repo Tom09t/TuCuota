@@ -1,6 +1,6 @@
 # Registro de consolidación — ronda cerrada
 
-20 CON aprobadas y una descartada. Registro reconstruido de las decisiones de la conversación de consolidación; no constituye auditoría integral.
+20 CON aprobadas y una descartada en la ronda cerrada; CON-022 a CON-024 se agregaron el 2026-12-04 por pedido de Tomi tras probar la aplicación localmente. Registro reconstruido de las decisiones de la conversación de consolidación; no constituye auditoría integral.
 
 ## CON-001 — Aprobada, opción C
 
@@ -85,3 +85,15 @@ No habilitar devoluciones voluntarias por fracciones arbitrarias de cuotas. RN-1
 ## CON-021 — Aprobada, opción A
 
 Ajustes comerciales durante período de gracia se registran sin penalización ni traslado posterior para penalizar. Conservar historial.
+
+## CON-022 — Aprobada el 2026-12-04 (ingreso sin club)
+
+El ingreso administrativo pide sólo correo y contraseña; el sistema determina club, disciplina y rol. Si la contraseña es válida para más de una cuenta del mismo correo (clubes distintos o superadministración), el usuario elige con cuál entrar; las opciones se muestran sólo después de validar la contraseña. La recuperación de contraseña también se pide sólo con el correo. Modifica SPEC-001 en autenticación; el correo sigue siendo único dentro de cada club y las cuentas siguen siendo independientes.
+
+## CON-023 — Aprobada el 2026-12-04 (alta de club con disciplinas)
+
+El superadministrador crea el club junto con sus disciplinas, el administrador del club (delegado general) y el administrador de cada disciplina, en una sola operación atómica. Los flujos posteriores para agregar disciplinas y administradores se conservan.
+
+## CON-024 — Aprobada el 2026-12-04 (mínimo porcentual y cargo por faltantes)
+
+El mínimo mensual se expresa como porcentaje del total de cuotas pagadas en el mes por cualquier medio; ese porcentaje debe cobrarse por la plataforma (100 pagadas con 80% ⇒ 80 por plataforma, redondeando hacia arriba). El cargo es la cantidad faltante × importe promedio de las cuotas pagadas del mes (sin recargos) × 5%, porcentaje configurable por contrato. Reemplaza las modalidades fija y por faltante de SPEC-005/SPEC-006. CON-017 sigue vigente para qué cuenta como pago por plataforma; los pagos externos suman sólo al total base. Decisiones de Tomi: promedio de cuotas pagadas del mes (opción A).

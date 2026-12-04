@@ -415,6 +415,26 @@ namespace TuCuota.Modules.Access.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TuCuota.Modules.Access.Identity.AdministrativeLoginEntry", b =>
+                {
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClubId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("NormalizedEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.HasKey("AccountId");
+
+                    b.HasIndex("NormalizedEmail");
+
+                    b.ToTable("administrative_login_directory", "access");
+                });
+
             modelBuilder.Entity("TuCuota.Modules.Access.Identity.AdministrativeSession", b =>
                 {
                     b.Property<Guid>("Id")

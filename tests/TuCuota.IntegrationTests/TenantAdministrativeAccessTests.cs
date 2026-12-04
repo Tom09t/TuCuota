@@ -25,6 +25,7 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
     [Trait("AC", "AC-001-02")]
     [Trait("AC", "AC-001-07")]
     [Trait("AC", "AC-001-12")]
+    [Trait("AC", "AC-001-13")]
     public async Task SameEmailCreatesIndependentAccountsAndEachSessionOnlyReadsItsClub()
     {
         await using var factory = CreateFactory();
@@ -37,8 +38,15 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
 
         using var clientA = CreateClient(factory);
         using var clientB = CreateClient(factory);
-        await LoginAsync(clientA, "delegate@example.test", Password, "club-a");
-        await LoginAsync(clientB, "delegate@example.test", Password, "club-b");
+        // Ingreso sin club: con la contraseña correcta, el mismo correo recibe la lista de clubes para elegir.
+        var choices = await SendLoginForSessionAsync(clientA, new LoginRequest("delegate@example.test", Password));
+        Assert.False(choices.Authenticated);
+        Assert.Equal(new[] { clubA.Id, clubB.Id }.Order(), choices.Choices!.Select(item => item.ClubId!.Value).Order());
+        Assert.All(choices.Choices!, item => Assert.Equal("Delegate", item.Role));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendLoginForStatusAsync(clientA, new LoginRequest("delegate@example.test", "wrong-password-123"))));
+        var sessionA = await SendLoginForSessionAsync(clientA, new LoginRequest("delegate@example.test", Password, clubA.Id));
+        Assert.True(sessionA.Authenticated); Assert.Equal(clubA.Id, sessionA.ClubId);
+        Assert.True((await SendLoginForSessionAsync(clientB, new LoginRequest("delegate@example.test", Password, clubB.Id))).Authenticated);
 
         var delegatesA = await clientA.GetFromJsonAsync<List<AdministrativeAccountResponse>>("/api/tenant/delegates", TestContext.Current.CancellationToken);
         var delegatesB = await clientB.GetFromJsonAsync<List<AdministrativeAccountResponse>>("/api/tenant/delegates", TestContext.Current.CancellationToken);
@@ -46,6 +54,46 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         Assert.Single(delegatesB!); Assert.Equal(clubB.Id, delegatesB![0].ClubId);
         Assert.NotEqual(delegatesA[0].Id, delegatesB[0].Id);
         Assert.Equal(HttpStatusCode.Forbidden, (await clientA.GetAsync("/api/clubs", TestContext.Current.CancellationToken)).StatusCode);
+    }
+
+    [Fact]
+    [Trait("SPEC", "SPEC-001")]
+    [Trait("AC", "AC-001-13")]
+    [Trait("AC", "AC-001-14")]
+    public async Task ClubIsCreatedWithDisciplinesAndSeparateClubAndDisciplineAdministrators()
+    {
+        await using var factory = CreateFactory(); using var super = CreateClient(factory);
+        await LoginAsync(super, "admin@example.test", "Integration-only-Password-42!", null);
+        var token = await GetTokenAsync(super);
+        using (var invalid = new HttpRequestMessage(HttpMethod.Post, "/api/clubs") { Content = JsonContent.Create(new CreateClubRequest("Club Repetido", "club-repetido",
+            new CreateFirstDelegateRequest("same@example.test", Password),
+            [new CreateClubDisciplineRequest("Fútbol", "futbol", new CreateFirstDisciplineAdministratorRequest("same@example.test", Password))])) })
+        {
+            invalid.Headers.Add(token.HeaderName, token.Token);
+            Assert.Equal(HttpStatusCode.Conflict, (await super.SendAsync(invalid, TestContext.Current.CancellationToken)).StatusCode);
+        }
+        Assert.DoesNotContain(await super.GetFromJsonAsync<List<ClubResponse>>("/api/clubs", TestContext.Current.CancellationToken) ?? [],
+            item => item.Slug == "club-repetido");
+
+        token = await GetTokenAsync(super);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/clubs") { Content = JsonContent.Create(new CreateClubRequest("Club Completo", "club-completo",
+            new CreateFirstDelegateRequest("club-admin@example.test", Password),
+            [new CreateClubDisciplineRequest("Fútbol", "futbol", new CreateFirstDisciplineAdministratorRequest("futbol-admin@example.test", Password)),
+             new CreateClubDisciplineRequest("Vóley", "voley")])) };
+        request.Headers.Add(token.HeaderName, token.Token);
+        using var response = await super.SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var club = (await response.Content.ReadFromJsonAsync<ClubResponse>(TestContext.Current.CancellationToken))!;
+        var disciplines = await super.GetFromJsonAsync<List<DisciplineResponse>>($"/api/clubs/{club.Id}/disciplines", TestContext.Current.CancellationToken);
+        Assert.Equal(["Fútbol", "Vóley"], disciplines!.Select(item => item.Name).Order().ToArray());
+
+        // Ingreso sin club: el correo alcanza para saber el club y el rol de cada cuenta.
+        using var clubAdmin = CreateClient(factory); using var disciplineAdmin = CreateClient(factory);
+        var clubSession = await SendLoginForSessionAsync(clubAdmin, new LoginRequest("club-admin@example.test", Password));
+        Assert.True(clubSession.Authenticated); Assert.Equal("Delegate", clubSession.Role); Assert.Equal(club.Id, clubSession.ClubId);
+        var disciplineSession = await SendLoginForSessionAsync(disciplineAdmin, new LoginRequest("futbol-admin@example.test", Password));
+        Assert.True(disciplineSession.Authenticated); Assert.Equal("DisciplineAdministrator", disciplineSession.Role);
+        Assert.Equal(disciplines!.Single(item => item.Slug == "futbol").Id, disciplineSession.DisciplineId);
     }
 
     [Fact]
@@ -288,7 +336,7 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
         using var anonymous = CreateClient(factory);
         var requestToken = await GetTokenAsync(anonymous);
         using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/password-recovery/request")
-        { Content = JsonContent.Create(new RequestPasswordRecoveryRequest("recovery-club", "recover@example.test")) })
+        { Content = JsonContent.Create(new RequestPasswordRecoveryRequest("recover@example.test")) })
         {
             request.Headers.Add(requestToken.HeaderName, requestToken.Token);
             Assert.Equal(HttpStatusCode.Accepted, (await anonymous.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode);
@@ -307,7 +355,7 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
 
         var resetToken = await GetTokenAsync(anonymous);
         using (var reset = new HttpRequestMessage(HttpMethod.Post, "/api/auth/password-recovery/reset")
-        { Content = JsonContent.Create(new ResetPasswordRequest("recovery-club", rawToken, newPassword)) })
+        { Content = JsonContent.Create(new ResetPasswordRequest(rawToken, newPassword)) })
         {
             reset.Headers.Add(resetToken.HeaderName, resetToken.Token);
             Assert.Equal(HttpStatusCode.NoContent, (await anonymous.SendAsync(reset, TestContext.Current.CancellationToken)).StatusCode);
@@ -320,7 +368,7 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
 
         var replayToken = await GetTokenAsync(anonymous);
         using var replay = new HttpRequestMessage(HttpMethod.Post, "/api/auth/password-recovery/reset")
-        { Content = JsonContent.Create(new ResetPasswordRequest("recovery-club", rawToken, newPassword)) };
+        { Content = JsonContent.Create(new ResetPasswordRequest(rawToken, newPassword)) };
         replay.Headers.Add(replayToken.HeaderName, replayToken.Token);
         Assert.Equal(HttpStatusCode.BadRequest, (await anonymous.SendAsync(replay, TestContext.Current.CancellationToken)).StatusCode);
     }
@@ -338,9 +386,25 @@ public sealed class TenantAdministrativeAccessTests : IAsyncLifetime
     private static async Task<HttpStatusCode> SendLoginAsync(HttpClient client, string email, string password, string? clubSlug)
     {
         var token = await GetTokenAsync(client);
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/session") { Content = JsonContent.Create(new LoginRequest(email, password, clubSlug)) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/session") { Content = JsonContent.Create(new LoginRequest(email, password)) };
         request.Headers.Add(token.HeaderName, token.Token);
         return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
+    }
+    private static async Task<HttpStatusCode> SendLoginForStatusAsync(HttpClient client, LoginRequest login)
+    {
+        var token = await GetTokenAsync(client);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/session") { Content = JsonContent.Create(login) };
+        request.Headers.Add(token.HeaderName, token.Token);
+        return (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
+    }
+    private static async Task<CurrentSessionResponse> SendLoginForSessionAsync(HttpClient client, LoginRequest login)
+    {
+        var token = await GetTokenAsync(client);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/session") { Content = JsonContent.Create(login) };
+        request.Headers.Add(token.HeaderName, token.Token);
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<CurrentSessionResponse>(TestContext.Current.CancellationToken))!;
     }
     private static async Task<ClubResponse> CreateClubAsync(HttpClient client, string name, string slug)
     {

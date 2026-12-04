@@ -155,7 +155,7 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         using var clubDelegate = Client(factory); await LoginAsync(clubDelegate, "delegate-commercial@example.test", Password, "club-comercial");
         var discipline = await CreateDisciplineAsync(clubDelegate, "Vóley", "voley");
         var request = new CreateCommercialContractRequest(discipline.Id, "Vóley independiente", new DateOnly(2026, 12, 1), new DateOnly(2027, 6, 30),
-            new ContractConditionsDto(40, "PerMissingPayment", 1500m), new DateOnly(2027, 1, 1));
+            new ContractConditionsDto(40m), new DateOnly(2027, 1, 1));
         Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(clubDelegate, $"/api/clubs/{club.Id}/commercial/contracts", request)).StatusCode);
         var created = await PostAsync(super, $"/api/clubs/{club.Id}/commercial/contracts", request);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -165,9 +165,9 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         var renewal = await PostAsync(super, $"/api/clubs/{club.Id}/commercial/contracts/{contract.Id}/renewals");
         Assert.Equal(HttpStatusCode.Created, renewal.StatusCode);
         var draft = (await renewal.Content.ReadFromJsonAsync<CommercialContractResponse>(ct))!.Versions.Single(x => x.Status == "Draft");
-        Assert.Equal(new DateOnly(2027, 7, 1), draft.StartMonth); Assert.Equal(40, draft.MinimumPayments);
+        Assert.Equal(new DateOnly(2027, 7, 1), draft.StartMonth); Assert.Equal(40m, draft.MinimumPercentage);
         var edited = await PutAsync(super, $"/api/clubs/{club.Id}/commercial/contracts/{contract.Id}/versions/{draft.Id}",
-            new EditContractVersionRequest(new DateOnly(2027, 6, 1), null, new ContractConditionsDto(60, "FixedMonthly", 90000m), draft.Version));
+            new EditContractVersionRequest(new DateOnly(2027, 6, 1), null, new ContractConditionsDto(60m), draft.Version));
         Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
         var overlapping = (await edited.Content.ReadFromJsonAsync<CommercialContractResponse>(ct))!.Versions.Single(x => x.Id == draft.Id);
         Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(super, $"/api/clubs/{club.Id}/commercial/contracts/{contract.Id}/versions/{draft.Id}/confirm",
@@ -200,7 +200,7 @@ public sealed class SportsRegistryTests : IAsyncLifetime
         await SetSportsTimestampsAsync(first.EnrollmentId, new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero), null, null);
         await SetSportsTimestampsAsync(second.EnrollmentId, new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero), null, null);
         var created = await PostAsync(super, $"/api/clubs/{club.Id}/commercial/contracts", new CreateCommercialContractRequest(discipline.Id, "Handball independiente",
-            new DateOnly(2026, 12, 1), null, new ContractConditionsDto(10, "FixedMonthly", 1000m), null));
+            new DateOnly(2026, 12, 1), null, new ContractConditionsDto(10m), null));
         var contract = (await created.Content.ReadFromJsonAsync<CommercialContractResponse>(ct))!;
 
         // AC-005-14/15: la suspensión bloquea altas, generación y modificaciones; las consultas siguen y otras disciplinas no se afectan.
@@ -463,7 +463,7 @@ public sealed class SportsRegistryTests : IAsyncLifetime
     private static async Task LoginAsync(HttpClient client, string email, string password, string? clubSlug)
     {
         var token = await TokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/session")
-        { Content = JsonContent.Create(new LoginRequest(email, password, clubSlug)) };
+        { Content = JsonContent.Create(new LoginRequest(email, password)) };
         request.Headers.Add(token.HeaderName, token.Token);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode);
     }

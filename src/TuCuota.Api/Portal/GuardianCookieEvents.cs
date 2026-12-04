@@ -13,7 +13,8 @@ public static class GuardianAuthentication
 {
     public const string Scheme = "Guardian";
     public const string Policy = "Guardian";
-    public const string CookieName = "__Host-TuCuota.Portal";
+    /// <summary>Nombre sin prefijo; el host agrega <c>__Host-</c> salvo en Desarrollo por HTTP.</summary>
+    public const string CookieName = "TuCuota.Portal";
 }
 
 /// <summary>

@@ -8886,30 +8886,26 @@
       },
       "ContractConditionsDto": {
         "required": [
-          "minimumPayments",
-          "penaltyMode",
-          "penaltyAmount"
+          "minimumPercentage"
         ],
         "type": "object",
         "properties": {
-          "minimumPayments": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
-            "type": [
-              "integer",
-              "string"
-            ],
-            "format": "int32"
-          },
-          "penaltyMode": {
-            "type": "string"
-          },
-          "penaltyAmount": {
+          "minimumPercentage": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
               "number",
               "string"
             ],
             "format": "double"
+          },
+          "penaltyRate": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "default": 5
           }
         }
       },
@@ -8920,9 +8916,8 @@
           "status",
           "startMonth",
           "endDate",
-          "minimumPayments",
-          "penaltyMode",
-          "penaltyAmount",
+          "minimumPercentage",
+          "penaltyRate",
           "copiedFromVersionId",
           "cancellationReason",
           "confirmedBy",
@@ -8959,18 +8954,15 @@
             ],
             "format": "date"
           },
-          "minimumPayments": {
-            "pattern": "^-?(?:0|[1-9]\\d*)$",
+          "minimumPercentage": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
-              "integer",
+              "number",
               "string"
             ],
-            "format": "int32"
+            "format": "double"
           },
-          "penaltyMode": {
-            "type": "string"
-          },
-          "penaltyAmount": {
+          "penaltyRate": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
               "number",
@@ -9027,6 +9019,31 @@
           }
         }
       },
+      "CreateClubDisciplineRequest": {
+        "required": [
+          "name",
+          "slug"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "administrator": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreateFirstDisciplineAdministratorRequest"
+              }
+            ]
+          }
+        }
+      },
       "CreateClubRequest": {
         "required": [
           "name",
@@ -9039,6 +9056,25 @@
           },
           "slug": {
             "type": "string"
+          },
+          "clubAdministrator": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreateFirstDelegateRequest"
+              }
+            ]
+          },
+          "disciplines": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CreateClubDisciplineRequest"
+            }
           }
         }
       },
@@ -9308,6 +9344,15 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "choices": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/LoginChoice"
+            }
           }
         }
       },
@@ -11104,6 +11149,40 @@
           }
         }
       },
+      "LoginChoice": {
+        "required": [
+          "clubId",
+          "clubName",
+          "role",
+          "disciplineName",
+          "superadministrator"
+        ],
+        "type": "object",
+        "properties": {
+          "clubId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "clubName": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "disciplineName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "superadministrator": {
+            "type": "boolean"
+          }
+        }
+      },
       "LoginRequest": {
         "required": [
           "email",
@@ -11117,10 +11196,17 @@
           "password": {
             "type": "string"
           },
-          "clubSlug": {
+          "clubId": {
             "type": [
               "null",
               "string"
+            ],
+            "format": "uuid"
+          },
+          "superadministrator": {
+            "type": [
+              "null",
+              "boolean"
             ]
           }
         }
@@ -11132,9 +11218,12 @@
           "contractVersionId",
           "month",
           "countedPayments",
+          "totalPaidFees",
+          "minimumPercentage",
           "minimumPayments",
-          "penaltyMode",
-          "penaltyAmount",
+          "missingPayments",
+          "averageFeeAmount",
+          "penaltyRate",
           "graceExempt",
           "charge",
           "settlementId",
@@ -11166,6 +11255,22 @@
             ],
             "format": "int32"
           },
+          "totalPaidFees": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "minimumPercentage": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
           "minimumPayments": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
@@ -11174,10 +11279,23 @@
             ],
             "format": "int32"
           },
-          "penaltyMode": {
-            "type": "string"
+          "missingPayments": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
           },
-          "penaltyAmount": {
+          "averageFeeAmount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "penaltyRate": {
             "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
             "type": [
               "number",
@@ -13148,14 +13266,10 @@
       },
       "RequestPasswordRecoveryRequest": {
         "required": [
-          "clubSlug",
           "email"
         ],
         "type": "object",
         "properties": {
-          "clubSlug": {
-            "type": "string"
-          },
           "email": {
             "type": "string"
           }
@@ -13163,15 +13277,11 @@
       },
       "ResetPasswordRequest": {
         "required": [
-          "clubSlug",
           "token",
           "newPassword"
         ],
         "type": "object",
         "properties": {
-          "clubSlug": {
-            "type": "string"
-          },
           "token": {
             "type": "string"
           },

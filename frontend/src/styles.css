@@ -221,3 +221,12 @@ form.filters { display: grid; max-width: none; grid-template-columns: repeat(aut
   li, .session { flex-direction: column; align-items: flex-start; }
   .theme-corner { position: static; width: auto; margin: .75rem 1rem 0; }
 }
+
+/* Alta de club con disciplinas, inactivación en línea y selección de cuenta al ingresar (2026-12-04). */
+.discipline-row { display: grid; gap: .6rem 1rem; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); align-items: end; padding-bottom: .8rem; border-bottom: 1px dashed var(--border); }
+fieldset > button[type="button"] { justify-self: start; }
+form.inline-confirm { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; max-width: 32rem; }
+form.inline-confirm label { flex: 1 1 14rem; }
+.login-choices { display: grid; gap: .6rem; margin-top: 1rem; }
+.login-choices h3, .login-choices p { margin: 0; }
+form.club-create { max-width: 60rem; }

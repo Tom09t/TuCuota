@@ -54,8 +54,8 @@
 ### AC-006-08 — Cambio de modalidad
 
 **Dado** un contrato con modalidad vigente  
-**Cuando** el superadministrador alterna entre cargo fijo y pago faltante  
-**Entonces** el cierre del mes completo usa la modalidad e importe vigentes al calcular.
+**Cuando** el superadministrador cambia el porcentaje de cargo por faltante  
+**Entonces** el cierre del mes completo usa el porcentaje vigente al calcular (CON-024 dejó una sola modalidad).
 
 ### AC-006-09 — Período cerrado
 
