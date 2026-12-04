@@ -6439,6 +6439,32 @@
         }
       }
     },
+    "/api/portal/receipts": {
+      "get": {
+        "tags": [
+          "GuardianPortalEndpoints"
+        ],
+        "operationId": "ListGuardianPortalReceipts",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PortalReceiptResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
     "/api/portal/payment-preview": {
       "post": {
         "tags": [
@@ -13022,7 +13048,8 @@
           "disciplineName",
           "categoryName",
           "totalDue",
-          "fees"
+          "fees",
+          "dni"
         ],
         "type": "object",
         "properties": {
@@ -13055,6 +13082,128 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PortalFeeResponse"
+            }
+          },
+          "dni": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalReceiptItemResponse": {
+        "required": [
+          "feeId",
+          "playerName",
+          "disciplineName",
+          "period",
+          "feeAmount",
+          "lateCharge",
+          "amount"
+        ],
+        "type": "object",
+        "properties": {
+          "feeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "playerName": {
+            "type": "string"
+          },
+          "disciplineName": {
+            "type": "string"
+          },
+          "period": {
+            "type": "string",
+            "format": "date"
+          },
+          "feeAmount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "lateCharge": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "amount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "PortalReceiptResponse": {
+        "required": [
+          "paymentId",
+          "number",
+          "paidOn",
+          "origin",
+          "method",
+          "currency",
+          "feesTotal",
+          "serviceCharge",
+          "total",
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "string"
+          },
+          "paidOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "feesTotal": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "serviceCharge": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "total": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalReceiptItemResponse"
             }
           }
         }

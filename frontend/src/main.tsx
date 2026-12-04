@@ -13,7 +13,8 @@ import { deletePlayerEnrollment, updateGuardianLink } from './api/generated';
 import { createGuardianLink, endGuardianPortalSession, listGuardianNotificationPreferences, updateGuardianNotificationPreference, getGuardianPortalAntiforgeryToken, getGuardianPortalSession, getPublicClubIdentity, listGuardianLinks, listGuardianPortalFees, previewGuardianPortalPayment, requestGuardianPortalCode, revokeGuardianLink, startGuardianPortalAccess, verifyGuardianPortalCode } from './api/generated';
 import type { PortalAccessStartResponse, PortalCodeResponse, PortalPaymentPreviewResponse } from './api/generated';
 import { createGuardianPortalCheckout, getGuardianPortalCheckout, listGuardianPortalCheckouts } from './api/generated';
-import type { OnlineCheckoutResponse, OnlineNetEstimateResponse } from './api/generated';
+import type { OnlineCheckoutResponse, OnlineNetEstimateResponse, PortalReceiptResponse } from './api/generated';
+import { listGuardianPortalReceipts } from './api/generated';
 import { getGatewayConnection, getGatewayProvider, revokeGatewayConnection, setGatewayProvider, startGatewayConnection, verifyGatewayConnection } from './api/generated';
 import type { GatewayProviderSettingResponse } from './api/generated';
 import { createEvidenceAccess, createEvidenceAccessAsSuperadministrator, getEvidenceRetention, listAllUncertainPayments, listUncertainPayments, resolveUncertainPaymentAsUnpaid, setEvidenceRetention } from './api/generated';
@@ -903,8 +904,9 @@ function GuardianPortal() {
   const checkout = useQuery({ queryKey: ['portal-checkout', returnedCheckout], enabled: me.isSuccess && !!returnedCheckout,
     queryFn: () => getGuardianPortalCheckout(returnedCheckout!, '', portalCredentials),
     refetchInterval: query => query.state.data?.status === 'Pending' ? 5000 : false });
-  useEffect(() => { if (checkout.data && checkout.data.status !== 'Pending') { queryClient.invalidateQueries({ queryKey: ['portal-fees'] }); queryClient.invalidateQueries({ queryKey: ['portal-checkouts'] }); } }, [checkout.data]);
+  useEffect(() => { if (checkout.data && checkout.data.status !== 'Pending') { queryClient.invalidateQueries({ queryKey: ['portal-fees'] }); queryClient.invalidateQueries({ queryKey: ['portal-checkouts'] }); queryClient.invalidateQueries({ queryKey: ['portal-receipts'] }); } }, [checkout.data]);
   const checkouts = useQuery({ queryKey: ['portal-checkouts'], queryFn: () => listGuardianPortalCheckouts('', portalCredentials), enabled: me.isSuccess });
+  const receipts = useQuery({ queryKey: ['portal-receipts'], queryFn: () => listGuardianPortalReceipts('', portalCredentials), enabled: me.isSuccess });
   const preferences = useQuery({ queryKey: ['portal-preferences'], queryFn: () => listGuardianNotificationPreferences('', portalCredentials), enabled: me.isSuccess });
   const savePreference = useMutation({ mutationFn: async ({ type, enabled }: { type: string; enabled: boolean }) => updateGuardianNotificationPreference({ type, enabled }, '', { ...portalCredentials, headers: await portalCsrfHeaders(true) }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['portal-preferences'] }) });
   const logout = useMutation({ mutationFn: async () => endGuardianPortalSession('', { ...portalCredentials, headers: await portalCsrfHeaders(true) }), onSuccess: () => { queryClient.clear(); location.reload(); } });
@@ -930,24 +932,28 @@ function GuardianPortal() {
     </section><p className="powered-by">Pagos con <Wordmark /></p><p className="scope">Sin datos reales, Producción ni operaciones financieras.</p></main>;
 
   const data = fees.data;
-  return <main className={shell} style={brandStyle ?? undefined}><ThemeSwitcher className="theme-corner" />
-    {banner}<header><p className="eyebrow">Pago de cuotas{identity.data ? '' : ` · ${me.data.clubName}`}</p><h1>Cuotas pendientes</h1><p>Hola, {me.data.fullName}. Ves los jugadores que el club asoció a {me.data.maskedEmail}.</p></header>
-    <div className="session"><span>Sesión segura · se cierra tras 30 minutos sin actividad</span><button className="secondary" onClick={() => logout.mutate()}>Salir</button></div>
-    {checkout.data && <section aria-labelledby="portal-checkout-title" role="status" className="result"><h2 id="portal-checkout-title" className="row-title">Tu pago online <Badge tone={checkoutTone(checkout.data.status)}>{checkoutLabels[checkout.data.status] ?? checkout.data.status}</Badge></h2>
-      <p>{checkoutMessages[checkout.data.status] ?? checkout.data.status}</p><p className="amount">{money(checkout.data.total)} ARS</p>
-      {checkout.data.status === 'Pending' && checkout.data.redirectUrl && <a href={checkout.data.redirectUrl}>Volver a la pasarela de pago</a>}</section>}
+  const pendingPlayers = (data?.players ?? []).map(player => ({ ...player, fees: player.fees.filter(fee => fee.status !== 'Paid') })).filter(player => player.fees.length > 0);
+  const pendingCount = pendingPlayers.reduce((sum, player) => sum + player.fees.length, 0);
+  // CON-030: si el pagador es el propio jugador, su DNI va en el encabezado; si no, se listan los jugadores a su cargo.
+  const linked = [...new Map((data?.players ?? []).map(player => [player.dni, player])).values()];
+  const self = linked.find(player => sameName(player.playerName, me.data.fullName));
+  const others = linked.filter(player => player !== self);
+
+  const feesPanel = <>
     {fees.isError && <p role="alert">No fue posible consultar tus cuotas.</p>}
-    {data && <section aria-labelledby="portal-fees-title"><h2 id="portal-fees-title">Deuda al {data.asOf}</h2><p className="amount">{money(data.totalDue)} ARS</p>
+    {fees.isLoading && <p className="hint">Cargando tus cuotas…</p>}
+    {data && <section aria-labelledby="portal-fees-title"><h2 id="portal-fees-title">Total a pagar al {formatDate(data.asOf)}</h2><p className="amount">{money(data.totalDue)} ARS</p>
       {data.players.length === 0 && <p>No hay jugadores asociados a tu correo.</p>}
-      {data.players.map(player => <div key={player.enrollmentId} className="stack"><h3 className="row-title">{player.playerName} <Badge tone="info">{player.disciplineName}</Badge><span className="hint">{player.categoryName}</span></h3>
-        <ul>{player.fees.map(fee => <li key={fee.feeId} className="fee-row"><label><input type="checkbox" disabled={fee.status === 'Paid'} checked={selected.includes(fee.feeId)} onChange={() => toggle(fee.feeId)} />
-          <span className="row-title"><strong>Cuota {fee.period.slice(0, 7)}</strong> <Badge tone={feeTone(fee.status)}>{statusLabels[fee.status] ?? fee.status}</Badge></span></label>
-          <span>{fee.status === 'Paid' ? `Pagada${fee.paidAt ? ` el ${new Date(fee.paidAt).toLocaleDateString('es-AR')}` : ''}` : `${money(fee.amount)}${fee.lateCharge > 0 ? ` + recargo ${money(fee.lateCharge)}` : ''} = ${money(fee.totalDue)} · vence ${fee.dueDate}`}</span></li>)}</ul></div>)}
+      {data.players.length > 0 && pendingPlayers.length === 0 && <p className="empty-state">Estás al día. No tenés cuotas pendientes; los pagos hechos están en <strong>Mis facturas</strong>.</p>}
+      {pendingPlayers.map(player => <div key={player.enrollmentId} className="stack"><h3 className="row-title">{player.playerName} <Badge tone="info">{player.disciplineName}</Badge><span className="hint">{player.categoryName}</span></h3>
+        <ul>{player.fees.map(fee => <li key={fee.feeId} className="fee-row"><label><input type="checkbox" checked={selected.includes(fee.feeId)} onChange={() => toggle(fee.feeId)} />
+          <span className="row-title"><strong>Cuota {periodLabel(fee.period)}</strong> <Badge tone={feeTone(fee.status)}>{statusLabels[fee.status] ?? fee.status}</Badge></span></label>
+          <span>{`${money(fee.amount)}${fee.lateCharge > 0 ? ` + recargo ${money(fee.lateCharge)}` : ''} = ${money(fee.totalDue)} · vence ${formatDate(fee.dueDate)}`}</span></li>)}</ul></div>)}
       {selectedDisciplines.size > 1 && <p className="notice">Para pagar online elegí cuotas de una sola disciplina: cada disciplina cobra en su propia cuenta.</p>}
-      <button disabled={selected.length === 0 || previewPayment.isPending} onClick={() => previewPayment.mutate()}>Ver detalle a pagar{selected.length ? ` (${selected.length})` : ''}</button>
+      {pendingCount > 0 && <button disabled={selected.length === 0 || previewPayment.isPending} onClick={() => previewPayment.mutate()}>Ver detalle a pagar{selected.length ? ` (${selected.length})` : ''}</button>}
       {previewPayment.isError && <p role="alert">Alguna cuota elegida ya no está disponible. Actualizá la página.</p>}
-      {preview && <div className="stack"><h3>Detalle previo</h3><table><thead><tr><th>Jugador</th><th>Disciplina</th><th>Período</th><th>Cuota</th><th>Recargo</th><th>Total</th></tr></thead>
-        <tbody>{preview.items.map(item => <tr key={item.feeId}><td>{item.playerName}</td><td>{item.disciplineName}</td><td>{item.period.slice(0, 7)}</td><td>{money(item.amount)}</td><td>{money(item.lateCharge)}</td><td>{money(item.totalDue)}</td></tr>)}</tbody></table>
+      {preview && <div className="stack"><h3>Detalle previo</h3><div className="table-scroll"><table><thead><tr><th>Jugador</th><th>Disciplina</th><th>Período</th><th>Cuota</th><th>Recargo</th><th>Total</th></tr></thead>
+        <tbody>{preview.items.map(item => <tr key={item.feeId}><td>{item.playerName}</td><td>{item.disciplineName}</td><td>{periodLabel(item.period)}</td><td>{money(item.amount)}</td><td>{money(item.lateCharge)}</td><td>{money(item.totalDue)}</td></tr>)}</tbody></table></div>
         <p><strong>Total: {money(preview.total)}</strong></p><p className="notice">{preview.notice}</p>
         {preview.onlinePaymentAvailable && preview.singleDiscipline && <div className="estimate"><p>Pago online: {money(preview.total)} + cargo de servicio {money(preview.serviceCharge)} = <strong>{money(preview.onlineTotal)}</strong></p>
           <button disabled={payOnline.isPending} onClick={() => payOnline.mutate()}>Pagar online {money(preview.onlineTotal)}</button>
@@ -955,11 +961,73 @@ function GuardianPortal() {
     </section>}
     {checkouts.data && checkouts.data.length > 0 && <section aria-labelledby="portal-checkouts-title"><h2 id="portal-checkouts-title">Pagos online recientes</h2>
       <ul>{checkouts.data.map((item: OnlineCheckoutResponse) => <li key={item.id}><span>{new Date(item.createdAt).toLocaleString('es-AR')} · {item.items.length} cuota(s) · {money(item.total)}</span><Badge tone={checkoutTone(item.status)}>{checkoutLabels[item.status] ?? item.status}</Badge></li>)}</ul></section>}
+  </>;
+
+  const receiptsPanel = <section aria-labelledby="portal-receipts-title"><h2 id="portal-receipts-title">Mis facturas</h2>
+    <p className="hint">Comprobantes de los pagos que cancelaron cuotas de {others.length ? 'tus jugadores' : 'tu cuenta'}. No reemplazan la factura fiscal del club.</p>
+    {receipts.isError && <p role="alert">No fue posible consultar tus comprobantes.</p>}
+    {receipts.isLoading && <p className="hint">Cargando comprobantes…</p>}
+    {receipts.data && receipts.data.length === 0 && <p className="empty-state">Todavía no hay pagos registrados.</p>}
+    {receipts.data && receipts.data.length > 0 && <ul className="receipt-list">{receipts.data.map(receipt => <ReceiptCard key={receipt.paymentId} receipt={receipt} />)}</ul>}
+  </section>;
+
+  return <main className={shell} style={brandStyle ?? undefined}><ThemeSwitcher className="theme-corner" />
+    {banner}
+    <header className="profile" aria-labelledby="portal-profile-name">
+      <span className="avatar" aria-hidden="true">{initials(me.data.fullName)}</span>
+      <div className="profile-id"><p className="eyebrow">Mi perfil{identity.data ? '' : ` · ${me.data.clubName}`}</p>
+        <h1 id="portal-profile-name">{me.data.fullName}</h1>
+        <p className="profile-meta">{self && <span>DNI {formatDni(self.dni)}</span>}<span>{me.data.maskedEmail}</span></p></div>
+      <button className="secondary" onClick={() => logout.mutate()}>Salir</button>
+    </header>
+    {others.length > 0 && <section aria-labelledby="portal-players-title" className="players-summary"><h2 id="portal-players-title" className="hint">{self ? 'También pagás por' : 'Jugadores a tu cargo'}</h2>
+      <ul className="player-chips">{others.map(player => <li key={player.dni}><strong>{player.playerName}</strong> <span>DNI {formatDni(player.dni)}</span></li>)}</ul></section>}
+    <p className="hint session-note">Sesión segura · se cierra tras 30 minutos sin actividad.</p>
+    {checkout.data && <section aria-labelledby="portal-checkout-title" role="status" className="result"><h2 id="portal-checkout-title" className="row-title">Tu pago online <Badge tone={checkoutTone(checkout.data.status)}>{checkoutLabels[checkout.data.status] ?? checkout.data.status}</Badge></h2>
+      <p>{checkoutMessages[checkout.data.status] ?? checkout.data.status}</p><p className="amount">{money(checkout.data.total)} ARS</p>
+      {checkout.data.status === 'Pending' && checkout.data.redirectUrl && <a href={checkout.data.redirectUrl}>Volver a la pasarela de pago</a>}</section>}
+    <Tabs label="Mi perfil" items={[
+      { id: 'cuotas', label: 'Cuotas a pagar', count: pendingCount, content: feesPanel },
+      { id: 'facturas', label: 'Mis facturas', count: receipts.data?.length, content: receiptsPanel },
+    ]} />
     {preferences.data && <section aria-labelledby="portal-preferences-title"><details className="detail"><summary id="portal-preferences-title">Avisos por correo</summary>
       <ul>{preferences.data.map(item => <li key={item.type}><label><input type="checkbox" checked={item.enabled} disabled={item.critical || savePreference.isPending} onChange={event => savePreference.mutate({ type: item.type, enabled: event.target.checked })} />{item.label}</label>{item.critical && <span className="hint">Obligatorio para ingresar</span>}</li>)}</ul>
       {savePreference.isError && <p role="alert">No fue posible guardar la preferencia.</p>}</details></section>}
     <p className="powered-by">Pagos con <Wordmark /></p><p className="scope">Sin datos reales, Producción ni operaciones financieras.</p>
   </main>;
+}
+
+const receiptMethods: Record<string, string> = { ...paymentMethods, MercadoPago: 'Mercado Pago', Simulator: 'Pago online (simulado)' };
+const normalizeName = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const sameName = (a: string, b: string) => normalizeName(a) === normalizeName(b);
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]!.toUpperCase()).join('');
+const formatDni = (dni: string) => /^\d+$/.test(dni) ? Number(dni).toLocaleString('es-AR') : dni;
+const formatDate = (iso: string) => { const [y, m, d] = iso.slice(0, 10).split('-'); return `${d}/${m}/${y}`; };
+const periodLabel = (iso: string) => { const label = new Date(`${iso.slice(0, 7)}-15T12:00:00`).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }); return label.charAt(0).toUpperCase() + label.slice(1); };
+
+/** CON-030 — Comprobante de un pago en "Mis facturas": resumen visible y detalle por cuota desplegable, imprimible. */
+function ReceiptCard({ receipt }: { receipt: PortalReceiptResponse }) {
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    if (!printing) return;
+    const done = () => setPrinting(false);
+    window.addEventListener('afterprint', done, { once: true });
+    window.print();
+    return () => window.removeEventListener('afterprint', done);
+  }, [printing]);
+  const online = receipt.origin === 'Gateway';
+  return <li className={`receipt${printing ? ' printing' : ''}`}>
+    <details open={printing || undefined}>
+      <summary><span className="receipt-head"><strong>Comprobante N° {receipt.number}</strong><span className="hint">{formatDate(receipt.paidOn)} · {online ? 'Online' : 'En el club'} · {receiptMethods[receipt.method] ?? receipt.method}</span></span>
+        <span className="receipt-total">{money(receipt.total)} {receipt.currency}</span></summary>
+      <div className="table-scroll"><table className="receipt-items"><thead><tr><th>Jugador</th><th>Disciplina</th><th>Período</th><th>Cuota</th><th>Recargo</th><th>Total</th></tr></thead>
+        <tbody>{receipt.items.map(item => <tr key={item.feeId}><td data-label="Jugador">{item.playerName}</td><td data-label="Disciplina">{item.disciplineName}</td><td data-label="Período">{periodLabel(item.period)}</td><td data-label="Cuota">{money(item.feeAmount)}</td><td data-label="Recargo">{money(item.lateCharge)}</td><td data-label="Total">{money(item.amount)}</td></tr>)}</tbody></table></div>
+      <dl className="receipt-sum"><div><dt>Cuotas</dt><dd>{money(receipt.feesTotal)}</dd></div>
+        {receipt.serviceCharge > 0 && <div><dt>Cargo de servicio online</dt><dd>{money(receipt.serviceCharge)}</dd></div>}
+        <div className="receipt-grand"><dt>Total pagado</dt><dd>{money(receipt.total)} {receipt.currency}</dd></div></dl>
+      <button type="button" className="secondary no-print" onClick={() => setPrinting(true)}>Imprimir o guardar PDF</button>
+    </details>
+  </li>;
 }
 
 /** Logo de TuCuota: "tu" en el color principal y "cuota" en el secundario de la marca. */

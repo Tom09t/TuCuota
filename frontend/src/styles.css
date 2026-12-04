@@ -300,3 +300,53 @@ button.danger-solid { background: var(--danger-fg); border-color: var(--danger-f
 .logo-uploader form { flex: 1 1 18rem; }
 .logo-preview { width: 96px; height: 96px; flex: none; display: grid; place-items: center; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-2, var(--bg)); color: var(--text-muted); font-size: .8rem; text-align: center; }
 .logo-preview img { max-width: 84px; max-height: 84px; object-fit: contain; }
+
+/* CON-030: perfil del pagador en el portal (encabezado, jugadores a cargo y "Mis facturas"). */
+main > header.profile { flex-direction: row; align-items: center; gap: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 1.25rem 1.5rem; box-shadow: var(--shadow); margin-bottom: 0; }
+.profile .avatar { flex: none; width: 3.5rem; height: 3.5rem; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 1.2rem; letter-spacing: .02em; }
+.profile .profile-id { flex: 1; min-width: 0; display: grid; gap: .2rem; }
+main > header.profile h1 { font-size: clamp(1.4rem, 3.5vw, 1.9rem); overflow-wrap: anywhere; }
+.profile-meta { display: flex; flex-wrap: wrap; gap: .25rem 1rem; font-size: .93rem; }
+.profile-meta span:first-child { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.profile > button { flex: none; }
+.players-summary { padding: 1rem 1.25rem; gap: .6rem; }
+.players-summary h2 { font-size: .87rem; font-weight: 600; margin: 0; }
+.player-chips { display: flex; flex-wrap: wrap; gap: .5rem; }
+.player-chips li { padding: .4rem .8rem; border-radius: 999px; gap: .5rem; background: var(--surface-2); border-color: transparent; }
+.player-chips li strong { color: var(--text); font-size: .93rem; }
+.session-note { margin: -.5rem 0 0; font-size: .8rem; }
+.empty-state { color: var(--text); background: var(--surface-2); border-radius: var(--radius); padding: 1rem; }
+.table-scroll { overflow-x: auto; min-width: 0; }
+.receipt-list { gap: .75rem; }
+.receipt { display: block; padding: 0; min-width: 0; }
+.receipt details { padding: .9rem 1rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+.receipt summary { cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 1rem; list-style: none; }
+.receipt summary::-webkit-details-marker { display: none; }
+.receipt summary::after { content: ''; flex: none; width: .5rem; height: .5rem; border-right: 2px solid var(--text-muted); border-bottom: 2px solid var(--text-muted); transform: rotate(45deg); margin: 0 .25rem .2rem; transition: transform .15s; }
+.receipt details[open] summary::after { transform: rotate(-135deg); margin-bottom: -.2rem; }
+.receipt-head { display: grid; gap: .15rem; min-width: 0; }
+.receipt-head strong { color: var(--text); }
+.receipt .receipt-total { margin-left: auto; color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 1rem; }
+.receipt-sum { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); }
+.receipt-sum dd { font-size: 1.05rem; }
+.receipt-grand { background: var(--accent-soft, var(--surface-2)) !important; }
+.receipt details > button { justify-self: start; }
+
+@media (max-width: 40rem) {
+  main > header.profile { flex-wrap: wrap; padding: 1rem; }
+  .profile > button { width: 100%; }
+  .receipt summary { align-items: flex-start; }
+  .player-chips li { flex-direction: row; align-items: center; }
+  .receipt-items thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .receipt-items, .receipt-items tbody, .receipt-items tr, .receipt-items td { display: block; }
+  .receipt-items tr { border-bottom: 1px solid var(--border); padding: .4rem 0; }
+  .receipt-items td { display: flex; justify-content: space-between; gap: 1rem; border: 0; padding: .2rem 0; }
+  .receipt-items td::before { content: attr(data-label); color: var(--text-muted); font-size: .8rem; }
+}
+
+@media print {
+  body * { visibility: hidden; }
+  .receipt.printing, .receipt.printing * { visibility: visible; }
+  .receipt.printing { position: absolute; inset: 0 auto auto 0; width: 100%; border: 0; }
+  .receipt.printing .no-print, .receipt.printing summary::after { display: none; }
+}

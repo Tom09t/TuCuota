@@ -934,6 +934,30 @@ export interface PortalPlayerResponse {
   categoryName: string;
   totalDue: number;
   fees: PortalFeeResponse[];
+  dni: string;
+}
+
+export interface PortalReceiptItemResponse {
+  feeId: string;
+  playerName: string;
+  disciplineName: string;
+  period: string;
+  feeAmount: number;
+  lateCharge: number;
+  amount: number;
+}
+
+export interface PortalReceiptResponse {
+  paymentId: string;
+  number: string;
+  paidOn: string;
+  origin: string;
+  method: string;
+  currency: string;
+  feesTotal: number;
+  serviceCharge: number;
+  total: number;
+  items: PortalReceiptItemResponse[];
 }
 
 export interface PortalVerifyRequest {
@@ -2281,6 +2305,12 @@ export async function listGuardianPortalFees(baseUrl = '', init?: RequestInit): 
   const response = await fetch(`${baseUrl}/api/portal/fees`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(`ListGuardianPortalFees failed with HTTP ${response.status}.`);
   return response.json() as Promise<PortalFeesResponse>;
+}
+
+export async function listGuardianPortalReceipts(baseUrl = '', init?: RequestInit): Promise<PortalReceiptResponse[]> {
+  const response = await fetch(`${baseUrl}/api/portal/receipts`, { ...init, method: 'GET', headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(`ListGuardianPortalReceipts failed with HTTP ${response.status}.`);
+  return response.json() as Promise<PortalReceiptResponse[]>;
 }
 
 export async function previewGuardianPortalPayment(body: PortalPaymentPreviewRequest, baseUrl = '', init?: RequestInit): Promise<PortalPaymentPreviewResponse> {

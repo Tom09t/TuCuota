@@ -43,6 +43,13 @@ Definir la autenticación temporal del portal y la relación autorizada entre re
 - Altas, modificaciones y revocaciones conservan responsable, fecha, hora y valores anterior y nuevo.
 - El acceso efectivo siempre requiere simultáneamente vínculo vigente y sesión OTP autenticada.
 
+## Perfil del pagador (CON-030)
+
+- Tras validar DNI + OTP, el portal muestra el perfil del pagador: nombre completo y, si es el propio jugador, su DNI; los demás jugadores a su cargo se listan con nombre y DNI.
+- Pestaña "Cuotas a pagar": sólo cuotas pendientes o vencidas y el flujo de pago vigente.
+- Pestaña "Mis facturas": comprobantes de pagos confirmados y no revertidos que cancelaron cuotas de jugadores con vínculo vigente, con detalle por cuota y cargo de servicio online cuando lo abonó el propio pagador. No son facturas fiscales.
+- Un comprobante sólo muestra imputaciones de jugadores del pagador, aunque el pago incluya cuotas de otros.
+
 ## Invariantes
 
 - Conocer un DNI no concede acceso ni confirma públicamente su existencia.
@@ -63,5 +70,5 @@ Estos puntos requieren aprobación funcional y de seguridad.
 
 - DEC-117–DEC-120.
 - RN-1000–RN-1061, con RN-1048 conservada solo como histórica.
-- CON-005, CON-011, CON-026 y CON-027.
+- CON-005, CON-011, CON-026, CON-027 y CON-030.
 - `MATERIAL_REVIEW_06.md`.

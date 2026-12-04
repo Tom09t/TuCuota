@@ -19,7 +19,7 @@ public sealed record PortalMeResponse(Guid GuardianId, string FullName, string M
 public sealed record PortalFeeResponse(Guid FeeId, DateOnly Period, DateOnly DueDate, decimal Amount, decimal LateCharge,
     decimal TotalDue, string Status, DateTimeOffset? PaidAt);
 public sealed record PortalPlayerResponse(Guid EnrollmentId, string PlayerName, Guid DisciplineId, string DisciplineName,
-    string CategoryName, decimal TotalDue, IReadOnlyList<PortalFeeResponse> Fees);
+    string CategoryName, decimal TotalDue, IReadOnlyList<PortalFeeResponse> Fees, string Dni);
 public sealed record PortalFeesResponse(DateOnly AsOf, string Currency, decimal TotalDue, IReadOnlyList<PortalPlayerResponse> Players);
 public sealed record PortalPaymentPreviewRequest(IReadOnlyList<Guid> FeeIds);
 public sealed record PortalPaymentPreviewItemResponse(Guid FeeId, Guid EnrollmentId, string PlayerName, string DisciplineName,
@@ -33,3 +33,13 @@ public sealed record PortalPaymentPreviewResponse(DateOnly AsOf, string Currency
 public sealed record GuardianMailboxMessageResponse(DateTimeOffset SentAt, string Type, string To, string ClubName, string Subject, string Body, string? Code);
 public sealed record PortalNotificationPreferenceResponse(string Type, string Label, bool Critical, bool Enabled);
 public sealed record UpdatePortalNotificationPreferenceRequest(string Type, bool Enabled);
+
+// CON-030 — Perfil del pagador: "Mis facturas" lista los pagos confirmados que cancelaron cuotas de sus jugadores.
+public sealed record PortalReceiptItemResponse(Guid FeeId, string PlayerName, string DisciplineName, DateOnly Period, decimal FeeAmount,
+    decimal LateCharge, decimal Amount);
+/// <summary>
+/// Comprobante de pago (no es factura fiscal). <c>FeesTotal</c> suma sólo las cuotas de jugadores vinculados al pagador;
+/// <c>ServiceCharge</c> es el cargo del pago online que hizo el propio pagador (0 en pagos externos).
+/// </summary>
+public sealed record PortalReceiptResponse(Guid PaymentId, string Number, DateOnly PaidOn, string Origin, string Method, string Currency,
+    decimal FeesTotal, decimal ServiceCharge, decimal Total, IReadOnlyList<PortalReceiptItemResponse> Items);

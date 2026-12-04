@@ -344,6 +344,11 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         Assert.Equal("payment.external.registered", mailbox.Messages[0].Type);
         debt = (await guardian.GetFromJsonAsync<PortalFeesResponse>("/api/portal/fees", ct))!;
         Assert.Equal(0m, debt.TotalDue); Assert.Equal("Paid", Assert.Single(Assert.Single(debt.Players).Fees).Status);
+        // CON-030: el perfil muestra el DNI del jugador y el pago aparece en "Mis facturas".
+        Assert.Equal("44111222", Assert.Single(debt.Players).Dni);
+        var receipt = Assert.Single((await guardian.GetFromJsonAsync<List<PortalReceiptResponse>>("/api/portal/receipts", ct))!);
+        Assert.Equal(payment.Id, receipt.PaymentId); Assert.Equal("BankTransfer", receipt.Method); Assert.Equal("External", receipt.Origin);
+        Assert.Equal(9500m, receipt.Total); Assert.Equal(0m, receipt.ServiceCharge); Assert.Equal(fee.Id, Assert.Single(receipt.Items).FeeId);
 
         // 5. Reporte: la recaudación externa aparece en el tablero de la disciplina y en el consolidado del delegado.
         var dashboard = (await clubDelegate.GetFromJsonAsync<FinancialDashboardResponse>("/api/reporting/dashboard", ct))!;
@@ -352,6 +357,7 @@ public sealed class GuardianPortalTests : IAsyncLifetime
         // Corrección: una reversión reabre la deuda y retira la recaudación, conservando la historia.
         await SendAsync(admin, HttpMethod.Post, $"/api/payments/{payment.Id}/reverse", new ReversePaymentRequest("Transferencia rechazada"), HttpStatusCode.OK);
         Assert.Equal(9500m, (await guardian.GetFromJsonAsync<PortalFeesResponse>("/api/portal/fees", ct))!.TotalDue);
+        Assert.Empty((await guardian.GetFromJsonAsync<List<PortalReceiptResponse>>("/api/portal/receipts", ct))!);
         Assert.Equal(0m, (await clubDelegate.GetFromJsonAsync<FinancialDashboardResponse>("/api/reporting/dashboard", ct))!.Totals.CollectedExternal);
         Assert.Equal("Reversed", Assert.Single((await clubDelegate.GetFromJsonAsync<List<PaymentResponse>>("/api/payments", ct))!).Status);
     }
