@@ -93,6 +93,21 @@
 **Cuando** la cuenta no pertenece al club o disciplina solicitados
 **Entonces** el backend rechaza la operación sin exponer información del ámbito ajeno.
 
+### AC-001-13 — Ingreso sin club
+
+**Dado** un correo con cuentas en uno o varios clubes
+**Cuando** ingresa con correo y contraseña, sin indicar el club
+**Entonces** con una sola cuenta válida accede directamente con su club, disciplina y rol
+**Y** con varias cuentas válidas elige con cuál entrar
+**Pero** con una contraseña inválida no se revela en qué clubes existe el correo.
+
+### AC-001-14 — Alta de club con disciplinas
+
+**Dado** un superadministrador
+**Cuando** crea un club con su administrador, sus disciplinas y el administrador de cada disciplina
+**Entonces** todo se crea en una sola operación y cada administrador ingresa con su ámbito
+**Y** si algún dato es inválido o un correo se repite dentro del club, no se crea nada.
+
 ## Trazabilidad
 
-Cada escenario deriva de `SPEC-001`, DEC-001–012, DEC-019–026, RN-0001–0070, RN-0102–0153 y CON-004–014.
+Cada escenario deriva de `SPEC-001`, DEC-001–012, DEC-019–026, RN-0001–0070, RN-0102–0153 y CON-004–014; AC-001-13 y AC-001-14 derivan de CON-022 y CON-023.

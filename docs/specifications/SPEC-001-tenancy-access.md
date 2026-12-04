@@ -17,6 +17,8 @@ Incluye clubes, slugs, personalización institucional, disciplinas, superadminis
 
 - Cada club tiene identificador y slug únicos, portal propio, configuración y datos aislados.
 - Solo el superadministrador crea, inactiva y reactiva clubes.
+- El alta de un club incluye sus disciplinas, el administrador del club (delegado general) y el administrador de cada disciplina; todo se crea en una sola operación o no se crea nada (CON-023).
+- Inactivar o reactivar un club exige un motivo, que se pide al momento de la acción.
 - La baja es lógica y conserva administradores, jugadores, cuotas, pagos e historial.
 - Un club inactivo no genera cuotas nuevas, pero admite pagos de cuotas preexistentes.
 - La reactivación no genera cuotas por períodos inactivos; registra fecha y retoma la generación prospectiva.
@@ -39,8 +41,9 @@ Incluye clubes, slugs, personalización institucional, disciplinas, superadminis
 
 - Cada cuenta administrativa pertenece a un único club; una persona que administra varios clubes utiliza cuentas independientes.
 - El correo es único dentro de cada club y puede repetirse en clubes diferentes sin compartir estado, permisos o notificaciones.
-- Las cuentas se autentican con correo y contraseña; las contraseñas se almacenan con hash seguro.
-- La recuperación usa un enlace temporal de un solo uso y afecta únicamente a la cuenta correspondiente.
+- Las cuentas se autentican con correo y contraseña, sin indicar el club: el sistema determina club, disciplina y rol (CON-022). Las contraseñas se almacenan con hash seguro.
+- Si la contraseña es válida para más de una cuenta del mismo correo, el usuario elige con cuál ingresar. Las opciones sólo se revelan después de validar la contraseña.
+- La recuperación se solicita con el correo, usa un enlace temporal de un solo uso por cuenta y afecta únicamente a la cuenta correspondiente.
 - Toda operación privada valida sesión, club, disciplina, rol y estado vigente en el backend.
 
 ### Roles efectivos

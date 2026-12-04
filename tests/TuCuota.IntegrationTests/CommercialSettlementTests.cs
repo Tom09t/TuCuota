@@ -175,7 +175,7 @@ public sealed class CommercialSettlementTests : IAsyncLifetime
 
     [Theory]
     [Trait("SPEC", "SPEC-005")]
-    [Trait("AC", "AC-005-17")]
+    [Trait("AC", "AC-005-20")]
     [InlineData(100, 80, 80, 0, 0)]
     [InlineData(100, 80, 75, 5, 5000)]
     [InlineData(99, 80, 70, 10, 10000)]
