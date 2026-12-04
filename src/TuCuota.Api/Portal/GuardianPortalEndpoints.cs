@@ -18,6 +18,7 @@ using TuCuota.Modules.Notifications.Domain;
 using TuCuota.Modules.Notifications.Persistence;
 using TuCuota.Modules.Payments.Domain;
 using TuCuota.Modules.Payments.Gateway;
+using TuCuota.Modules.Payments.Persistence;
 using TuCuota.Modules.Sports.Persistence;
 
 namespace TuCuota.Api.Portal;
@@ -52,6 +53,7 @@ public static class GuardianPortalEndpoints
         }).WithName("GetGuardianPortalAntiforgeryToken").Produces<AntiforgeryTokenResponse>().Produces(401);
         portal.MapGet("/me", MeAsync).WithName("GetGuardianPortalSession").Produces<PortalMeResponse>().Produces(401);
         portal.MapGet("/fees", FeesAsync).WithName("ListGuardianPortalFees").Produces<PortalFeesResponse>().Produces(401);
+        portal.MapGet("/receipts", ReceiptsAsync).WithName("ListGuardianPortalReceipts").Produces<List<PortalReceiptResponse>>().Produces(401);
         portal.MapPost("/payment-preview", PreviewAsync).WithName("PreviewGuardianPortalPayment").Produces<PortalPaymentPreviewResponse>()
             .ProducesValidationProblem().Produces(400).Produces(401).Produces(422);
         portal.MapGet("/notification-preferences", ListPreferencesAsync).WithName("ListGuardianNotificationPreferences")
@@ -236,9 +238,47 @@ public static class GuardianPortalEndpoints
             var fees = view.Fees.Where(f => f.EnrollmentId == e.EnrollmentId).Select(f => ToFee(f, asOf))
                 .OrderByDescending(f => f.Status != "Paid").ThenBy(f => f.Period).ToList();
             return new PortalPlayerResponse(e.EnrollmentId, e.PlayerName, e.DisciplineId, view.DisciplineNames.GetValueOrDefault(e.DisciplineId, ""),
-                e.CategoryName, fees.Where(f => f.Status != "Paid").Sum(f => f.TotalDue), fees);
+                e.CategoryName, fees.Where(f => f.Status != "Paid").Sum(f => f.TotalDue), fees, e.Dni);
         }).OrderBy(x => x.PlayerName).ThenBy(x => x.DisciplineName).ToList();
         return Results.Ok(new PortalFeesResponse(asOf, "ARS", players.Sum(x => x.TotalDue), players));
+    }
+
+    /// <summary>
+    /// CON-030 — "Mis facturas": pagos confirmados y no revertidos que cancelaron cuotas de jugadores con vínculo vigente.
+    /// Cada comprobante muestra sólo las imputaciones de esos jugadores (AC-016-16), aunque el pago externo incluya otras.
+    /// </summary>
+    private static async Task<IResult> ReceiptsAsync(HttpContext context, AccessDbContext access, SportsDbContext sports, BillingDbContext billing,
+        PaymentsDbContext payments, BillingClock clock, CancellationToken ct)
+    {
+        var (clubId, guardianId, _) = Identity(context);
+        var view = await LoadViewAsync(access, sports, billing, clubId, guardianId, null, [], ct);
+        if (view.Enrollments.Count == 0) return Results.Ok(new List<PortalReceiptResponse>());
+        var enrollments = view.Enrollments.ToDictionary(x => x.EnrollmentId);
+        var enrollmentIds = enrollments.Keys.ToArray();
+        await using var transaction = await payments.Database.BeginTransactionAsync(ct);
+        await TuCuota.Api.Payments.OnlineCheckoutService.ScopeAsync(payments, clubId, null, ct);
+        var allocations = await (from allocation in payments.Allocations
+                                 join payment in payments.Payments on allocation.PaymentId equals payment.Id
+                                 where enrollmentIds.Contains(allocation.EnrollmentId) && payment.Status == PaymentStatuses.Confirmed
+                                     && !payments.Reversals.Any(r => r.PaymentId == payment.Id)
+                                 select new { allocation, payment }).AsNoTracking().ToListAsync(ct);
+        var paymentIds = allocations.Select(x => x.payment.Id).Distinct().ToArray();
+        var serviceCharges = await payments.Checkouts.AsNoTracking()
+            .Where(x => x.GuardianId == guardianId && x.PaymentId != null && paymentIds.Contains(x.PaymentId.Value))
+            .ToDictionaryAsync(x => x.PaymentId!.Value, x => x.ServiceCharge, ct);
+        await transaction.CommitAsync(ct);
+        var receipts = allocations.GroupBy(x => x.payment.Id).Select(group =>
+        {
+            var payment = group.First().payment;
+            var items = group.Select(x => x.allocation).OrderBy(x => enrollments[x.EnrollmentId].PlayerName).ThenBy(x => x.Period)
+                .Select(x => new PortalReceiptItemResponse(x.FeeId, enrollments[x.EnrollmentId].PlayerName,
+                    view.DisciplineNames.GetValueOrDefault(x.DisciplineId, ""), x.Period, x.FeeAmount, x.LateCharge, x.Amount)).ToList();
+            var feesTotal = items.Sum(x => x.Amount);
+            var serviceCharge = serviceCharges.GetValueOrDefault(payment.Id);
+            return new PortalReceiptResponse(payment.Id, payment.Id.ToString("N")[..8].ToUpperInvariant(), payment.PaidOn, payment.Origin, payment.Method,
+                payment.Currency, feesTotal, serviceCharge, feesTotal + serviceCharge, items);
+        }).OrderByDescending(x => x.PaidOn).ThenByDescending(x => x.Number).Take(100).ToList();
+        return Results.Ok(receipts);
     }
 
     private static async Task<IResult> PreviewAsync(PortalPaymentPreviewRequest request, HttpContext context, IAntiforgery antiforgery,
@@ -344,7 +384,7 @@ public static class GuardianPortalEndpoints
         await notifications.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.club_id', {clubId.ToString()}, true)", ct);
     }
 
-    internal sealed record LinkedEnrollment(Guid EnrollmentId, Guid DisciplineId, string PlayerName, string CategoryName);
+    internal sealed record LinkedEnrollment(Guid EnrollmentId, Guid DisciplineId, string PlayerName, string CategoryName, string Dni);
     internal sealed record PortalView(List<LinkedEnrollment> Enrollments, List<Fee> Fees, Dictionary<Guid, string> DisciplineNames);
 
     /// <summary>Lee vínculos vigentes (Sports) y cuotas (Billing) en una única instantánea; las disciplinas salen de Access.</summary>
@@ -368,8 +408,10 @@ public static class GuardianPortalEndpoints
                                          equals new { profile.ClubId, profile.Id }
                                      join category in sports.Categories on new { enrollment.ClubId, enrollment.DisciplineId, Id = enrollment.CategoryId }
                                          equals new { category.ClubId, category.DisciplineId, category.Id }
+                                     join player in sports.Players on profile.PlayerId equals player.Id
                                      where link.GuardianId == guardianId && link.RevokedAt == null
-                                     select new LinkedEnrollment(enrollment.Id, enrollment.DisciplineId, profile.FirstName + " " + profile.LastName, category.Name))
+                                     select new LinkedEnrollment(enrollment.Id, enrollment.DisciplineId, profile.FirstName + " " + profile.LastName, category.Name,
+                                         player.NormalizedDni))
                 .AsNoTracking().Distinct().ToListAsync(ct);
             var enrollmentIds = enrollments.Select(x => x.EnrollmentId).ToArray();
             var query = billing.Fees.AsNoTracking().Where(x => enrollmentIds.Contains(x.EnrollmentId));

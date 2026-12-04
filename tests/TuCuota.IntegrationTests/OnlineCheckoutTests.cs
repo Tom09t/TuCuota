@@ -105,6 +105,10 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
         var online = Assert.Single(payments, x => x.Origin == "Gateway");
         Assert.Equal(20000m, online.Amount); Assert.Equal("Simulator", online.Method); Assert.Equal(2, online.Allocations.Count);
         Assert.Equal(approved.PaymentId, online.Id);
+        // CON-030: "Mis facturas" muestra el pago online con el cargo de servicio que abonó el responsable.
+        var receipt = Assert.Single((await guardian.GetFromJsonAsync<List<PortalReceiptResponse>>("/api/portal/receipts", ct))!, x => x.Origin == "Gateway");
+        Assert.Equal(online.Id, receipt.PaymentId); Assert.Equal(20000m, receipt.FeesTotal); Assert.Equal(1000m, receipt.ServiceCharge);
+        Assert.Equal(21000m, receipt.Total); Assert.Equal(2, receipt.Items.Count);
         // La reversión manual de R5 no aplica a pagos online.
         await SendAsync(s.FutsalAdmin, HttpMethod.Post, $"/api/payments/{online.Id}/reverse", new ReversePaymentRequest("no corresponde"), HttpStatusCode.UnprocessableEntity);
         var dashboard = (await s.Delegate.GetFromJsonAsync<FinancialDashboardResponse>("/api/reporting/dashboard", ct))!;
