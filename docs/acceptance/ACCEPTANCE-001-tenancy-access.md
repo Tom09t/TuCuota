@@ -87,6 +87,14 @@
 **Y** queda auditado
 **Pero** un administrador de disciplina no puede modificarlo.
 
+### AC-001-11b — Identidad en el portal (CON-028)
+
+**Dado** un club activo con escudo y colores configurados
+**Cuando** alguien abre `/portal/{slug}` en modo claro u oscuro
+**Entonces** ve el escudo y el nombre visible, y los botones y la franja del encabezado usan los colores del club
+**Y** todo texto sobre esos colores mantiene contraste de al menos 4,5:1
+**Pero** si el escudo no carga, se muestra sólo el nombre.
+
 ### AC-001-12 — Autorización en backend
 
 **Dado** una solicitud manipulada desde el cliente

@@ -884,6 +884,7 @@ export interface PortalMeResponse {
   maskedEmail: string;
   clubId: string;
   clubName: string;
+  clubSlug: string;
   sessionExpiresAt: string;
 }
 

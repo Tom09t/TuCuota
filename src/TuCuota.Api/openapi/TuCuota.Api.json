@@ -12616,6 +12616,7 @@
           "maskedEmail",
           "clubId",
           "clubName",
+          "clubSlug",
           "sessionExpiresAt"
         ],
         "type": "object",
@@ -12635,6 +12636,9 @@
             "format": "uuid"
           },
           "clubName": {
+            "type": "string"
+          },
+          "clubSlug": {
             "type": "string"
           },
           "sessionExpiresAt": {

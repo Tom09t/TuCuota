@@ -69,3 +69,7 @@
 - PAR-017 y `docs/r1/VISUAL_FOUNDATION_DECISION.md`.
 - `docs/r0/LICENSE_REVIEW.md` (Inter, OFL-1.1).
 - CON-011 y DEC-170: no habilita Producción, datos reales ni dinero real.
+
+## Logo
+
+El logo es el wordmark "tucuota" en minúsculas y todo junto: "tu" en el color principal de la marca (`--brand-primary`) y "cuota" en el secundario (`--brand-secondary`), con variantes para claro y oscuro. Estos tokens no los modifica la identidad visual de un club; en el portal del club el logo aparece como "Pagos con tucuota".

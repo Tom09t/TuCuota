@@ -26,6 +26,7 @@ Incluye clubes, slugs, personalización institucional, disciplinas, superadminis
 ### Identidad visual
 
 - Cada club puede configurar nombre visible, logotipo, colores y portada, con valores predeterminados cuando falten.
+- El portal público del club (`/portal/{slug}`) muestra su escudo y nombre visible y usa el color principal en botones, enlaces y foco, y el secundario en la franja del encabezado, tanto en modo claro como oscuro. Si un color no alcanza contraste legible (texto 4,5:1) se ajusta su luminosidad automáticamente sin cambiar el tono; si el escudo no carga se muestra sólo el nombre (CON-028).
 - Solo el superadministrador y el delegado general del propio club pueden modificarla.
 - Los cambios se reflejan en portal y panel y conservan actor y fecha.
 

@@ -13,6 +13,8 @@
   --text: #18211c;
   --text-muted: #5b6660;
   --accent: #2f6b57;
+  /* Logo tucuota: "tu" en el principal de TuCuota, "cuota" en el secundario. No los pisa la identidad del club. */
+  --brand-primary: #2f6b57; --brand-secondary: #18211c;
   --accent-hover: #285c4a;
   --on-accent: #ffffff;
   --accent-soft: #e4f1ea;
@@ -34,7 +36,7 @@
   :root:not([data-theme='light']) {
     color-scheme: dark;
     --bg: #0f1412; --surface: #171e1b; --surface-2: #1d2521; --border: #2a332f; --border-strong: #36413c;
-    --text: #e6ebe8; --text-muted: #9aa59f; --accent: #7cc4a6; --accent-hover: #93d1b7; --on-accent: #0f1412;
+    --text: #e6ebe8; --text-muted: #9aa59f; --brand-primary: #7cc4a6; --brand-secondary: #e6ebe8; --accent: #7cc4a6; --accent-hover: #93d1b7; --on-accent: #0f1412;
     --accent-soft: #1e3a30; --focus-ring: #24463a;
     --success-bg: #18322a; --success-fg: #86d0a6; --success-border: #285243;
     --warning-bg: #36291a; --warning-fg: #e3b866; --warning-border: #5a4527;
@@ -47,7 +49,7 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --bg: #0f1412; --surface: #171e1b; --surface-2: #1d2521; --border: #2a332f; --border-strong: #36413c;
-  --text: #e6ebe8; --text-muted: #9aa59f; --accent: #7cc4a6; --accent-hover: #93d1b7; --on-accent: #0f1412;
+  --text: #e6ebe8; --text-muted: #9aa59f; --brand-primary: #7cc4a6; --brand-secondary: #e6ebe8; --accent: #7cc4a6; --accent-hover: #93d1b7; --on-accent: #0f1412;
   --accent-soft: #1e3a30; --focus-ring: #24463a;
   --success-bg: #18322a; --success-fg: #86d0a6; --success-border: #285243;
   --warning-bg: #36291a; --warning-fg: #e3b866; --warning-border: #5a4527;
@@ -78,7 +80,6 @@ strong { font-weight: 600; }
 .content { flex: 999 1 560px; min-width: 0; padding: 2rem 2.5rem 3rem; display: flex; flex-direction: column; gap: 1.25rem; }
 .content > * { max-width: 72rem; width: 100%; }
 .brand { display: flex; align-items: center; gap: .65rem; padding: 0 .5rem; }
-.brand-mark { width: 36px; height: 36px; flex: none; border-radius: var(--radius); background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-weight: 700; font-size: .9rem; }
 .brand-text { display: flex; flex-direction: column; min-width: 0; }
 .brand-text strong { font-size: 1rem; }
 .brand-text span { font-size: .8rem; color: var(--text-muted); overflow-wrap: anywhere; }
@@ -268,3 +269,28 @@ form.inline-edit > label { flex: 1 1 13rem; }
 button.danger-solid { background: var(--danger-fg); border-color: var(--danger-fg); color: var(--surface); }
 .status-toggle.is-active:hover, .status-toggle.is-active:focus-visible { background: var(--success-bg); color: var(--success-fg); border-color: var(--success-fg); }
 .status-toggle.is-inactive:hover, .status-toggle.is-inactive:focus-visible { background: var(--warning-bg); color: var(--warning-fg); border-color: var(--warning-fg); }
+
+/* CON-028 — Identidad visual del club en el portal público. Las variables --club-*-l/-d las calcula clubTheme.ts con contraste 4,5:1. */
+.branded { --accent: var(--club-accent-l); --accent-hover: var(--club-accent-hover-l); --on-accent: var(--club-on-accent-l); --accent-soft: var(--club-accent-soft-l); --focus-ring: var(--club-focus-ring-l);
+  --club-band: var(--club-band-l); --club-on-band: var(--club-on-band-l); --club-band-edge: var(--club-band-edge-l); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .branded { --accent: var(--club-accent-d); --accent-hover: var(--club-accent-hover-d); --on-accent: var(--club-on-accent-d); --accent-soft: var(--club-accent-soft-d); --focus-ring: var(--club-focus-ring-d);
+    --club-band: var(--club-band-d); --club-on-band: var(--club-on-band-d); --club-band-edge: var(--club-band-edge-d); }
+}
+:root[data-theme='dark'] .branded { --accent: var(--club-accent-d); --accent-hover: var(--club-accent-hover-d); --on-accent: var(--club-on-accent-d); --accent-soft: var(--club-accent-soft-d); --focus-ring: var(--club-focus-ring-d);
+  --club-band: var(--club-band-d); --club-on-band: var(--club-on-band-d); --club-band-edge: var(--club-band-edge-d); }
+.club-banner { display: flex; align-items: center; gap: 1rem; padding: 1rem 1.25rem; border-radius: var(--radius-lg); background: var(--club-band, var(--surface)); color: var(--club-on-band, var(--text));
+  border: 1px solid var(--border); border-top: 4px solid var(--club-band-edge, var(--accent)); }
+.club-banner img { width: 56px; height: 56px; object-fit: contain; flex: none; }
+.club-banner .club-name { margin: 0; font-size: 1.15rem; font-weight: 700; color: inherit; }
+.club-banner .club-tag { margin: 0; font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; font-weight: 600; color: inherit; }
+
+/* Logo tucuota (wordmark). */
+.wordmark { font-weight: 800; letter-spacing: -.03em; line-height: 1; white-space: nowrap; font-size: 1.35rem; }
+.wordmark .wm-tu { color: var(--brand-primary); }
+.wordmark .wm-cuota { color: var(--brand-secondary); }
+.auth .wordmark { font-size: 2rem; display: inline-block; margin-bottom: .25rem; }
+.powered-by { display: flex; align-items: center; gap: .4rem; color: var(--text-muted); font-size: .85rem; }
+.powered-by .wordmark { font-size: 1rem; }
+.brand-text .wordmark, .brand-text .wordmark span { font-size: 1.6rem; overflow-wrap: normal; }
+.brand-text .wordmark { margin-bottom: .4rem; }
