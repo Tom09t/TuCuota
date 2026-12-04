@@ -107,10 +107,17 @@
 **Cuando** falta una sesión OTP válida o un vínculo vigente  
 **Entonces** no puede consultar ni pagar cuotas del jugador.
 
+### AC-016-17 — Último vínculo
+
+**Dado** una inscripción activa con un único vínculo vigente
+**Cuando** el administrador intenta revocarlo
+**Entonces** el backend lo rechaza
+**Y** pide agregar otro responsable antes (CON-026).
+
 ## Pendientes no aceptables todavía
 
 No pueden cerrarse criterios cuantitativos de OTP, sesión y límites ni el procedimiento de primer contacto hasta contar con definiciones aprobadas.
 
 ## Trazabilidad
 
-Cada escenario deriva de `SPEC-016`, DEC-117–DEC-120, RN-1000–RN-1061 y CON-005, bajo la precedencia de CON-011. RN-1048 permanece histórica.
+Cada escenario deriva de `SPEC-016`, DEC-117–DEC-120, RN-1000–RN-1061 y CON-005 (AC-016-17, de CON-026), bajo la precedencia de CON-011. RN-1048 permanece histórica.

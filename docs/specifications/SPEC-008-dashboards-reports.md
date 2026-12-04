@@ -18,6 +18,7 @@ Definir indicadores, filtros, desgloses y exportaciones según el ámbito autori
 
 - Cada administrador accede únicamente al dashboard de su disciplina, con jugadores, cuotas, pagos, deuda, recaudación, evolución e indicadores.
 - Puede filtrar por período y categoría y exportar su información en Excel y PDF.
+- El tablero tiene dos vistas: "Mes actual", con los datos del mes en curso y sin filtros, e "Histórico", con rango desde/hasta y categoría (CON-026).
 - El delegado general consulta un consolidado de su club y el detalle individual de sus disciplinas, siempre en modo de solo lectura.
 - Ningún usuario de club accede a otro club y ningún administrador accede a información privada de otra disciplina.
 - Los indicadores comerciales globales y costos de plataforma permanecen reservados al superadministrador.
@@ -57,5 +58,5 @@ Estos puntos requieren aprobación funcional.
 
 - DEC-078–DEC-081.
 - RN-0543–RN-0582.
-- CON-005 y CON-009.
+- CON-005, CON-009 y CON-026.
 - `MATERIAL_REVIEW_05.md`.

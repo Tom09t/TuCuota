@@ -68,13 +68,7 @@ public static class GuardianLinkEndpoints
         if (email is null) errors["guardianEmail"] = ["El correo del responsable no es válido."];
         if (errors.Count > 0) return Results.ValidationProblem(errors);
 
-        // Access ya tiene una transacción abierta por la autenticación; Sports se suma a esa conexión y transacción para que
-        // la identidad y el vínculo se confirmen juntos (el middleware confirma o revierte al final del request).
-        if (access.Database.CurrentTransaction is null) await access.Database.BeginTransactionAsync(ct);
-        await access.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.club_id', {clubId.ToString()}, true)", ct);
-        await access.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.discipline_id', {disciplineId.ToString()}, true)", ct);
-        sports.Database.SetDbConnection(access.Database.GetDbConnection());
-        await sports.Database.UseTransactionAsync(access.Database.CurrentTransaction!.GetDbTransaction(), ct);
+        await JoinAccessTransactionAsync(access, sports, clubId, disciplineId, ct);
 
         var enrollment = await (from item in sports.Enrollments
                                 join profile in sports.PlayerProfiles on new { item.ClubId, Id = item.ProfileId } equals new { profile.ClubId, profile.Id }
@@ -86,24 +80,9 @@ public static class GuardianLinkEndpoints
 
         var now = DateTimeOffset.UtcNow;
         var actorId = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
-        var normalizedEmail = email!.ToUpperInvariant();
-        var guardian = await access.Guardians.SingleOrDefaultAsync(x => x.NormalizedEmail == normalizedEmail, ct);
-        if (guardian is null)
-        {
-            guardian = new Guardian
-            {
-                Id = Guid.NewGuid(), ClubId = clubId, FullName = fullName, Email = email, NormalizedEmail = normalizedEmail,
-                CreatedAt = now, CreatedBy = actorId, UpdatedAt = now,
-            };
-            access.Guardians.Add(guardian);
-            access.FunctionalAuditEvents.Add(AccessAudit(context, clubId, disciplineId, "guardian.created", guardian.Id,
-                new { MaskedEmail = Portal.GuardianPortalSecurity.Mask(email) }));
-            await access.SaveChangesAsync(ct);
-        }
-        else if (await sports.GuardianLinks.AnyAsync(x => x.EnrollmentId == enrollment.Id && x.GuardianId == guardian.Id && x.RevokedAt == null, ct))
-        {
+        var guardian = await EnsureGuardianAsync(access, context, clubId, disciplineId, fullName, email!, now, ct);
+        if (await sports.GuardianLinks.AnyAsync(x => x.EnrollmentId == enrollment.Id && x.GuardianId == guardian.Id && x.RevokedAt == null, ct))
             return Results.Conflict(new { code = "guardian_link_already_active" });
-        }
 
         var link = new GuardianLink
         {
@@ -140,6 +119,10 @@ public static class GuardianLinkEndpoints
                          select new { link, PlayerName = profile.LastName + ", " + profile.FirstName }).SingleOrDefaultAsync(ct);
         if (row is null) { await sports.Database.RollbackTransactionAsync(ct); return Results.NotFound(); }
         if (row.link.RevokedAt is not null) { await sports.Database.RollbackTransactionAsync(ct); return Results.Conflict(new { code = "guardian_link_already_revoked" }); }
+        // CON-026: una inscripción activa siempre conserva al menos un contacto para el portal.
+        var enrollmentActive = await sports.Enrollments.AnyAsync(x => x.Id == row.link.EnrollmentId && x.IsActive, ct);
+        if (enrollmentActive && !await sports.GuardianLinks.AnyAsync(x => x.EnrollmentId == row.link.EnrollmentId && x.Id != row.link.Id && x.RevokedAt == null, ct))
+        { await sports.Database.RollbackTransactionAsync(ct); return Results.Conflict(new { code = "last_guardian_link" }); }
         var actorId = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
         row.link.RevokedAt = DateTimeOffset.UtcNow; row.link.RevokedBy = actorId; row.link.RevocationReason = reason;
         sports.AuditEvents.Add(SportsAudit(context, tenant.ClubId, disciplineId, "guardian-link.revoked", row.link.Id,
@@ -149,6 +132,41 @@ public static class GuardianLinkEndpoints
         var guardians = await GuardiansAsync(access, tenant.ClubId, [row.link.GuardianId], ct);
         return Results.Ok(ToResponse(row.link, row.PlayerName, guardians[row.link.GuardianId]));
     }
+
+    /// <summary>
+    /// Access ya tiene una transacción abierta por la autenticación; Sports se suma a esa conexión y transacción para que
+    /// identidades y vínculos se confirmen juntos (el middleware confirma o revierte al final del request según el estado HTTP).
+    /// </summary>
+    internal static async Task JoinAccessTransactionAsync(AccessDbContext access, SportsDbContext sports, Guid clubId, Guid disciplineId, CancellationToken ct)
+    {
+        if (access.Database.CurrentTransaction is null) await access.Database.BeginTransactionAsync(ct);
+        await access.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.club_id', {clubId.ToString()}, true)", ct);
+        await access.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('app.discipline_id', {disciplineId.ToString()}, true)", ct);
+        sports.Database.SetDbConnection(access.Database.GetDbConnection());
+        await sports.Database.UseTransactionAsync(access.Database.CurrentTransaction!.GetDbTransaction(), ct);
+    }
+
+    /// <summary>Busca el responsable del club por correo o lo crea (auditado). El correo ya debe venir validado.</summary>
+    internal static async Task<Guardian> EnsureGuardianAsync(AccessDbContext access, HttpContext context, Guid clubId, Guid disciplineId,
+        string fullName, string email, DateTimeOffset now, CancellationToken ct)
+    {
+        var normalizedEmail = email.ToUpperInvariant();
+        var guardian = await access.Guardians.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.ClubId == clubId && x.NormalizedEmail == normalizedEmail, ct);
+        if (guardian is not null) return guardian;
+        guardian = new Guardian
+        {
+            Id = Guid.NewGuid(), ClubId = clubId, FullName = fullName, Email = email, NormalizedEmail = normalizedEmail,
+            CreatedAt = now, CreatedBy = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!, UpdatedAt = now,
+        };
+        access.Guardians.Add(guardian);
+        access.FunctionalAuditEvents.Add(AccessAudit(context, clubId, disciplineId, "guardian.created", guardian.Id,
+            new { MaskedEmail = Portal.GuardianPortalSecurity.Mask(email) }));
+        await access.SaveChangesAsync(ct);
+        return guardian;
+    }
+
+    internal static SportsAuditEvent LinkAudit(HttpContext context, Guid clubId, Guid disciplineId, GuardianLink link) =>
+        SportsAudit(context, clubId, disciplineId, "guardian-link.created", link.Id, new { link.EnrollmentId, link.GuardianId });
 
     private static async Task<Dictionary<Guid, Guardian>> GuardiansAsync(AccessDbContext access, Guid clubId, Guid[] ids, CancellationToken ct)
     {

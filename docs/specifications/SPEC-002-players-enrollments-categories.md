@@ -27,6 +27,9 @@ Incluye alta individual e importación, datos personales, identidad global por D
 - Una operación no puede registrar jugadores en otro club o disciplina.
 - La ausencia de datos opcionales no impide el alta.
 - La categoría se asigna a la inscripción de la disciplina, no a la identidad global.
+- En el alta individual se pueden cargar uno o más responsables (nombre y correo); jugador, inscripción y vínculos se crean en una sola operación (CON-026).
+- Si no se carga ningún responsable, el correo del jugador es obligatorio y el propio jugador queda como contacto del portal (SPEC-016).
+- El padrón se consulta en un cuadro paginado con filtros por nombre o DNI, categoría y estado; el alta se hace desde una pantalla propia que no lista jugadores.
 
 ### Inscripciones
 
@@ -43,7 +46,7 @@ Incluye alta individual e importación, datos personales, identidad global por D
 - Cada inscripción tiene una única categoría activa.
 - Un cambio conserva categoría anterior, nueva, fecha e historial.
 - La nueva categoría produce efectos económicos desde el mes siguiente y no modifica cuotas ya generadas.
-- Una participación ocasional en otra categoría no crea otra inscripción ni una cuota adicional.
+- No existen participaciones ocasionales: el jugador queda en la única categoría de su inscripción hasta un cambio formal (CON-026).
 
 ### Bajas lógicas
 
@@ -69,6 +72,6 @@ Incluye alta individual e importación, datos personales, identidad global por D
 
 - DEC-013–DEC-018, DEC-027–DEC-029.
 - RN-0071–RN-0101, RN-0154–RN-0171.
-- CON-005, CON-013.
+- CON-005, CON-013, CON-026.
 - `MATERIAL_REVIEW_03.md`.
 

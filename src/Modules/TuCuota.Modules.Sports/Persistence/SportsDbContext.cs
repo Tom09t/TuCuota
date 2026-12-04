@@ -14,7 +14,6 @@ public sealed class SportsDbContext(DbContextOptions<SportsDbContext> options, T
     public DbSet<SportsCategory> Categories => Set<SportsCategory>();
     public DbSet<Enrollment> Enrollments => Set<Enrollment>();
     public DbSet<CategoryChange> CategoryChanges => Set<CategoryChange>();
-    public DbSet<OccasionalParticipation> OccasionalParticipations => Set<OccasionalParticipation>();
     public DbSet<SportsImportBatch> ImportBatches => Set<SportsImportBatch>();
     public DbSet<SportsImportRow> ImportRows => Set<SportsImportRow>();
     public DbSet<SportsAuditEvent> AuditEvents => Set<SportsAuditEvent>();
@@ -86,18 +85,6 @@ public sealed class SportsDbContext(DbContextOptions<SportsDbContext> options, T
             entity.HasOne<SportsCategory>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.PreviousCategoryId })
                 .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<SportsCategory>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.NewCategoryId })
-                .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
-            entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
-            entity.HasQueryFilter("Discipline", item => tenant.DisciplineId == null || item.DisciplineId == tenant.DisciplineId);
-        });
-        modelBuilder.Entity<OccasionalParticipation>(entity =>
-        {
-            entity.ToTable("occasional_participations", table => table.HasCheckConstraint("ck_occasional_participations_scope", "\"ClubId\" <> '00000000-0000-0000-0000-000000000000'::uuid AND \"DisciplineId\" <> '00000000-0000-0000-0000-000000000000'::uuid"));
-            entity.HasKey(item => item.Id); entity.Property(item => item.Id).ValueGeneratedNever();
-            entity.HasIndex(item => new { item.ClubId, item.DisciplineId, item.EnrollmentId, item.ParticipationDate });
-            entity.HasOne<Enrollment>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.EnrollmentId })
-                .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
-            entity.HasOne<SportsCategory>().WithMany().HasForeignKey(item => new { item.ClubId, item.DisciplineId, item.CategoryId })
                 .HasPrincipalKey(item => new { item.ClubId, item.DisciplineId, item.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasQueryFilter("Tenant", item => item.ClubId == tenant.ClubId);
             entity.HasQueryFilter("Discipline", item => tenant.DisciplineId == null || item.DisciplineId == tenant.DisciplineId);

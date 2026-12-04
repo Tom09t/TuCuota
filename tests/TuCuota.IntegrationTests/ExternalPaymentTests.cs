@@ -47,7 +47,7 @@ public sealed class ExternalPaymentTests : IAsyncLifetime
         using var administrator = Client(factory); await LoginAsync(administrator, "futsal-pagos@example.test", Password, "club-pagos");
         using var hockeyAdministrator = Client(factory); await LoginAsync(hockeyAdministrator, "hockey-pagos@example.test", Password, "club-pagos");
         var category = await CreateCategoryAsync(administrator, "Primera");
-        await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("40111222", "Pago", "Externo", category.Id));
+        await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("40111222", "Pago", "Externo", category.Id, Email: "jugador40111222@example.test"));
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(15000.50m))).StatusCode);
 
@@ -123,8 +123,8 @@ public sealed class ExternalPaymentTests : IAsyncLifetime
         await CreateFirstAdminAsync(super, club.Id, discipline.Id, "voley-grupal@example.test");
         using var administrator = Client(factory); await LoginAsync(administrator, "voley-grupal@example.test", Password, "club-grupal");
         var category = await CreateCategoryAsync(administrator, "Juveniles");
-        await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("40333444", "Grupo", "Uno", category.Id));
-        await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("40555666", "Grupo", "Dos", category.Id));
+        await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("40333444", "Grupo", "Uno", category.Id, Email: "jugador40333444@example.test"));
+        await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("40555666", "Grupo", "Dos", category.Id, Email: "jugador40555666@example.test"));
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(9000m))).StatusCode);
         var scopes = factory.Services.GetRequiredService<IServiceScopeFactory>();
@@ -157,7 +157,7 @@ public sealed class ExternalPaymentTests : IAsyncLifetime
         await CreateFirstAdminAsync(super, club.Id, discipline.Id, "basquet-mora@example.test");
         using var administrator = Client(factory); await LoginAsync(administrator, "basquet-mora@example.test", Password, "club-mora");
         var category = await CreateCategoryAsync(administrator, "Mayores");
-        await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("40777888", "Pago", "Tardío", category.Id));
+        await CreateEnrollmentAsync(administrator, new CreatePlayerEnrollmentRequest("40777888", "Pago", "Tardío", category.Id, Email: "jugador40777888@example.test"));
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(10000m))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(administrator, "/api/billing/late-charge-policy",

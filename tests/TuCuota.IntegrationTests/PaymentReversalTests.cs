@@ -51,7 +51,7 @@ public sealed class PaymentReversalTests : IAsyncLifetime
         using var admin = Client(factory); await LoginAsync(admin, "futsal-reversa@example.test", "club-reversa");
         using var hockeyAdmin = Client(factory); await LoginAsync(hockeyAdmin, "hockey-reversa@example.test", "club-reversa");
         var category = await PostAsync<SportsCategoryResponse>(admin, "/api/sports/categories", new CreateSportsCategoryRequest("Primera"));
-        await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("42111222", "Pago", "Revertido", category.Id));
+        await PostAsync<PlayerEnrollmentResponse>(admin, "/api/sports/enrollments", new CreatePlayerEnrollmentRequest("42111222", "Pago", "Revertido", category.Id, Email: "jugador42111222@example.test"));
         await SendAsync(admin, HttpMethod.Put, "/api/billing/configuration", new UpdateBillingConfigurationRequest(3, 10, 0), HttpStatusCode.OK);
         await SendAsync(admin, HttpMethod.Put, $"/api/billing/categories/{category.Id}/price", new UpdateCategoryPriceRequest(8000m), HttpStatusCode.OK);
         await new BillingGenerationCoordinator(factory.Services.GetRequiredService<IServiceScopeFactory>(),

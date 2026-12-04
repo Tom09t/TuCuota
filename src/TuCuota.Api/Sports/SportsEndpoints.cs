@@ -7,6 +7,7 @@ using TuCuota.Api.Contracts;
 using TuCuota.BuildingBlocks.Tenancy;
 using TuCuota.Modules.Access.Persistence;
 using TuCuota.Modules.Sports.Auditing;
+using TuCuota.Modules.Sports.Guardians;
 using TuCuota.Modules.Sports.Persistence;
 using TuCuota.Modules.Sports.Registry;
 
@@ -17,7 +18,6 @@ public static class SportsEndpoints
     public static void MapSportsEndpoints(this WebApplication app)
     {
         app.MapSportsLifecycleEndpoints();
-        app.MapOccasionalParticipationEndpoints();
         app.MapSportsImportEndpoints();
         app.MapGet("/api/sports/categories", async (HttpContext context, SportsDbContext sports, TenantContext tenant,
             CancellationToken cancellationToken) =>
@@ -133,11 +133,34 @@ public static class SportsEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["player"] = ["DNI, nombre y apellido son obligatorios y deben ser válidos."] });
         if (request.Phone?.Length > 100 || request.Email?.Length > 320 || request.GuardianName?.Length > 200)
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["optionalData"] = ["Uno de los datos opcionales supera el límite permitido."] });
+        // CON-026: responsables en el alta; sin responsables, el correo del jugador es obligatorio y él queda como contacto del portal.
+        var playerEmail = string.IsNullOrWhiteSpace(request.Email) ? null : GuardianLinkEndpoints.NormalizeEmail(request.Email);
+        if (!string.IsNullOrWhiteSpace(request.Email) && playerEmail is null)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["email"] = ["El correo del jugador no es válido."] });
+        var guardians = new List<(string FullName, string Email)>();
+        foreach (var item in request.Guardians ?? [])
+        {
+            var name = (item.FullName ?? string.Empty).Trim(); var email = GuardianLinkEndpoints.NormalizeEmail(item.Email);
+            if (name.Length is < 1 or > 200 || email is null)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["guardians"] = ["Cada responsable necesita nombre (hasta 200 caracteres) y un correo válido."] });
+            if (guardians.Any(existing => string.Equals(existing.Email, email, StringComparison.OrdinalIgnoreCase)))
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["guardians"] = ["Hay responsables repetidos."] });
+            guardians.Add((name, email));
+        }
+        if (guardians.Count > 5)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["guardians"] = ["Se admiten hasta 5 responsables por jugador."] });
+        if (guardians.Count == 0)
+        {
+            if (playerEmail is null)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["email"] = ["Si el jugador no tiene responsable, su correo es obligatorio."] });
+            guardians.Add(($"{firstName} {lastName}", playerEmail));
+        }
+        // Jugador, inscripción, identidades y vínculos se confirman juntos en la transacción de Access (el middleware confirma o revierte).
+        await GuardianLinkEndpoints.JoinAccessTransactionAsync(access, sports, clubId, disciplineId, cancellationToken);
         if (!await ScopeExistsAsync(access, clubId, disciplineId, global, cancellationToken)) return Results.NotFound();
-        await BeginSportsScopeAsync(sports, clubId, disciplineId, cancellationToken);
         var category = await sports.Categories.IgnoreQueryFilters().SingleOrDefaultAsync(item => item.Id == request.CategoryId
             && item.ClubId == clubId && item.DisciplineId == disciplineId && item.IsActive, cancellationToken);
-        if (category is null) { await sports.Database.RollbackTransactionAsync(cancellationToken); return Results.NotFound(); }
+        if (category is null) return Results.NotFound();
         try
         {
             var player = await sports.Players.SingleOrDefaultAsync(item => item.NormalizedDni == normalizedDni, cancellationToken);
@@ -148,23 +171,31 @@ public static class SportsEndpoints
             {
                 profile = new ClubPlayerProfile { Id = Guid.NewGuid(), ClubId = clubId, PlayerId = player.Id,
                     FirstName = firstName, LastName = lastName, BirthDate = request.BirthDate, Phone = NullIfBlank(request.Phone),
-                    Email = NullIfBlank(request.Email), GuardianName = NullIfBlank(request.GuardianName), IsActive = true,
+                    Email = playerEmail, GuardianName = NullIfBlank(request.GuardianName), IsActive = true,
                     CreatedAt = now, UpdatedAt = now };
                 sports.PlayerProfiles.Add(profile);
             }
+            else if (profile.Email is null && playerEmail is not null) { profile.Email = playerEmail; profile.UpdatedAt = now; }
             var enrollment = new Enrollment { Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId,
                 ProfileId = profile.Id, CategoryId = category.Id, IsActive = true, CreatedAt = now, UpdatedAt = now };
             sports.Enrollments.Add(enrollment); sports.AuditEvents.Add(NewAudit(context, clubId, disciplineId,
                 "player-enrollment.created", "Enrollment", enrollment.Id,
                 new { PlayerId = player.Id, ProfileId = profile.Id, CategoryId = category.Id }));
-            await sports.SaveChangesAsync(cancellationToken); await sports.Database.CommitTransactionAsync(cancellationToken);
+            await sports.SaveChangesAsync(cancellationToken);
+            foreach (var (fullName, email) in guardians)
+            {
+                var guardian = await GuardianLinkEndpoints.EnsureGuardianAsync(access, context, clubId, disciplineId, fullName, email, now, cancellationToken);
+                var link = new GuardianLink { Id = Guid.NewGuid(), ClubId = clubId, DisciplineId = disciplineId, EnrollmentId = enrollment.Id,
+                    GuardianId = guardian.Id, CreatedAt = now, CreatedBy = context.User.FindFirstValue(ClaimTypes.NameIdentifier)! };
+                sports.GuardianLinks.Add(link); sports.AuditEvents.Add(GuardianLinkEndpoints.LinkAudit(context, clubId, disciplineId, link));
+            }
+            await sports.SaveChangesAsync(cancellationToken);
             return Results.Created($"/api/sports/enrollments/{enrollment.Id}", new PlayerEnrollmentResponse(enrollment.Id,
                 player.Id, profile.Id, clubId, disciplineId, category.Id, category.Name, normalizedDni, profile.FirstName,
                 profile.LastName, profile.BirthDate, profile.Phone, profile.Email, profile.GuardianName, true, now));
         }
         catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            await sports.Database.RollbackTransactionAsync(cancellationToken);
             return Results.Conflict(new { code = "player_or_enrollment_already_exists" });
         }
     }

@@ -4,10 +4,10 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query';
 import { cancelCommercialContractVersion, ClubResponse, confirmCommercialContractVersion, createCommercialContract, listCommercialAlerts, listCommercialContracts, startCommercialContractRenewal } from './api/generated';
 import { assignEnrollmentBenefit, BenefitResponse, createScholarshipType, listEnrollmentBenefits, listFeeAmountsDue, listLateChargePolicyVersions, listScholarshipTypes, replaceEnrollmentBenefit, updateLateChargePolicy } from './api/generated';
-import { changePlayerEnrollmentCategory, confirmSportsImport, createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createOccasionalParticipation, createPlayerEnrollment, createSportsCategory, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getBillingConfiguration, getCurrentDiscipline, getSportsImportBatch, getTenantClubIdentity, listCategoryPrices, listClubDisciplines, listClubs, listDisciplineAdministrators, listFeeGenerationRuns, listFees, listOccasionalParticipations, listPlayerEnrollments, listSportsCategories, listSportsImportBatches, listTenantDelegates, listTenantDisciplines, previewSportsImport, reactivateClub, requestPasswordRecovery, resetPassword, SportsImportBatchResponse, updateBillingConfiguration, updateCategoryPrice, updatePlayerEnrollmentStatus, updatePlayerProfile, updateSportsCategoryStatus, updateSportsImportRowExclusion, updateTenantClubIdentity } from './api/generated';
+import { changePlayerEnrollmentCategory, confirmSportsImport, createAdministrativeSession, createClub, createDisciplineAdministratorAsAdministrator, createFirstDelegate, createFirstDisciplineAdministrator, createPlayerEnrollment, createSportsCategory, createTenantDelegate, createTenantDiscipline, deactivateClub, deactivateDisciplineAdministratorAsAdministrator, deactivateTenantDelegate, deleteAdministrativeSession, getAdministrativeSession, getAntiforgeryToken, getBillingConfiguration, getCurrentDiscipline, getSportsImportBatch, getTenantClubIdentity, listCategoryPrices, listClubDisciplines, listClubs, listDisciplineAdministrators, listFeeGenerationRuns, listFees, listPlayerEnrollments, listSportsCategories, listSportsImportBatches, listTenantDelegates, listTenantDisciplines, previewSportsImport, reactivateClub, requestPasswordRecovery, resetPassword, SportsImportBatchResponse, updateBillingConfiguration, updateCategoryPrice, updatePlayerEnrollmentStatus, updatePlayerProfile, updateSportsCategoryStatus, updateSportsImportRowExclusion, updateTenantClubIdentity } from './api/generated';
 import { confirmFeeRegularization, decideCommercialSettlement, FeeRegularizationResponse, listCommercialSettlements, listFeeRegularizations, listOwnCommercialSettlements, prepareFeeRegularization, reactivateCommercialResponsible, recordCommercialSettlementExternalPayment, reviewFeeRegularizationItem, SettlementResponse, suspendCommercialResponsible } from './api/generated';
 import { FeeAmountDueResponse, FinancialDashboardResponse, listPayments, registerExternalPayment, reverseExternalPayment } from './api/generated';
-import type { ClubAdministratorResponse, CreateClubDisciplineRequest, DashboardTotalsResponse, LoginChoice } from './api/generated';
+import type { ClubAdministratorResponse, PlayerEnrollmentResponse, CreateClubDisciplineRequest, DashboardTotalsResponse, LoginChoice } from './api/generated';
 import { addClubAdministrator, deactivateClubAdministrator, listAllAdministrators, reactivateClubAdministrator, resetClubAdministratorPassword } from './api/generated';
 import { createGuardianLink, endGuardianPortalSession, listGuardianNotificationPreferences, updateGuardianNotificationPreference, getGuardianPortalAntiforgeryToken, getGuardianPortalSession, listGuardianLinks, listGuardianPortalFees, previewGuardianPortalPayment, requestGuardianPortalCode, revokeGuardianLink, startGuardianPortalAccess, verifyGuardianPortalCode } from './api/generated';
 import type { PortalAccessStartResponse, PortalCodeResponse, PortalPaymentPreviewResponse } from './api/generated';
@@ -30,46 +30,153 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false 
 const credentials: RequestInit = { credentials: 'include' };
 async function csrfHeaders() { const token = await getAntiforgeryToken('', credentials); return { [token.headerName]: token.token }; }
 
-const registryTitles: Record<string, string> = { inscripciones: 'Inscripciones', categorias: 'Categorías', participacion: 'Participación ocasional', importacion: 'Importación Excel' };
+const registryTitles: Record<string, string> = { categorias: 'Categorías', importacion: 'Importación Excel' };
 
-function SportsRegistry({ canWrite, part }: { canWrite: boolean; part?: 'inscripciones' | 'categorias' | 'participacion' | 'importacion' }) {
-  const [categoryName, setCategoryName] = useState(''); const [dni, setDni] = useState('');
-  const [firstName, setFirstName] = useState(''); const [lastName, setLastName] = useState(''); const [categoryId, setCategoryId] = useState('');
-  const [editProfileId, setEditProfileId] = useState(''); const [editFirstName, setEditFirstName] = useState(''); const [editLastName, setEditLastName] = useState('');
-  const [participationEnrollmentId, setParticipationEnrollmentId] = useState(''); const [participationCategoryId, setParticipationCategoryId] = useState(''); const [participationDate, setParticipationDate] = useState('');
+function SportsRegistry({ canWrite, part }: { canWrite: boolean; part: 'categorias' | 'importacion' }) {
+  const [categoryName, setCategoryName] = useState('');
   const [importFile, setImportFile] = useState<File | null>(null); const [importPreview, setImportPreview] = useState<SportsImportBatchResponse | null>(null);
-  const categories = useQuery({ queryKey: ['sports-categories'], queryFn: () => listSportsCategories('', credentials) });
-  const enrollments = useQuery({ queryKey: ['player-enrollments'], queryFn: () => listPlayerEnrollments('', credentials) });
-  const participations = useQuery({ queryKey: ['occasional-participations'], queryFn: () => listOccasionalParticipations('', credentials) });
-  const importBatches = useQuery({ queryKey: ['sports-imports'], queryFn: () => listSportsImportBatches('', credentials) });
+  const categories = useQuery({ queryKey: ['sports-categories'], queryFn: () => listSportsCategories('', credentials), enabled: part === 'categorias' });
+  const importBatches = useQuery({ queryKey: ['sports-imports'], queryFn: () => listSportsImportBatches('', credentials), enabled: part === 'importacion' });
   const addCategory = useMutation({ mutationFn: async () => createSportsCategory({ name: categoryName }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setCategoryName(''); queryClient.invalidateQueries({ queryKey: ['sports-categories'] }); } });
-  const addEnrollment = useMutation({ mutationFn: async () => createPlayerEnrollment({ dni, firstName, lastName, categoryId }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setDni(''); setFirstName(''); setLastName(''); queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }); } });
-  const changeEnrollmentStatus = useMutation({ mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => updatePlayerEnrollmentStatus(id, { isActive }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }) });
-  const changeCategory = useMutation({ mutationFn: async ({ id, categoryId: next }: { id: string; categoryId: string }) => changePlayerEnrollmentCategory(id, { categoryId: next }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }) });
   const changeCategoryStatus = useMutation({ mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => updateSportsCategoryStatus(id, { isActive }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['sports-categories'] }) });
-  const saveProfile = useMutation({ mutationFn: async () => updatePlayerProfile(editProfileId, { firstName: editFirstName, lastName: editLastName }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setEditProfileId(''); queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }); } });
-  const addParticipation = useMutation({ mutationFn: async () => createOccasionalParticipation(participationEnrollmentId, { categoryId: participationCategoryId, participationDate }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setParticipationEnrollmentId(''); setParticipationCategoryId(''); setParticipationDate(''); queryClient.invalidateQueries({ queryKey: ['occasional-participations'] }); } });
   const previewImport = useMutation({ mutationFn: async () => previewSportsImport(importFile!, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: data => { setImportPreview(data); queryClient.invalidateQueries({ queryKey: ['sports-imports'] }); } });
   const loadImport = useMutation({ mutationFn: (id: string) => getSportsImportBatch(id, '', credentials), onSuccess: setImportPreview });
   const changeImportExclusion = useMutation({ mutationFn: async ({ rowNumber, isExcluded }: { rowNumber: number; isExcluded: boolean }) => updateSportsImportRowExclusion(importPreview!.id, rowNumber, { isExcluded }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: data => { setImportPreview(data); queryClient.invalidateQueries({ queryKey: ['sports-imports'] }); } });
   const confirmImport = useMutation({ mutationFn: async () => confirmSportsImport(importPreview!.id, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: data => { setImportPreview(data); queryClient.invalidateQueries({ queryKey: ['sports-imports'] }); queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }); } });
   const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
-  const show = (name: string) => !part || part === name;
-  return <section aria-labelledby="registry-title"><h2 id="registry-title">{part ? registryTitles[part] : 'Padrón deportivo'}</h2>
+  const show = (name: string) => part === name;
+  return <section aria-labelledby="registry-title"><h2 id="registry-title">{registryTitles[part]}</h2>
     {canWrite && show('categorias') && <><h3>Nueva categoría</h3><form onSubmit={submit(() => addCategory.mutate())}><label>Nombre<input required maxLength={200} value={categoryName} onChange={event => setCategoryName(event.target.value)} /></label><button disabled={addCategory.isPending}>Crear categoría</button></form></>}
-      {canWrite && show('inscripciones') && <><h3>Inscribir jugador</h3><form className="form-grid" onSubmit={submit(() => addEnrollment.mutate())}><label>DNI<input required inputMode="numeric" value={dni} onChange={event => setDni(event.target.value)} /></label><label>Nombre<input required maxLength={200} value={firstName} onChange={event => setFirstName(event.target.value)} /></label><label>Apellido<input required maxLength={200} value={lastName} onChange={event => setLastName(event.target.value)} /></label><label>Categoría<select required value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Seleccionar</option>{categories.data?.filter(item => item.isActive).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><button disabled={addEnrollment.isPending}>Crear inscripción</button></form></>}
-    {canWrite && show('categorias') && <><h3>Categorías</h3><ul>{categories.data?.map(item => <li key={item.id}><div><strong>{item.name}</strong><span>{item.isActive ? 'Activa' : 'Inactiva'}</span></div><button className="secondary" onClick={() => changeCategoryStatus.mutate({ id: item.id, isActive: !item.isActive })}>{item.isActive ? 'Inactivar' : 'Reactivar'}</button></li>)}</ul></>}
-    {(addCategory.isError || addEnrollment.isError || changeEnrollmentStatus.isError || changeCategory.isError || changeCategoryStatus.isError || saveProfile.isError) && <p role="alert">No fue posible guardar el padrón. Verificá el ámbito, estado y duplicados.</p>}
-    {show('inscripciones') && <><h3>Inscripciones</h3><ul>{enrollments.data?.map(item => <li key={item.enrollmentId}><div><strong>{item.lastName}, {item.firstName}</strong><span className="row-title">DNI {item.dni} · {item.categoryName} <Badge tone={item.isActive ? 'success' : 'neutral'}>{item.isActive ? 'Activa' : 'Inactiva'}</Badge></span></div>{canWrite && <div className="row-actions"><select aria-label={`Categoría de ${item.firstName}`} value={item.categoryId} onChange={event => changeCategory.mutate({ id: item.enrollmentId, categoryId: event.target.value })}>{categories.data?.filter(category => category.isActive || category.id === item.categoryId).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select><button className="secondary" onClick={() => { setEditProfileId(item.profileId); setEditFirstName(item.firstName); setEditLastName(item.lastName); }}>Editar ficha</button><button className={item.isActive ? 'danger' : 'secondary'} onClick={() => changeEnrollmentStatus.mutate({ id: item.enrollmentId, isActive: !item.isActive })}>{item.isActive ? 'Inactivar' : 'Reactivar'}</button></div>}</li>)}</ul></>}
-    {show('inscripciones') && <>{canWrite && editProfileId && <form onSubmit={submit(() => saveProfile.mutate())}><h3>Editar ficha</h3><label>Nombre<input required maxLength={200} value={editFirstName} onChange={event => setEditFirstName(event.target.value)} /></label><label>Apellido<input required maxLength={200} value={editLastName} onChange={event => setEditLastName(event.target.value)} /></label><button disabled={saveProfile.isPending}>Guardar ficha</button></form>}</>}
-    {show('participacion') && <>{canWrite && <form onSubmit={submit(() => addParticipation.mutate())}><h3>Participación ocasional</h3><label>Inscripción<select required value={participationEnrollmentId} onChange={event => setParticipationEnrollmentId(event.target.value)}><option value="">Seleccionar</option>{enrollments.data?.filter(item => item.isActive).map(item => <option key={item.enrollmentId} value={item.enrollmentId}>{item.lastName}, {item.firstName} · {item.categoryName}</option>)}</select></label><label>Categoría ocasional<select required value={participationCategoryId} onChange={event => setParticipationCategoryId(event.target.value)}><option value="">Seleccionar</option>{categories.data?.filter(item => item.isActive).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Fecha<input type="date" required value={participationDate} onChange={event => setParticipationDate(event.target.value)} /></label><button disabled={addParticipation.isPending}>Registrar participación</button></form>}</>}
-    {show('participacion') && <><h3>Historial ocasional</h3><ul>{participations.data?.map(item => <li key={item.id}><div><strong>{item.categoryName}</strong><span>{item.participationDate}</span></div></li>)}</ul></>}
-    {(addParticipation.isError) && <p role="alert">No fue posible registrar la participación. Debe ser otra categoría activa del mismo ámbito.</p>}
+    {show('categorias') && <><h3>Categorías</h3><ul>{categories.data?.map(item => <li key={item.id}><div><strong>{item.name}</strong><span>{item.isActive ? 'Activa' : 'Inactiva'}</span></div>{canWrite && <button className="secondary" onClick={() => changeCategoryStatus.mutate({ id: item.id, isActive: !item.isActive })}>{item.isActive ? 'Inactivar' : 'Reactivar'}</button>}</li>)}</ul></>}
+    {(addCategory.isError || changeCategoryStatus.isError) && <p role="alert">No fue posible guardar la categoría.</p>}
     {show('importacion') && <>{canWrite && <form onSubmit={submit(() => previewImport.mutate())}><h3>Previsualizar importación Excel</h3><label>Archivo .xlsx<input type="file" required accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={event => setImportFile(event.target.files?.[0] ?? null)} /></label><button disabled={!importFile || previewImport.isPending}>Validar archivo</button></form>}</>}
     {show('importacion') && <>{importPreview && <div><h3>Resultado de {importPreview.originalFileName}</h3><p>{importPreview.validRows} válidas · {importPreview.duplicateRows} duplicadas · {importPreview.errorRows} con error · {importPreview.status === 'confirmed' ? `${importPreview.importedRows} importadas` : 'pendiente de confirmación'}</p><ul>{importPreview.rows.map(row => <li key={row.rowNumber}><div><strong>Fila {row.rowNumber}: {row.classification}{row.isExcluded ? ' · excluida' : ''}</strong><span>{row.dni ?? 'DNI inválido'} · {row.categoryName ?? 'Sin categoría'}{row.errorCode ? ` · ${row.errorCode}` : ''}</span></div>{canWrite && importPreview.status !== 'confirmed' && row.classification !== 'duplicate' && <button className="secondary" onClick={() => changeImportExclusion.mutate({ rowNumber: row.rowNumber, isExcluded: !row.isExcluded })}>{row.isExcluded ? 'Restaurar' : 'Excluir'}</button>}</li>)}</ul>{canWrite && importPreview.status !== 'confirmed' && <button disabled={confirmImport.isPending || importPreview.rows.some(row => row.classification === 'error' && !row.isExcluded)} onClick={() => confirmImport.mutate()}>Confirmar importación</button>}</div>}</>}
     {show('importacion') && <><h3>Lotes revisables</h3><ul>{importBatches.data?.map(batch => <li key={batch.id}><div><strong>{batch.originalFileName}</strong><span>{batch.validRows} válidas · {batch.duplicateRows} duplicadas · {batch.errorRows} con error · {batch.status}</span></div><button className="secondary" onClick={() => loadImport.mutate(batch.id)}>Revisar</button></li>)}</ul></>}
     {(previewImport.isError || changeImportExclusion.isError || confirmImport.isError) && <p role="alert">No fue posible completar la importación. Excluí las filas con error y verificá que los datos sigan vigentes.</p>}
-    {(categories.isError || enrollments.isError || participations.isError || importBatches.isError) && <p role="alert">No fue posible consultar el padrón.</p>}
+    {(categories.isError || importBatches.isError) && <p role="alert">No fue posible consultar el padrón.</p>}
+  </section>;
+}
+
+type GuardianDraft = { key: number; fullName: string; email: string };
+let guardianDraftKey = 0;
+const newGuardianDraft = (): GuardianDraft => ({ key: ++guardianDraftKey, fullName: '', email: '' });
+
+/** CON-026: alta de jugador en su propia pantalla, sin listado. Responsables opcionales; sin ellos, el correo del jugador es obligatorio. */
+function EnrollmentScreen({ onBack }: { onBack: () => void }) {
+  const [dni, setDni] = useState(''); const [firstName, setFirstName] = useState(''); const [lastName, setLastName] = useState('');
+  const [categoryId, setCategoryId] = useState(''); const [email, setEmail] = useState(''); const [phone, setPhone] = useState(''); const [birthDate, setBirthDate] = useState('');
+  const [hasGuardians, setHasGuardians] = useState(true); const [guardians, setGuardians] = useState<GuardianDraft[]>([newGuardianDraft()]);
+  const [created, setCreated] = useState<string | null>(null);
+  const categories = useQuery({ queryKey: ['sports-categories'], queryFn: () => listSportsCategories('', credentials) });
+  const updateGuardian = (key: number, change: Partial<GuardianDraft>) => setGuardians(items => items.map(item => item.key === key ? { ...item, ...change } : item));
+  const create = useMutation({
+    mutationFn: async () => createPlayerEnrollment({ dni, firstName, lastName, categoryId, email: email || null, phone: phone || null, birthDate: birthDate || null,
+      guardians: hasGuardians ? guardians.map(item => ({ fullName: item.fullName, email: item.email })) : [] }, '', { ...credentials, headers: await csrfHeaders() }),
+    onSuccess: data => { setCreated(`${data.firstName} ${data.lastName}`); setDni(''); setFirstName(''); setLastName(''); setEmail(''); setPhone(''); setBirthDate(''); setGuardians([newGuardianDraft()]); queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }); queryClient.invalidateQueries({ queryKey: ['guardian-links'] }); },
+  });
+  const submit = (event: FormEvent) => { event.preventDefault(); setCreated(null); create.mutate(); };
+  return <section aria-labelledby="enroll-title">
+    <div className="section-head"><h2 id="enroll-title">Inscribir jugador</h2><button type="button" className="secondary" onClick={onBack}>Volver al padrón</button></div>
+    <form className="form-grid" onSubmit={submit}>
+      <label>DNI<input required inputMode="numeric" value={dni} onChange={event => setDni(event.target.value)} /></label>
+      <label>Nombre<input required maxLength={200} value={firstName} onChange={event => setFirstName(event.target.value)} /></label>
+      <label>Apellido<input required maxLength={200} value={lastName} onChange={event => setLastName(event.target.value)} /></label>
+      <label>Categoría<select required value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Seleccionar</option>{categories.data?.filter(item => item.isActive).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label>Fecha de nacimiento<input type="date" value={birthDate} onChange={event => setBirthDate(event.target.value)} /></label>
+      <label>Teléfono<input type="tel" maxLength={100} value={phone} onChange={event => setPhone(event.target.value)} /></label>
+      <label>Correo del jugador{!hasGuardians && ' (obligatorio)'}<input type="email" maxLength={320} required={!hasGuardians} value={email} onChange={event => setEmail(event.target.value)} /></label>
+      <fieldset className="guardians-fieldset"><legend>Responsables</legend>
+        <label className="checkbox"><input type="checkbox" checked={hasGuardians} onChange={event => setHasGuardians(event.target.checked)} />Tiene responsables (madre, padre, tutor)</label>
+        {hasGuardians ? <>{guardians.map((item, index) => <div key={item.key} className="guardian-row">
+          <label>Nombre del responsable {index + 1}<input required maxLength={200} value={item.fullName} onChange={event => updateGuardian(item.key, { fullName: event.target.value })} /></label>
+          <label>Correo<input type="email" required maxLength={320} value={item.email} onChange={event => updateGuardian(item.key, { email: event.target.value })} /></label>
+          {guardians.length > 1 && <button type="button" className="secondary" onClick={() => setGuardians(items => items.filter(other => other.key !== item.key))}>Quitar</button>}
+        </div>)}
+          {guardians.length < 5 && <button type="button" className="link-button" onClick={() => setGuardians(items => [...items, newGuardianDraft()])}>+ Agregar otro responsable</button>}
+          <p className="hint">Cada responsable entra al portal con el DNI del jugador y un código que le llega a su correo.</p></>
+          : <p className="hint">Sin responsables, el jugador entra al portal con su DNI y un código que le llega a su propio correo.</p>}
+      </fieldset>
+      <button disabled={create.isPending}>Inscribir jugador</button>
+    </form>
+    {created && <p role="status">{created} quedó inscripto. Podés cargar otro jugador o volver al padrón.</p>}
+    {create.isError && <p role="alert">No fue posible inscribir al jugador. Revisá los datos: si no tiene responsables, el correo del jugador es obligatorio, y el jugador no puede estar ya inscripto en esta disciplina.</p>}
+    {categories.isError && <p role="alert">No fue posible consultar las categorías.</p>}
+  </section>;
+}
+
+/** Ficha del jugador: datos, categoría y responsables (reemplaza la sección Responsables, CON-026). */
+function PlayerDetail({ enrollment, canWrite, onClose }: { enrollment: PlayerEnrollmentResponse; canWrite: boolean; onClose: () => void }) {
+  const [firstName, setFirstName] = useState(enrollment.firstName); const [lastName, setLastName] = useState(enrollment.lastName);
+  const [guardianName, setGuardianName] = useState(''); const [guardianEmail, setGuardianEmail] = useState(''); const [reason, setReason] = useState('');
+  const allLinks = useQuery({ queryKey: ['guardian-links'], queryFn: () => listGuardianLinks('', credentials) });
+  const links = { ...allLinks, data: allLinks.data?.filter(item => item.enrollmentId === enrollment.enrollmentId) };
+  const refresh = () => { queryClient.invalidateQueries({ queryKey: ['guardian-links'] }); };
+  const saveProfile = useMutation({ mutationFn: async () => updatePlayerProfile(enrollment.profileId, { firstName, lastName, email: enrollment.email, phone: enrollment.phone, birthDate: enrollment.birthDate }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }) });
+  const addLink = useMutation({ mutationFn: async () => createGuardianLink({ enrollmentId: enrollment.enrollmentId, guardianFullName: guardianName, guardianEmail }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setGuardianName(''); setGuardianEmail(''); refresh(); } });
+  const revoke = useMutation({ mutationFn: async (id: string) => revokeGuardianLink(id, { reason }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setReason(''); refresh(); } });
+  const active = links.data?.filter(item => !item.revokedAt) ?? [];
+  const submit = (action: () => void) => (event: FormEvent) => { event.preventDefault(); action(); };
+  return <section className="player-detail" aria-labelledby="player-detail-title">
+    <div className="section-head"><h3 id="player-detail-title">{enrollment.lastName}, {enrollment.firstName}</h3><button type="button" className="secondary" onClick={onClose}>Cerrar ficha</button></div>
+    <p className="hint">DNI {enrollment.dni} · {enrollment.categoryName}{enrollment.email ? ` · ${enrollment.email}` : ''}</p>
+    {canWrite && <form className="form-grid" onSubmit={submit(() => saveProfile.mutate())}><label>Nombre<input required maxLength={200} value={firstName} onChange={event => setFirstName(event.target.value)} /></label><label>Apellido<input required maxLength={200} value={lastName} onChange={event => setLastName(event.target.value)} /></label><button className="secondary" disabled={saveProfile.isPending}>Guardar ficha</button></form>}
+    {saveProfile.isSuccess && <p role="status">Ficha actualizada.</p>}{saveProfile.isError && <p role="alert">No fue posible guardar la ficha.</p>}
+    <h4>Responsables y contacto del portal</h4>
+    <ul>{links.data?.map(item => <li key={item.id}><div><strong>{item.guardianFullName}{enrollment.email && item.guardianEmail.toLowerCase() === enrollment.email.toLowerCase() ? ' (el propio jugador)' : ''}</strong><span className="row-title">{item.guardianEmail} <Badge tone={item.revokedAt ? 'neutral' : 'success'}>{item.revokedAt ? `Revocado: ${item.revocationReason}` : 'Vigente'}</Badge>{!item.revokedAt && <Badge tone={item.guardianEmailVerified ? 'success' : 'warning'}>{item.guardianEmailVerified ? 'Correo verificado' : 'Sin verificar'}</Badge>}</span></div>
+      {canWrite && !item.revokedAt && <button className="danger" disabled={revoke.isPending || reason.length < 3 || active.length < 2} title={active.length < 2 ? 'Agregá otro responsable antes de revocar el último.' : undefined} onClick={() => revoke.mutate(item.id)}>Revocar</button>}</li>)}</ul>
+    {links.data && links.data.length === 0 && <p className="hint">Sin contacto para el portal. Agregá un responsable o el correo del jugador.</p>}
+    {canWrite && <><label>Motivo para revocar<input minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
+      {active.length < 2 && <p className="hint">El jugador debe conservar al menos un contacto vigente: agregá otro antes de revocar.</p>}
+      <form className="form-grid" onSubmit={submit(() => addLink.mutate())}><label>Nombre del responsable<input required maxLength={200} value={guardianName} onChange={event => setGuardianName(event.target.value)} /></label><label>Correo<input type="email" required maxLength={320} value={guardianEmail} onChange={event => setGuardianEmail(event.target.value)} /></label><button className="secondary" disabled={addLink.isPending}>Agregar responsable</button></form></>}
+    {addLink.isError && <p role="alert">No fue posible agregar el responsable. Puede que ya esté vinculado.</p>}
+    {revoke.isError && <p role="alert">No fue posible revocar: el jugador debe conservar al menos un contacto vigente.</p>}
+    {links.isError && <p role="alert">No fue posible consultar los responsables.</p>}
+  </section>;
+}
+
+type StatusFilter = 'active' | 'inactive' | 'all';
+
+/** CON-026: padrón como cuadro paginado y filtrable; "Inscribir jugadores" abre la pantalla de alta. */
+function PlayerRoster({ canWrite }: { canWrite: boolean }) {
+  const [screen, setScreen] = useState<'list' | 'new'>('list');
+  const [search, setSearch] = useState(''); const [categoryFilter, setCategoryFilter] = useState(''); const [status, setStatus] = useState<StatusFilter>('active');
+  const [selected, setSelected] = useState<string | null>(null);
+  const categories = useQuery({ queryKey: ['sports-categories'], queryFn: () => listSportsCategories('', credentials) });
+  const enrollments = useQuery({ queryKey: ['player-enrollments'], queryFn: () => listPlayerEnrollments('', credentials), enabled: screen === 'list' });
+  const links = useQuery({ queryKey: ['guardian-links'], queryFn: () => listGuardianLinks('', credentials), enabled: screen === 'list' });
+  const changeEnrollmentStatus = useMutation({ mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => updatePlayerEnrollmentStatus(id, { isActive }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }) });
+  const changeCategory = useMutation({ mutationFn: async ({ id, categoryId: next }: { id: string; categoryId: string }) => changePlayerEnrollmentCategory(id, { categoryId: next }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['player-enrollments'] }) });
+  const needle = search.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); const digits = search.replace(/\D/g, '');
+  const filtered = (enrollments.data ?? []).filter(item => (status === 'all' || item.isActive === (status === 'active'))
+    && (!categoryFilter || item.categoryId === categoryFilter)
+    && (!needle || `${item.firstName} ${item.lastName} ${item.lastName} ${item.firstName}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(needle) || (digits.length > 0 && item.dni.includes(digits))));
+  const paged = usePaged(filtered, 20);
+  useEffect(() => { paged.setPage(0); }, [search, categoryFilter, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const guardiansOf = (enrollmentId: string) => (links.data ?? []).filter(item => item.enrollmentId === enrollmentId && !item.revokedAt);
+  const current = enrollments.data?.find(item => item.enrollmentId === selected);
+  if (screen === 'new') return <EnrollmentScreen onBack={() => setScreen('list')} />;
+  return <section aria-labelledby="roster-title">
+    <div className="section-head"><h2 id="roster-title">Jugadores</h2>{canWrite && <button type="button" onClick={() => { setSelected(null); setScreen('new'); }}>Inscribir jugadores</button>}</div>
+    <form className="filters" role="search" onSubmit={event => event.preventDefault()}>
+      <label>Buscar<input type="search" placeholder="Nombre, apellido o DNI" value={search} onChange={event => setSearch(event.target.value)} /></label>
+      <label>Categoría<select value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}><option value="">Todas</option>{categories.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label>Estado<select value={status} onChange={event => setStatus(event.target.value as StatusFilter)}><option value="active">Activos</option><option value="inactive">Inactivos</option><option value="all">Todos</option></select></label>
+    </form>
+    <div className="table-wrap"><table><caption className="visually-hidden">Padrón de jugadores</caption>
+      <thead><tr><th>Jugador</th><th>DNI</th><th>Categoría</th><th>Responsables</th><th>Estado</th><th><span className="visually-hidden">Acciones</span></th></tr></thead>
+      <tbody>{paged.items.map(item => { const guardians = guardiansOf(item.enrollmentId); return <tr key={item.enrollmentId} aria-selected={item.enrollmentId === selected}>
+        <td><strong>{item.lastName}, {item.firstName}</strong></td><td>{item.dni}</td>
+        <td>{canWrite && item.isActive ? <select aria-label={`Categoría de ${item.firstName} ${item.lastName}`} value={item.categoryId} onChange={event => changeCategory.mutate({ id: item.enrollmentId, categoryId: event.target.value })}>{categories.data?.filter(category => category.isActive || category.id === item.categoryId).map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select> : item.categoryName}</td>
+        <td>{guardians.length === 0 ? <Badge tone="warning">Sin contacto</Badge> : guardians.map(link => item.email && link.guardianEmail.toLowerCase() === item.email.toLowerCase() ? 'El propio jugador' : link.guardianFullName).join(', ')}</td>
+        <td><Badge tone={item.isActive ? 'success' : 'neutral'}>{item.isActive ? 'Activo' : 'Inactivo'}</Badge></td>
+        <td><div className="row-actions"><button type="button" className="secondary" onClick={() => setSelected(item.enrollmentId === selected ? null : item.enrollmentId)}>{item.enrollmentId === selected ? 'Cerrar' : 'Ver ficha'}</button>
+          {canWrite && <button type="button" className={item.isActive ? 'danger' : 'secondary'} onClick={() => changeEnrollmentStatus.mutate({ id: item.enrollmentId, isActive: !item.isActive })}>{item.isActive ? 'Inactivar' : 'Reactivar'}</button>}</div></td>
+      </tr>; })}</tbody></table></div>
+    {enrollments.isSuccess && filtered.length === 0 && <p className="hint">{(enrollments.data?.length ?? 0) === 0 ? 'Todavía no hay jugadores inscriptos.' : 'Ningún jugador coincide con los filtros.'}</p>}
+    <Pager {...paged} />
+    {current && <PlayerDetail key={current.enrollmentId} enrollment={current} canWrite={canWrite} onClose={() => setSelected(null)} />}
+    {(changeEnrollmentStatus.isError || changeCategory.isError) && <p role="alert">No fue posible guardar el cambio. Verificá el estado de la inscripción y la categoría.</p>}
+    {(enrollments.isError || categories.isError || links.isError) && <p role="alert">No fue posible consultar el padrón.</p>}
   </section>;
 }
 
@@ -334,49 +441,31 @@ function TotalsTable({ totals }: { totals: DashboardTotalsResponse }) {
   </>;
 }
 
-function FinancialDashboard({ isDelegate }: { isDelegate: boolean }) {
+/** CON-026: "Mes actual" sin filtros e "Histórico" con rango desde/hasta y categoría. */
+function FinancialDashboard({ isDelegate, mode }: { isDelegate: boolean; mode: 'current' | 'history' }) {
+  const history = mode === 'history';
   const [from, setFrom] = useState(monthOffset(-5)); const [to, setTo] = useState(monthOffset(0)); const [categoryId, setCategoryId] = useState('');
-  const categories = useQuery({ queryKey: ['sports-categories'], queryFn: () => listSportsCategories('', credentials), enabled: !isDelegate });
-  const dashboard = useQuery({ queryKey: ['financial-dashboard', from, to, categoryId], queryFn: async (): Promise<FinancialDashboardResponse> => {
-    const query = new URLSearchParams({ from: `${from}-01`, to: `${to}-01` }); if (categoryId) query.set('categoryId', categoryId);
+  const rangeFrom = history ? from : monthOffset(0); const rangeTo = history ? to : monthOffset(0); const category = history ? categoryId : '';
+  const categories = useQuery({ queryKey: ['sports-categories'], queryFn: () => listSportsCategories('', credentials), enabled: history && !isDelegate });
+  const dashboard = useQuery({ queryKey: ['financial-dashboard', rangeFrom, rangeTo, category], queryFn: async (): Promise<FinancialDashboardResponse> => {
+    const query = new URLSearchParams({ from: `${rangeFrom}-01`, to: `${rangeTo}-01` }); if (category) query.set('categoryId', category);
     const response = await fetch(`/api/reporting/dashboard?${query}`, { ...credentials, headers: { Accept: 'application/json' } });
     if (!response.ok) throw new Error(`GetFinancialDashboard failed with HTTP ${response.status}.`);
     return response.json() as Promise<FinancialDashboardResponse>;
   } });
   const data = dashboard.data;
-  return <section aria-labelledby="dashboard-title"><h2 id="dashboard-title">{isDelegate ? 'Consolidado financiero del club' : 'Tablero financiero de la disciplina'}</h2>
-    <p>Datos confirmados al momento de la consulta. Cuotas por período; cobros por fecha de pago. Pagos externos y online siempre separados.</p>
-    <form className="filters" onSubmit={event => event.preventDefault()}><label>Desde<input type="month" value={from} onChange={event => setFrom(event.target.value)} /></label>
-      <label>Hasta<input type="month" value={to} onChange={event => setTo(event.target.value)} /></label>
-      {!isDelegate && <label>Categoría<select value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Todas</option>{categories.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</form>
-    {dashboard.isError && <p role="alert">No fue posible consultar el tablero. Verificá que el rango tenga entre 1 y 24 meses.</p>}
+  const monthName = new Date(`${monthOffset(0)}-01T12:00:00`).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
+  return <section aria-labelledby={`dashboard-title-${mode}`}><h2 id={`dashboard-title-${mode}`}>{history ? 'Histórico' : `Mes actual · ${monthName}`}{isDelegate ? ' del club' : ''}</h2>
+    <p>{history ? 'Elegí el rango de meses y, si querés, una categoría. ' : 'Lo emitido y cobrado en el mes en curso. '}Cuotas por período; cobros por fecha de pago. Pagos externos y online siempre separados.</p>
+    {history && <form className="filters" onSubmit={event => event.preventDefault()}><label>Desde<input type="month" value={from} max={to} onChange={event => setFrom(event.target.value)} /></label>
+      <label>Hasta<input type="month" value={to} min={from} onChange={event => setTo(event.target.value)} /></label>
+      {!isDelegate && <label>Categoría<select value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Todas</option>{categories.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</form>}
+    {dashboard.isError && <p role="alert">{history ? 'No fue posible consultar el tablero. Verificá que el rango tenga entre 1 y 24 meses.' : 'No fue posible consultar el tablero del mes.'}</p>}
     {data && <>{isDelegate && <><h3>Total del club</h3><TotalsTable totals={data.totals} /></>}
       {data.disciplines.map(item => <div key={item.disciplineId} className="stack"><h3>{item.disciplineName}</h3><TotalsTable totals={item.totals} />
-        <table><caption>Evolución mensual (ARS)</caption><thead><tr><th>Mes</th><th>Emitido</th><th>Cobrado externo</th><th>Cobrado online</th><th>Pendiente</th></tr></thead>
-          <tbody>{item.evolution.map(point => <tr key={point.month}><td>{point.month.slice(0, 7)}</td><td>{money(point.issued)}</td><td>{money(point.collectedExternal)}</td><td>{money(point.collectedOnline)}</td><td>{money(point.outstanding)}</td></tr>)}</tbody></table></div>)}
+        {history && <table><caption>Evolución mensual (ARS)</caption><thead><tr><th>Mes</th><th>Emitido</th><th>Cobrado externo</th><th>Cobrado online</th><th>Pendiente</th></tr></thead>
+          <tbody>{item.evolution.map(point => <tr key={point.month}><td>{point.month.slice(0, 7)}</td><td>{money(point.issued)}</td><td>{money(point.collectedExternal)}</td><td>{money(point.collectedOnline)}</td><td>{money(point.outstanding)}</td></tr>)}</tbody></table>}</div>)}
       <p className="hint">Generado {new Date(data.generatedAt).toLocaleString('es-AR')} · corte {data.asOf}.</p></>}
-  </section>;
-}
-
-function GuardianLinks({ canWrite }: { canWrite: boolean }) {
-  const [enrollmentId, setEnrollmentId] = useState(''); const [guardianName, setGuardianName] = useState(''); const [guardianEmail, setGuardianEmail] = useState('');
-  const [reason, setReason] = useState('');
-  const links = useQuery({ queryKey: ['guardian-links'], queryFn: () => listGuardianLinks('', credentials) });
-  const enrollments = useQuery({ queryKey: ['player-enrollments'], queryFn: () => listPlayerEnrollments('', credentials), enabled: canWrite });
-  const create = useMutation({ mutationFn: async () => createGuardianLink({ enrollmentId, guardianFullName: guardianName, guardianEmail }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setGuardianName(''); setGuardianEmail(''); queryClient.invalidateQueries({ queryKey: ['guardian-links'] }); } });
-  const revoke = useMutation({ mutationFn: async (id: string) => revokeGuardianLink(id, { reason }, '', { ...credentials, headers: await csrfHeaders() }), onSuccess: () => { setReason(''); queryClient.invalidateQueries({ queryKey: ['guardian-links'] }); } });
-  const submit = (event: FormEvent) => { event.preventDefault(); create.mutate(); };
-  return <section aria-labelledby="guardian-links-title"><h2 id="guardian-links-title">Responsables de pago</h2>
-    <p>El vínculo queda activo al confirmarlo. El responsable ingresa al portal con el DNI del jugador y un código enviado a este correo; el correo queda verificado con el primer código.</p>
-    {canWrite && <form onSubmit={submit}><label>Jugador<select required value={enrollmentId} onChange={event => setEnrollmentId(event.target.value)}><option value="">Seleccionar</option>{enrollments.data?.filter(item => item.isActive).map(item => <option key={item.enrollmentId} value={item.enrollmentId}>{item.lastName}, {item.firstName} · {item.categoryName}</option>)}</select></label>
-      <label>Nombre del responsable<input required maxLength={200} value={guardianName} onChange={event => setGuardianName(event.target.value)} /></label>
-      <label>Correo del responsable<input type="email" required maxLength={320} value={guardianEmail} onChange={event => setGuardianEmail(event.target.value)} /></label>
-      <button disabled={create.isPending}>Vincular responsable</button></form>}
-    {create.isError && <p role="alert">No fue posible crear el vínculo. Puede que ya exista uno activo para ese responsable y jugador.</p>}
-    {canWrite && <label>Motivo para revocar<input minLength={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>}
-    <ul>{links.data?.map(item => <li key={item.id}><div><strong>{item.playerName} ← {item.guardianFullName}</strong><span>{item.guardianEmail} · {item.guardianEmailVerified ? 'correo verificado' : 'sin verificar'} · {item.revokedAt ? `revocado: ${item.revocationReason}` : 'vigente'}</span></div>
-      {canWrite && !item.revokedAt && <button className="danger" disabled={revoke.isPending || reason.length < 3} onClick={() => revoke.mutate(item.id)}>Revocar</button>}</li>)}</ul>
-    {revoke.isError && <p role="alert">No fue posible revocar el vínculo.</p>}{links.isError && <p role="alert">No fue posible consultar los vínculos.</p>}
   </section>;
 }
 
@@ -1023,7 +1112,7 @@ function App() {
   const views: { id: string; label: string }[] = isSuperadministrator
     ? [{ id: 'clubes', label: 'Clubes' }, { id: 'comercial', label: 'Centro comercial' }, { id: 'pagos', label: 'Pagos y conciliación' }, { id: 'configuracion', label: 'Configuración' }, { id: 'buzon', label: 'Buzón de prueba' }]
     : isTenant ? [{ id: 'tablero', label: 'Tablero financiero' }, { id: 'padron', label: 'Padrón deportivo' }, { id: 'cuotas', label: 'Cuotas' }, { id: 'pagos', label: 'Pagos' },
-      { id: 'comercial', label: 'Centro comercial' }, { id: 'responsables', label: 'Responsables' }, isDelegate ? { id: 'club', label: 'Club' } : { id: 'disciplina', label: 'Disciplina' }, { id: 'buzon', label: 'Buzón de prueba' }]
+      { id: 'comercial', label: 'Centro comercial' }, isDelegate ? { id: 'club', label: 'Club' } : { id: 'disciplina', label: 'Disciplina' }, { id: 'buzon', label: 'Buzón de prueba' }]
     : [];
   const view = views.find(item => item.id === hashView) ?? views[0];
 
@@ -1055,11 +1144,13 @@ function App() {
     <main className="content">
       <header className="page-header"><p className="eyebrow">{roleLabels[session.data.role ?? ''] ?? 'Tu Cuota'}</p><h1>{view?.label ?? 'Tu Cuota'}</h1></header>
       <InternalNotifications />
-      {isTenant && at('tablero') && <FinancialDashboard isDelegate={isDelegate} />}
+      {isTenant && at('tablero') && <Tabs label="Tablero financiero" items={[
+        { id: 'mes', label: 'Mes actual', content: <FinancialDashboard isDelegate={isDelegate} mode="current" /> },
+        { id: 'historico', label: 'Histórico', content: <FinancialDashboard isDelegate={isDelegate} mode="history" /> },
+      ]} />}
       {isTenant && at('padron') && <Tabs label="Padrón deportivo" items={[
-        { id: 'inscripciones', label: 'Inscripciones', content: <SportsRegistry part="inscripciones" canWrite={isDisciplineAdministrator} /> },
+        { id: 'jugadores', label: 'Jugadores', content: <PlayerRoster canWrite={isDisciplineAdministrator} /> },
         { id: 'categorias', label: 'Categorías', content: isDisciplineAdministrator && <SportsRegistry part="categorias" canWrite /> },
-        { id: 'participacion', label: 'Participación ocasional', content: <SportsRegistry part="participacion" canWrite={isDisciplineAdministrator} /> },
         { id: 'importacion', label: 'Importación Excel', content: <SportsRegistry part="importacion" canWrite={isDisciplineAdministrator} /> },
       ]} />}
       {isTenant && at('cuotas') && <Tabs label="Cuotas" items={[
@@ -1077,7 +1168,6 @@ function App() {
         { id: 'cuenta', label: 'Cuenta de cobro', content: isDisciplineAdministrator && <OnlineCollectionAccount /> },
       ]} />}
       {isTenant && at('comercial') && <TenantCommercial canWrite={isDisciplineAdministrator} />}
-      {isTenant && at('responsables') && <GuardianLinks canWrite={isDisciplineAdministrator} />}
       {at('buzon') && <TestMailbox />}
       {isSuperadministrator && at('clubes') && <Tabs label="Clubes" items={[
         { id: 'clubes', label: 'Clubes', content: <ClubList clubs={clubs.data ?? []} /> },
