@@ -125,7 +125,7 @@ public sealed class FinancialDashboardTests : IAsyncLifetime
     private static async Task LoginAsync(HttpClient client, string email, string password, string? clubSlug)
     {
         var token = await TokenAsync(client); using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/session")
-        { Content = JsonContent.Create(new LoginRequest(email, password, clubSlug)) };
+        { Content = JsonContent.Create(new LoginRequest(email, password)) };
         request.Headers.Add(token.HeaderName, token.Token);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode);
     }

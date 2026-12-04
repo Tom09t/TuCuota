@@ -9027,6 +9027,31 @@
           }
         }
       },
+      "CreateClubDisciplineRequest": {
+        "required": [
+          "name",
+          "slug"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "administrator": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreateFirstDisciplineAdministratorRequest"
+              }
+            ]
+          }
+        }
+      },
       "CreateClubRequest": {
         "required": [
           "name",
@@ -9039,6 +9064,25 @@
           },
           "slug": {
             "type": "string"
+          },
+          "clubAdministrator": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreateFirstDelegateRequest"
+              }
+            ]
+          },
+          "disciplines": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CreateClubDisciplineRequest"
+            }
           }
         }
       },
@@ -9308,6 +9352,15 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "choices": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/LoginChoice"
+            }
           }
         }
       },
@@ -11104,6 +11157,40 @@
           }
         }
       },
+      "LoginChoice": {
+        "required": [
+          "clubId",
+          "clubName",
+          "role",
+          "disciplineName",
+          "superadministrator"
+        ],
+        "type": "object",
+        "properties": {
+          "clubId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "clubName": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "disciplineName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "superadministrator": {
+            "type": "boolean"
+          }
+        }
+      },
       "LoginRequest": {
         "required": [
           "email",
@@ -11117,10 +11204,17 @@
           "password": {
             "type": "string"
           },
-          "clubSlug": {
+          "clubId": {
             "type": [
               "null",
               "string"
+            ],
+            "format": "uuid"
+          },
+          "superadministrator": {
+            "type": [
+              "null",
+              "boolean"
             ]
           }
         }
@@ -13148,14 +13242,10 @@
       },
       "RequestPasswordRecoveryRequest": {
         "required": [
-          "clubSlug",
           "email"
         ],
         "type": "object",
         "properties": {
-          "clubSlug": {
-            "type": "string"
-          },
           "email": {
             "type": "string"
           }
@@ -13163,15 +13253,11 @@
       },
       "ResetPasswordRequest": {
         "required": [
-          "clubSlug",
           "token",
           "newPassword"
         ],
         "type": "object",
         "properties": {
-          "clubSlug": {
-            "type": "string"
-          },
           "token": {
             "type": "string"
           },

@@ -31,6 +31,8 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__PostgreSql: Host=postgres;Port=5432;Database=tucuota;Username=tucuota_dev;Password=development-only
       TuCuota__ApplyDevelopmentMigrations: "true"
+      # El sitio local se sirve por HTTP: las cookies __Host- exigen HTTPS y el navegador las descarta.
+      TuCuota__AllowInsecureDevelopmentCookies: "true"
       TuCuota__Payments__Evidence__ServiceUrl: http://evidence:7070
       TuCuota__Payments__Evidence__Bucket: tucuota-evidence
       TuCuota__Payments__Evidence__AccessKey: development-only-access
@@ -53,6 +55,14 @@ services:
       dockerfile: containers/worker.Dockerfile
     environment:
       DOTNET_ENVIRONMENT: Development
+      ConnectionStrings__PostgreSql: Host=postgres;Port=5432;Database=tucuota;Username=tucuota_dev;Password=development-only
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
+    # La API aplica las migraciones (incluidas las tablas de Quartz); el Worker reintenta hasta que existan.
+    restart: on-failure
     read_only: true
     tmpfs:
       - /tmp

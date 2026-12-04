@@ -1045,7 +1045,7 @@ public sealed class OnlineCheckoutTests : IAsyncLifetime
     private static HttpClient Client(WebApplicationFactory<Program> factory) => factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
 
     private static async Task LoginAsync(HttpClient client, string email, string? clubSlug) =>
-        await SendAsync(client, HttpMethod.Post, "/api/auth/session", new LoginRequest(email, Password, clubSlug), HttpStatusCode.OK);
+        await SendAsync(client, HttpMethod.Post, "/api/auth/session", new LoginRequest(email, Password), HttpStatusCode.OK);
 
     private static async Task<T> PostAsync<T>(HttpClient client, string path, object body, HttpStatusCode expected = HttpStatusCode.Created, bool portal = false)
     {
